@@ -20,6 +20,7 @@ import (
 	"github.com/dustinheestand/godi/demo/collab/directory"
 	"github.com/dustinheestand/godi/demo/collab/keystore"
 	"github.com/dustinheestand/godi/demo/collab/ledger"
+	"github.com/dustinheestand/godi/demo/collab/policyfile"
 	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/demo/wire"
 )
@@ -29,9 +30,10 @@ import (
 // and Directory, real on-disk Ed25519 PEM keys in t.TempDir(), and a real JSONL
 // Ledger.
 type integrationEnv struct {
-	t       *testing.T
-	now     time.Time
-	keysDir string
+	t         *testing.T
+	now       time.Time
+	keysDir   string
+	configDir string
 
 	mu            sync.Mutex
 	artifacts     map[domain.ArtifactID]domain.ArtifactRecord
@@ -45,6 +47,7 @@ type integrationEnv struct {
 	artifactsClient *artifacts.Client
 	directoryClient *directory.Client
 	keystoreStore   *keystore.Store
+	policyStore     *policyfile.Store
 	ledger          *ledger.Ledger
 	nowFn           clock.NowFunc
 	handler         http.Handler
@@ -55,8 +58,11 @@ func newIntegrationEnv(t *testing.T) *integrationEnv {
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	root := t.TempDir()
 	keysDir := filepath.Join(root, "keys")
-	if err := os.MkdirAll(keysDir, 0o755); err != nil {
-		t.Fatalf("mkdir %s: %v", keysDir, err)
+	configDir := filepath.Join(root, "config")
+	for _, dir := range []string{keysDir, configDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
 	}
 
 	led, err := ledger.Open(filepath.Join(root, "promotions.jsonl"))
@@ -68,12 +74,14 @@ func newIntegrationEnv(t *testing.T) *integrationEnv {
 		t:             t,
 		now:           now,
 		keysDir:       keysDir,
+		configDir:     configDir,
 		artifacts:     make(map[domain.ArtifactID]domain.ArtifactRecord),
 		vulns:         make(map[string]domain.VulnReport),
 		authors:       make(map[domain.AuthorHandle]domain.AuthorProfile),
 		signingPrivs:  make(map[string]ed25519.PrivateKey),
 		authorLookups: make(map[domain.AuthorHandle]int),
 		keystoreStore: &keystore.Store{FS: os.DirFS(keysDir)},
+		policyStore:   &policyfile.Store{FS: os.DirFS(configDir), FreezePath: policyfile.DefaultFreezePath},
 		ledger:        led,
 		nowFn:         func() time.Time { return now },
 	}
@@ -95,6 +103,7 @@ func newIntegrationEnv(t *testing.T) *integrationEnv {
 		Artifacts:    env.artifactsClient,
 		Directory:    env.directoryClient,
 		Keystore:     env.keystoreStore,
+		PolicyFile:   env.policyStore,
 		Ledger:       env.ledger,
 		Now:          env.nowFn,
 		MaxProdAge:   24 * time.Hour,
@@ -220,6 +229,25 @@ func (e *integrationEnv) seedVuln(digest string, rep domain.VulnReport) {
 	e.mu.Unlock()
 }
 
+func (e *integrationEnv) writeFreezeWindow(w domain.FreezeWindow) {
+	e.t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"start":  w.Start.UTC().Format(time.RFC3339),
+		"end":    w.End.UTC().Format(time.RFC3339),
+		"reason": w.Reason,
+	})
+	if err != nil {
+		e.t.Fatalf("marshal freeze.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(e.configDir, policyfile.DefaultFreezePath), raw, 0o600); err != nil {
+		e.t.Fatalf("write freeze.json: %v", err)
+	}
+}
+
+func (e *integrationEnv) clearFreezeWindow() {
+	_ = os.Remove(filepath.Join(e.configDir, policyfile.DefaultFreezePath))
+}
+
 func (e *integrationEnv) post(path, body string, headers map[string]string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	for k, v := range headers {
@@ -300,5 +328,52 @@ func TestIntegration_DryRunAndPromote(t *testing.T) {
 	dupProm := env.post("/v1/releases/REL-2/promote", `{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"prod"}}`, authed)
 	if dupProm.Code != http.StatusConflict {
 		t.Fatalf("duplicate status = %d, want 409", dupProm.Code)
+	}
+}
+
+func TestIntegration_FreezeWindowLiveDiskReload(t *testing.T) {
+	env := newIntegrationEnv(t)
+	env.seedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	for _, id := range []domain.ArtifactID{"api@v1", "worker@v1"} {
+		d := "sha256:" + string(id)
+		env.seedArtifact(domain.ArtifactRecord{
+			ID: id, Digest: d, CommitSHA: "abc", KeyID: "releng-2026",
+			Signature: env.sign("releng-2026", d), CreatedAt: env.now.Add(-time.Hour),
+		})
+		env.seedVuln(d, domain.VulnReport{ArtifactID: id})
+	}
+	env.writeFreezeWindow(domain.FreezeWindow{
+		Start: env.now.Add(-time.Hour), End: env.now.Add(time.Hour), Reason: "holiday freeze",
+	})
+
+	rec := env.post("/v1/dry-run", `{"change":{"author":"alice","artifacts":["api@v1","worker@v1"]},"target_track":"prod"}`,
+		map[string]string{auth.HeaderCallerSubject: "releng", auth.HeaderCallerTeam: "platform"})
+	var got wire.DryRunResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.Decision.Allowed {
+		t.Fatalf("expected active freeze to block non-oncall caller")
+	}
+
+	ovRec := env.post("/v1/dry-run", `{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"prod"}`,
+		map[string]string{auth.HeaderCallerSubject: "sre", auth.HeaderCallerTeam: "oncall"})
+	var ovGot wire.DryRunResponse
+	if err := json.Unmarshal(ovRec.Body.Bytes(), &ovGot); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if !ovGot.Decision.Allowed {
+		t.Fatalf("expected oncall maintainer to override freeze: %+v", ovGot)
+	}
+
+	env.clearFreezeWindow()
+	unblocked := env.post("/v1/dry-run", `{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"prod"}`,
+		map[string]string{auth.HeaderCallerSubject: "releng", auth.HeaderCallerTeam: "platform"})
+	var unGot wire.DryRunResponse
+	if err := json.Unmarshal(unblocked.Body.Bytes(), &unGot); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if !unGot.Decision.Allowed {
+		t.Fatalf("expected cleared freeze.json to unblock immediately")
 	}
 }

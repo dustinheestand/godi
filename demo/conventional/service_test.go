@@ -10,9 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/dustinheestand/godi/demo/collab/auth"
 	"github.com/dustinheestand/godi/demo/collab/keystore"
 	"github.com/dustinheestand/godi/demo/collab/ledger"
+	"github.com/dustinheestand/godi/demo/collab/policyfile"
 	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/demo/wire"
 )
@@ -22,6 +25,8 @@ type errFS struct{ err error }
 func (f errFS) Open(string) (fs.File, error) { return nil, f.err }
 
 func TestPolicies_boundaryCases(t *testing.T) {
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+
 	t.Run("signature unsigned rules in staging and dev", func(t *testing.T) {
 		if v := SignaturePolicy(ArtifactEvalInput{Env: domain.EnvStaging, Trust: domain.TrustStandard}); v.Passed {
 			t.Fatalf("expected unsigned staging standard to fail")
@@ -31,6 +36,24 @@ func TestPolicies_boundaryCases(t *testing.T) {
 		}
 		if v := SignaturePolicy(ArtifactEvalInput{Env: domain.EnvDev, Trust: domain.TrustUntrusted}); !v.Passed {
 			t.Fatalf("expected unsigned dev to pass")
+		}
+	})
+
+	t.Run("freeze window default reason", func(t *testing.T) {
+		got := FreezeWindowPolicy(GateEvalInput{
+			Env:    domain.EnvProd,
+			Trust:  domain.TrustStandard,
+			Caller: domain.Caller{Team: "eng"},
+			Now:    now,
+			Freeze: domain.FreezeWindow{Start: now.Add(-time.Hour), End: now.Add(time.Hour)},
+		})
+		want := domain.PolicyVerdict{
+			Policy: "freeze-window",
+			Passed: false,
+			Reason: "production freeze active (requires maintainer trust and oncall caller, got standard/eng)",
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Fatalf("mismatch (-want +got):\n%s", diff)
 		}
 	})
 
@@ -95,7 +118,7 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 
 	customH := NewService(Config{
 		Artifacts: env.artifactsClient, Directory: env.directoryClient,
-		Keystore: env.keystoreStore, Ledger: env.ledger, Now: env.nowFn,
+		Keystore: env.keystoreStore, PolicyFile: env.policyStore, Ledger: env.ledger, Now: env.nowFn,
 		MaxBodyBytes: wire.DefaultMaxBodyBytes,
 		GatePolicies: []GatePolicy{
 			AuthorTrustPolicy,
@@ -119,7 +142,7 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 
 	smallH := NewService(Config{
 		Artifacts: env.artifactsClient, Directory: env.directoryClient,
-		Keystore: env.keystoreStore, Ledger: env.ledger, Now: env.nowFn, MaxBodyBytes: 2,
+		Keystore: env.keystoreStore, PolicyFile: env.policyStore, Ledger: env.ledger, Now: env.nowFn, MaxBodyBytes: 2,
 	}).HTTPHandler()
 	for _, path := range []string{"/v1/dry-run", "/v1/releases/REL-1/promote"} {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("12345"))
@@ -139,11 +162,27 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 
 	boom := errors.New("backend failure")
 
+	t.Run("policyfile error -> 500", func(t *testing.T) {
+		h := NewService(Config{
+			Artifacts: env.artifactsClient, Directory: env.directoryClient,
+			Keystore:   env.keystoreStore,
+			PolicyFile: &policyfile.Store{FS: errFS{boom}, FreezePath: policyfile.DefaultFreezePath},
+			Ledger:     env.ledger, Now: env.nowFn, MaxBodyBytes: wire.DefaultMaxBodyBytes,
+		}).HTTPHandler()
+		r := httptest.NewRequest(http.MethodPost, "/v1/dry-run", strings.NewReader(`{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"dev"}`))
+		r.Header.Set(auth.HeaderCallerSubject, "ci")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusInternalServerError {
+			t.Fatalf("got %d, want 500", w.Code)
+		}
+	})
+
 	t.Run("keystore error -> 500", func(t *testing.T) {
 		h := NewService(Config{
 			Artifacts: env.artifactsClient, Directory: env.directoryClient,
-			Keystore: &keystore.Store{FS: errFS{boom}},
-			Ledger:   env.ledger, Now: env.nowFn, MaxBodyBytes: wire.DefaultMaxBodyBytes,
+			Keystore: &keystore.Store{FS: errFS{boom}}, PolicyFile: env.policyStore,
+			Ledger: env.ledger, Now: env.nowFn, MaxBodyBytes: wire.DefaultMaxBodyBytes,
 		}).HTTPHandler()
 		r := httptest.NewRequest(http.MethodPost, "/v1/dry-run", strings.NewReader(`{"change":{"author":"alice","artifacts":["ok@v1"]},"target_track":"dev"}`))
 		r.Header.Set(auth.HeaderCallerSubject, "ci")
@@ -189,8 +228,8 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 		}
 		h := NewService(Config{
 			Artifacts: env.artifactsClient, Directory: env.directoryClient,
-			Keystore: env.keystoreStore,
-			Ledger:   failLedger, Now: env.nowFn, MaxBodyBytes: wire.DefaultMaxBodyBytes,
+			Keystore: env.keystoreStore, PolicyFile: env.policyStore,
+			Ledger: failLedger, Now: env.nowFn, MaxBodyBytes: wire.DefaultMaxBodyBytes,
 		}).HTTPHandler()
 		r1 := httptest.NewRequest(http.MethodPost, "/v1/releases/REL-ERR/promote", strings.NewReader(`{"release":{"initiator":"alice","bundle":{"refs":["ok@v1"]}},"destination":{"env":"prod"}}`))
 		r1.Header.Set(auth.HeaderCallerSubject, "ci")

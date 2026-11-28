@@ -9,10 +9,15 @@ import (
 )
 
 // GateEvalInput carries every request-level input needed by any gate policy.
+// Adding a policy that needs a new upstream dependency requires expanding this
+// struct and updating Service.evaluateGate to fetch it.
 type GateEvalInput struct {
 	Author domain.AuthorHandle
 	Trust  domain.TrustLevel
 	Env    domain.Environment
+	Freeze domain.FreezeWindow
+	Caller domain.Caller
+	Now    time.Time
 }
 
 // GatePolicy evaluates a request-level release policy once per request.
@@ -34,6 +39,7 @@ type ArtifactPolicy func(ArtifactEvalInput) domain.PolicyVerdict
 // DefaultGatePolicies returns the standard request-level policies.
 func DefaultGatePolicies() []GatePolicy {
 	return []GatePolicy{
+		FreezeWindowPolicy,
 		AuthorTrustPolicy,
 	}
 }
@@ -48,6 +54,29 @@ func DefaultArtifactPolicies(maxProdAge time.Duration) []ArtifactPolicy {
 			regexp.MustCompile(`^wip-`), "artifacts built from WIP commits cannot be promoted"),
 		RegexPolicy("no-dev-artifacts", func(a domain.ArtifactRecord) string { return string(a.ID) },
 			regexp.MustCompile(`-dev$`), "dev-tagged artifacts cannot be promoted"),
+	}
+}
+
+func FreezeWindowPolicy(in GateEvalInput) domain.PolicyVerdict {
+	w := in.Freeze
+	if in.Env != domain.EnvProd || w.Start.IsZero() || in.Now.Before(w.Start) || !in.Now.Before(w.End) {
+		return domain.PolicyVerdict{Policy: "freeze-window", Passed: true, Reason: "no active prod freeze"}
+	}
+	if in.Trust == domain.TrustMaintainer && in.Caller.Team == "oncall" {
+		return domain.PolicyVerdict{
+			Policy: "freeze-window",
+			Passed: true,
+			Reason: "emergency freeze override granted for oncall maintainer",
+		}
+	}
+	reason := w.Reason
+	if reason == "" {
+		reason = "production freeze active"
+	}
+	return domain.PolicyVerdict{
+		Policy: "freeze-window",
+		Passed: false,
+		Reason: fmt.Sprintf("%s (requires maintainer trust and oncall caller, got %s/%s)", reason, in.Trust, in.Caller.Team),
 	}
 }
 

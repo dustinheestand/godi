@@ -18,6 +18,7 @@ import (
 	"github.com/dustinheestand/godi/demo/collab/directory"
 	"github.com/dustinheestand/godi/demo/collab/keystore"
 	"github.com/dustinheestand/godi/demo/collab/ledger"
+	"github.com/dustinheestand/godi/demo/collab/policyfile"
 	"github.com/dustinheestand/godi/demo/domain"
 )
 
@@ -26,6 +27,7 @@ type Config struct {
 	Artifacts        *artifacts.Client
 	Directory        *directory.Client
 	Keystore         *keystore.Store
+	PolicyFile       *policyfile.Store
 	Ledger           *ledger.Ledger
 	Now              clock.NowFunc
 	MaxProdAge       time.Duration
@@ -40,6 +42,7 @@ type Service struct {
 	artifacts        *artifacts.Client
 	directory        *directory.Client
 	keystore         *keystore.Store
+	policyFile       *policyfile.Store
 	ledger           *ledger.Ledger
 	now              clock.NowFunc
 	maxBodyBytes     int64
@@ -61,6 +64,7 @@ func NewService(cfg Config) *Service {
 		artifacts:        cfg.Artifacts,
 		directory:        cfg.Directory,
 		keystore:         cfg.Keystore,
+		policyFile:       cfg.PolicyFile,
 		ledger:           cfg.Ledger,
 		now:              cfg.Now,
 		maxBodyBytes:     cfg.MaxBodyBytes,
@@ -91,6 +95,7 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 
 	var (
 		trust   domain.TrustLevel
+		freeze  domain.FreezeWindow
 		fetched = make([]fetchedArtifact, len(in.artifacts))
 	)
 
@@ -101,6 +106,14 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 			return fmt.Errorf("looking up author %q: %w", in.author, err)
 		}
 		trust = deriveTrustFromProfile(profile)
+		return nil
+	})
+	g.Go(func(ctx context.Context) error {
+		w, err := s.policyFile.ReadFreezeWindow(ctx)
+		if err != nil {
+			return fmt.Errorf("reading freeze window: %w", err)
+		}
+		freeze = w
 		return nil
 	})
 	for i, id := range in.artifacts {
@@ -121,6 +134,9 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 		Author: in.author,
 		Trust:  trust,
 		Env:    in.env,
+		Freeze: freeze,
+		Caller: caller,
+		Now:    now,
 	}
 	gateVerdicts := make([]domain.PolicyVerdict, len(s.gatePolicies))
 	for i, p := range s.gatePolicies {
