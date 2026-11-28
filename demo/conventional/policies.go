@@ -10,9 +10,7 @@ import (
 
 const maxProdAuthorRiskScore domain.AuthorRiskScore = 50
 
-// GateEvalInput carries every request-level input needed by any gate policy.
-// Adding a policy that needs a new upstream dependency requires expanding this
-// struct and updating Service.evaluateGate to fetch it.
+// GateEvalInput carries request-level inputs evaluated by gate policies.
 type GateEvalInput struct {
 	Author domain.AuthorHandle
 	Risk   domain.AuthorRiskScore
@@ -61,9 +59,13 @@ func DefaultArtifactPolicies(maxProdAge time.Duration) []ArtifactPolicy {
 	}
 }
 
+func isProdFreezeActive(env domain.Environment, w domain.FreezeWindow, at time.Time) bool {
+	return env == domain.EnvProd && !w.Start.IsZero() && !at.Before(w.Start) && at.Before(w.End)
+}
+
 func FreezeWindowPolicy(in GateEvalInput) domain.PolicyVerdict {
 	w := in.Freeze
-	if in.Env != domain.EnvProd || w.Start.IsZero() || in.Now.Before(w.Start) || !in.Now.Before(w.End) {
+	if !isProdFreezeActive(in.Env, w, in.Now) {
 		return domain.PolicyVerdict{Policy: "freeze-window", Passed: true, Reason: "no active prod freeze"}
 	}
 	if in.Trust == domain.TrustMaintainer && in.Caller.Team == "oncall" {

@@ -27,7 +27,7 @@ import (
 	"github.com/dustinheestand/godi/demo/wire"
 )
 
-// integrationEnv wires a conventional Go integration harness directly around
+// integrationEnv wires an end-to-end test harness directly around
 // real production clients: inline httptest.Server HTTP servers for Artifacts
 // and Directory, real on-disk Ed25519 PEM keys and freeze.json in t.TempDir(),
 // a real git init/commit repo for gitrepo.Client, and a real JSONL Ledger.
