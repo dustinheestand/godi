@@ -377,3 +377,23 @@ func TestIntegration_FreezeWindowLiveDiskReload(t *testing.T) {
 		t.Fatalf("expected cleared freeze.json to unblock immediately")
 	}
 }
+
+func TestIntegration_AuthorRiskDiamond(t *testing.T) {
+	env := newIntegrationEnv(t)
+	env.seedAuthor(domain.AuthorProfile{Handle: "bob", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1})
+	env.seedArtifact(domain.ArtifactRecord{
+		ID: "api@v1", Digest: "sha256:api", CommitSHA: "abc", KeyID: "releng-2026",
+		Signature: env.sign("releng-2026", "sha256:api"), CreatedAt: env.now.Add(-time.Hour),
+	})
+	env.seedVuln("sha256:api", domain.VulnReport{ArtifactID: "api@v1", High: 1})
+
+	rec := env.post("/v1/dry-run", `{"change":{"author":"bob","artifacts":["api@v1"]},"target_track":"prod"}`,
+		map[string]string{auth.HeaderCallerSubject: "ci", auth.HeaderCallerTeam: "eng"})
+	var got wire.DryRunResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.Decision.Allowed || env.authorLookups["bob"] != 1 {
+		t.Fatalf("allowed=%v lookups=%d", got.Decision.Allowed, env.authorLookups["bob"])
+	}
+}

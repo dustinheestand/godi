@@ -8,11 +8,14 @@ import (
 	"github.com/dustinheestand/godi/demo/domain"
 )
 
+const maxProdAuthorRiskScore domain.AuthorRiskScore = 50
+
 // GateEvalInput carries every request-level input needed by any gate policy.
 // Adding a policy that needs a new upstream dependency requires expanding this
 // struct and updating Service.evaluateGate to fetch it.
 type GateEvalInput struct {
 	Author domain.AuthorHandle
+	Risk   domain.AuthorRiskScore
 	Trust  domain.TrustLevel
 	Env    domain.Environment
 	Freeze domain.FreezeWindow
@@ -40,6 +43,7 @@ type ArtifactPolicy func(ArtifactEvalInput) domain.PolicyVerdict
 func DefaultGatePolicies() []GatePolicy {
 	return []GatePolicy{
 		FreezeWindowPolicy,
+		AuthorRiskPolicy,
 		AuthorTrustPolicy,
 	}
 }
@@ -78,6 +82,20 @@ func FreezeWindowPolicy(in GateEvalInput) domain.PolicyVerdict {
 		Passed: false,
 		Reason: fmt.Sprintf("%s (requires maintainer trust and oncall caller, got %s/%s)", reason, in.Trust, in.Caller.Team),
 	}
+}
+
+func AuthorRiskPolicy(in GateEvalInput) domain.PolicyVerdict {
+	if in.Env != domain.EnvProd {
+		return domain.PolicyVerdict{Policy: "author-risk", Passed: true, Reason: "author risk threshold enforced in prod only"}
+	}
+	if in.Risk >= maxProdAuthorRiskScore {
+		return domain.PolicyVerdict{
+			Policy: "author-risk",
+			Passed: false,
+			Reason: fmt.Sprintf("author risk score %d meets or exceeds prod limit %d", in.Risk, maxProdAuthorRiskScore),
+		}
+	}
+	return domain.PolicyVerdict{Policy: "author-risk", Passed: true, Reason: "author risk score within prod limit"}
 }
 
 func AuthorTrustPolicy(in GateEvalInput) domain.PolicyVerdict {

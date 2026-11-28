@@ -94,6 +94,7 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 	now := s.now()
 
 	var (
+		risk    domain.AuthorRiskScore
 		trust   domain.TrustLevel
 		freeze  domain.FreezeWindow
 		fetched = make([]fetchedArtifact, len(in.artifacts))
@@ -105,7 +106,8 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 		if err != nil {
 			return fmt.Errorf("looking up author %q: %w", in.author, err)
 		}
-		trust = deriveTrustFromProfile(profile)
+		risk = computeAuthorRiskScore(profile)
+		trust = deriveTrustLevel(risk)
 		return nil
 	})
 	g.Go(func(ctx context.Context) error {
@@ -132,6 +134,7 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 
 	gateIn := GateEvalInput{
 		Author: in.author,
+		Risk:   risk,
 		Trust:  trust,
 		Env:    in.env,
 		Freeze: freeze,
@@ -254,7 +257,7 @@ func (s *Service) verifySignature(ctx context.Context, art domain.ArtifactRecord
 	return domain.SignatureCheck{KeyID: art.KeyID, State: domain.SignatureValid}, nil
 }
 
-func deriveTrustFromProfile(p domain.AuthorProfile) domain.TrustLevel {
+func computeAuthorRiskScore(p domain.AuthorProfile) domain.AuthorRiskScore {
 	score := p.RecentIncidents * 45
 	if !p.SecurityTrained {
 		score += 30
@@ -265,12 +268,16 @@ func deriveTrustFromProfile(p domain.AuthorProfile) domain.TrustLevel {
 	case p.TenureDays < 365:
 		score += 10
 	}
+	return domain.AuthorRiskScore(min(score, 100))
+}
+
+func deriveTrustLevel(risk domain.AuthorRiskScore) domain.TrustLevel {
 	switch {
-	case score >= 80:
+	case risk >= 80:
 		return domain.TrustUntrusted
-	case score == 0:
+	case risk == 0:
 		return domain.TrustMaintainer
-	case score <= 15:
+	case risk <= 15:
 		return domain.TrustTrusted
 	default:
 		return domain.TrustStandard

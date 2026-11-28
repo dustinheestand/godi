@@ -57,19 +57,29 @@ func TestPolicies_boundaryCases(t *testing.T) {
 		}
 	})
 
-	t.Run("trust tiers from profile", func(t *testing.T) {
+	t.Run("author risk non-prod", func(t *testing.T) {
+		got := AuthorRiskPolicy(GateEvalInput{Env: domain.EnvStaging, Risk: 90})
+		if !got.Passed {
+			t.Fatalf("expected staging risk to pass: %+v", got)
+		}
+	})
+
+	t.Run("risk score and trust tiers", func(t *testing.T) {
 		cases := []struct {
 			profile   domain.AuthorProfile
+			wantRisk  domain.AuthorRiskScore
 			wantTrust domain.TrustLevel
 		}{
-			{domain.AuthorProfile{TenureDays: 500, SecurityTrained: true}, domain.TrustMaintainer},
-			{domain.AuthorProfile{TenureDays: 200, SecurityTrained: true}, domain.TrustTrusted},
-			{domain.AuthorProfile{TenureDays: 30, SecurityTrained: true}, domain.TrustStandard},
-			{domain.AuthorProfile{TenureDays: 30, SecurityTrained: false, RecentIncidents: 2}, domain.TrustUntrusted},
+			{domain.AuthorProfile{TenureDays: 500, SecurityTrained: true}, 0, domain.TrustMaintainer},
+			{domain.AuthorProfile{TenureDays: 200, SecurityTrained: true}, 10, domain.TrustTrusted},
+			{domain.AuthorProfile{TenureDays: 30, SecurityTrained: true}, 20, domain.TrustStandard},
+			{domain.AuthorProfile{TenureDays: 30, SecurityTrained: false, RecentIncidents: 3}, 100, domain.TrustUntrusted},
 		}
 		for _, tc := range cases {
-			if tr := deriveTrustFromProfile(tc.profile); tr != tc.wantTrust {
-				t.Fatalf("profile %+v -> %s, want %s", tc.profile, tr, tc.wantTrust)
+			r := computeAuthorRiskScore(tc.profile)
+			tr := deriveTrustLevel(r)
+			if r != tc.wantRisk || tr != tc.wantTrust {
+				t.Fatalf("profile %+v -> (%d, %s), want (%d, %s)", tc.profile, r, tr, tc.wantRisk, tc.wantTrust)
 			}
 		}
 	})
