@@ -412,3 +412,60 @@ func TestIntegration_FreezeWindowReadsLivePolicyFileOncePerRequest(t *testing.T)
 		t.Fatalf("RecordedPromotions mismatch (-want +got):\n%s", diff)
 	}
 }
+
+func TestIntegration_AuthorRiskDiamondSharesSingleflightWithAuthorTrust(t *testing.T) {
+	handler, ctrl := setUpIntegration(t)
+
+	// Risk score = 45 (1 incident) + 30 (untrained) = 75: still TrustStandard,
+	// not TrustUntrusted, yet caught once at prod gate by author-risk policy.
+	ctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: "bob", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1})
+	artifactsList := []domain.ArtifactID{"api@v1", "worker@v1", "web@v1"}
+	for _, id := range artifactsList {
+		d := "sha256:" + string(id)
+		ctrl.artifacts.SeedArtifact(domain.ArtifactRecord{
+			ID: id, Digest: d, CommitSHA: "abc",
+			KeyID: "releng-2026", Signature: ctrl.keystore.Sign("releng-2026", d),
+			CreatedAt: ctrl.now.Add(-1 * time.Hour),
+		})
+		ctrl.artifacts.SeedVulnReport(d, domain.VulnReport{ArtifactID: id})
+	}
+
+	caller := domain.Caller{Subject: "ci", Team: "eng"}
+	rec := doJSONRequest(t, handler, "/v1/dry-run",
+		`{"change":{"author":"bob","artifacts":["api@v1","worker@v1","web@v1"]},"target_track":"prod"}`,
+		map[string]string{
+			auth.HeaderCallerSubject: "ci",
+			auth.HeaderCallerTeam:    "eng",
+		},
+	)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got wire.DryRunResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	want := wire.DryRunResponse{
+		Decision: domain.GateDecision{
+			Allowed:        false,
+			TargetEnv:      domain.EnvProd,
+			Initiator:      "bob",
+			InitiatorTrust: domain.TrustStandard,
+			RequestedBy:    caller,
+			Assessments: []domain.ArtifactAssessment{
+				{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
+				{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: true},
+				{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: true},
+			},
+			BlockingReasons: []string{
+				"[author-risk]: author risk score 75 meets or exceeds prod limit 50",
+			},
+		},
+	}
+	if diff := cmp.Diff(want, got, ignoreVerdictsJSON); diff != "" {
+		t.Fatalf("DryRunResponse mismatch (-want +got):\n%s", diff)
+	}
+	if got := ctrl.directory.AuthorLookupCount("bob"); got != 1 {
+		t.Fatalf("expected 1 singleflight directory author lookup shared by author-trust & author-risk, got %d", got)
+	}
+}

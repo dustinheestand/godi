@@ -9,26 +9,16 @@ import (
 )
 
 func provideAuthorTrust() fx.Option {
-	return fxscope.MapPure[AuthorScope](deriveTrustFromProfile, scope.WithName("authorTrust"))
+	return fxscope.MapPure[AuthorScope](deriveTrustLevel, scope.WithName("authorTrust"))
 }
 
-func deriveTrustFromProfile(p domain.AuthorProfile) domain.TrustLevel {
-	score := p.RecentIncidents * 45
-	if !p.SecurityTrained {
-		score += 30
-	}
+func deriveTrustLevel(risk domain.AuthorRiskScore) domain.TrustLevel {
 	switch {
-	case p.TenureDays < 90:
-		score += 20
-	case p.TenureDays < 365:
-		score += 10
-	}
-	switch {
-	case score >= 80:
+	case risk >= 80:
 		return domain.TrustUntrusted
-	case score == 0:
+	case risk == 0:
 		return domain.TrustMaintainer
-	case score <= 15:
+	case risk <= 15:
 		return domain.TrustTrusted
 	default:
 		return domain.TrustStandard

@@ -49,6 +49,7 @@ func ProvideArtifactPolicy[M any](
 func DefaultGatePolicies() fx.Option {
 	return fx.Options(
 		provideFreezeWindowPolicy(),
+		provideAuthorRiskPolicy(),
 		provideAuthorTrustPolicy(),
 	)
 }
@@ -92,6 +93,7 @@ func ServiceModule() fx.Option {
 		dryRunWireModule(),
 		promoteWireModule(),
 		provideAuthorProfile(),
+		provideAuthorRiskScore(),
 		provideAuthorTrust(),
 		provideArtifactRecord(),
 		provideSignatureCheck(),
