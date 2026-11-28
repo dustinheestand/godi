@@ -1,6 +1,10 @@
 // Package conventional implements the exact same Release Gatekeeper service in
 // idiomatic, steel-manned conventional Go (explicit Service struct, staged
 // concurrent orchestration, and plain policy functions) without godi or fx.
+//
+// It shares demo/domain, demo/wire, demo/collab/*, and demo/contracttest with
+// demo/gatekeeper so both implementations can be compared apples-to-apples
+// under identical deduplication, concurrency, and testability invariants.
 package conventional
 
 import (
@@ -16,6 +20,7 @@ import (
 	"github.com/dustinheestand/godi/demo/collab/auth"
 	"github.com/dustinheestand/godi/demo/collab/clock"
 	"github.com/dustinheestand/godi/demo/collab/directory"
+	"github.com/dustinheestand/godi/demo/collab/gitrepo"
 	"github.com/dustinheestand/godi/demo/collab/keystore"
 	"github.com/dustinheestand/godi/demo/collab/ledger"
 	"github.com/dustinheestand/godi/demo/collab/policyfile"
@@ -26,6 +31,7 @@ import (
 type Config struct {
 	Artifacts        *artifacts.Client
 	Directory        *directory.Client
+	GitRepo          *gitrepo.Client
 	Keystore         *keystore.Store
 	PolicyFile       *policyfile.Store
 	Ledger           *ledger.Ledger
@@ -41,6 +47,7 @@ type Config struct {
 type Service struct {
 	artifacts        *artifacts.Client
 	directory        *directory.Client
+	gitRepo          *gitrepo.Client
 	keystore         *keystore.Store
 	policyFile       *policyfile.Store
 	ledger           *ledger.Ledger
@@ -63,6 +70,7 @@ func NewService(cfg Config) *Service {
 	return &Service{
 		artifacts:        cfg.Artifacts,
 		directory:        cfg.Directory,
+		gitRepo:          cfg.GitRepo,
 		keystore:         cfg.Keystore,
 		policyFile:       cfg.PolicyFile,
 		ledger:           cfg.Ledger,
@@ -76,9 +84,9 @@ func NewService(cfg Config) *Service {
 // evaluateInput carries endpoint-specific inputs and lazy resolvers into the
 // shared release-gate evaluator.
 type evaluateInput struct {
-	artifacts  []domain.ArtifactID
-	author     domain.AuthorHandle
-	resolveEnv func(context.Context) (domain.Environment, error)
+	artifacts     []domain.ArtifactID
+	resolveAuthor func(context.Context) (domain.AuthorHandle, error)
+	resolveEnv    func(context.Context) (domain.Environment, error)
 }
 
 type fetchedArtifact struct {
@@ -95,6 +103,7 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 	now := s.now()
 
 	var (
+		author  domain.AuthorHandle
 		risk    domain.AuthorRiskScore
 		trust   domain.TrustLevel
 		env     domain.Environment
@@ -102,16 +111,26 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 		fetched = make([]fetchedArtifact, len(in.artifacts))
 	)
 
+	// Coordinate all independent I/O branches manually so author/git/directory,
+	// ticket-routing, freeze.json, and the per-artifact fan-out run in parallel
+	// and execute each lookup at most once.
 	g := newErrGroup(ctx)
+
 	g.Go(func(ctx context.Context) error {
-		profile, err := s.directory.LookupAuthor(ctx, in.author)
+		h, err := in.resolveAuthor(ctx)
 		if err != nil {
-			return fmt.Errorf("looking up author %q: %w", in.author, err)
+			return err
 		}
+		profile, err := s.directory.LookupAuthor(ctx, h)
+		if err != nil {
+			return fmt.Errorf("looking up author %q: %w", h, err)
+		}
+		author = h
 		risk = computeAuthorRiskScore(profile)
 		trust = deriveTrustLevel(risk)
 		return nil
 	})
+
 	g.Go(func(ctx context.Context) error {
 		resolved, err := in.resolveEnv(ctx)
 		if err != nil {
@@ -120,6 +139,7 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 		env = resolved
 		return nil
 	})
+
 	g.Go(func(ctx context.Context) error {
 		w, err := s.policyFile.ReadFreezeWindow(ctx)
 		if err != nil {
@@ -128,6 +148,7 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 		freeze = w
 		return nil
 	})
+
 	for i, id := range in.artifacts {
 		g.Go(func(ctx context.Context) error {
 			fa, err := s.fetchArtifactData(ctx, id)
@@ -138,12 +159,13 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 			return nil
 		})
 	}
+
 	if err := g.Wait(); err != nil {
 		return domain.GateDecision{}, err
 	}
 
 	gateIn := GateEvalInput{
-		Author: in.author,
+		Author: author,
 		Risk:   risk,
 		Trust:  trust,
 		Env:    env,
@@ -190,7 +212,7 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 	decision := domain.GateDecision{
 		Allowed:        true,
 		TargetEnv:      env,
-		Initiator:      in.author,
+		Initiator:      author,
 		InitiatorTrust: trust,
 		RequestedBy:    caller,
 		GateVerdicts:   gateVerdicts,
@@ -298,6 +320,8 @@ func extractCaller(ctx context.Context) (domain.Caller, error) {
 	return auth.CallerFromContext(ctx)
 }
 
+// errGroup is a minimal cancel-on-first-error goroutine group (mirroring
+// golang.org/x/sync/errgroup using only the Go standard library).
 type errGroup struct {
 	ctx     context.Context
 	cancel  context.CancelFunc

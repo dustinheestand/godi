@@ -13,7 +13,10 @@ import (
 	"github.com/dustinheestand/godi/demo/wire"
 )
 
-const pathParamTicketID = "ticket_id"
+const (
+	pathParamTicketID     = "ticket_id"
+	headerWebhookDelivery = "X-Webhook-Delivery"
+)
 
 type dryRunPayload struct {
 	Change *struct {
@@ -35,12 +38,21 @@ type promotePayload struct {
 	} `json:"destination"`
 }
 
-// HTTPHandler returns the net/http router serving the Release Gatekeeper
+type webhookPayload struct {
+	Ref        string `json:"ref"`
+	HeadCommit *struct {
+		ID string `json:"id"`
+	} `json:"head_commit"`
+	Artifacts []string `json:"artifacts"`
+}
+
+// HTTPHandler returns the net/http router serving all three Release Gatekeeper
 // endpoints wrapped with auth.HTTPMiddleware.
 func (s *Service) HTTPHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/dry-run", s.handleDryRun)
 	mux.HandleFunc("POST /v1/releases/{ticket_id}/promote", s.handlePromote)
+	mux.HandleFunc("POST /webhooks/git-tag", s.handleCommitPromote)
 	return auth.HTTPMiddleware(mux)
 }
 
@@ -76,9 +88,9 @@ func (s *Service) handleDryRun(w http.ResponseWriter, r *http.Request) {
 	}
 
 	decision, err := s.evaluateGate(r.Context(), evaluateInput{
-		artifacts:  artifacts,
-		author:     domain.AuthorHandle(author),
-		resolveEnv: func(context.Context) (domain.Environment, error) { return env, nil },
+		artifacts:     artifacts,
+		resolveAuthor: func(context.Context) (domain.AuthorHandle, error) { return domain.AuthorHandle(author), nil },
+		resolveEnv:    func(context.Context) (domain.Environment, error) { return env, nil },
 	})
 	if err != nil {
 		writeHTTPError(w, err)
@@ -129,8 +141,8 @@ func (s *Service) handlePromote(w http.ResponseWriter, r *http.Request) {
 	}
 
 	decision, err := s.evaluateGate(r.Context(), evaluateInput{
-		artifacts: artifacts,
-		author:    domain.AuthorHandle(author),
+		artifacts:     artifacts,
+		resolveAuthor: func(context.Context) (domain.AuthorHandle, error) { return domain.AuthorHandle(author), nil },
 		resolveEnv: func(ctx context.Context) (domain.Environment, error) {
 			if explicitEnv != "" {
 				return explicitEnv, nil
@@ -160,6 +172,93 @@ func (s *Service) handlePromote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wire.WriteJSON(w, http.StatusOK, wire.PromoteResponse{Decision: decision, Receipt: &receipt})
+}
+
+func (s *Service) handleCommitPromote(w http.ResponseWriter, r *http.Request) {
+	raw, err := wire.ReadInboundRequest(r, s.maxBodyBytes)
+	if err != nil {
+		writeHTTPError(w, err)
+		return
+	}
+	payload, err := wire.DecodeJSONPermissive[webhookPayload](raw.Body)
+	if err != nil {
+		writeHTTPError(w, err)
+		return
+	}
+	if payload.HeadCommit == nil {
+		writeHTTPError(w, fmt.Errorf("%w: missing required field head_commit", domain.ErrInvalidRequest))
+		return
+	}
+	shaStr, err := requireField("head_commit.id", payload.HeadCommit.ID)
+	if err != nil {
+		writeHTTPError(w, err)
+		return
+	}
+	sha := domain.CommitSHA(shaStr)
+
+	env, err := parseWebhookTagEnv(payload.Ref)
+	if err != nil {
+		writeHTTPError(w, err)
+		return
+	}
+	artifacts, err := parseArtifacts("artifacts", payload.Artifacts)
+	if err != nil {
+		writeHTTPError(w, err)
+		return
+	}
+
+	decision, err := s.evaluateGate(r.Context(), evaluateInput{
+		artifacts: artifacts,
+		resolveAuthor: func(ctx context.Context) (domain.AuthorHandle, error) {
+			rec, err := s.gitRepo.LookupCommit(ctx, sha)
+			if err != nil {
+				return "", err
+			}
+			return s.directory.LookupAuthorByEmail(ctx, rec.AuthorEmail)
+		},
+		resolveEnv: func(context.Context) (domain.Environment, error) { return env, nil },
+	})
+	if err != nil {
+		writeHTTPError(w, err)
+		return
+	}
+	if !decision.Allowed {
+		wire.WriteJSON(w, http.StatusOK, wire.PromoteResponse{Decision: decision})
+		return
+	}
+
+	ticketStr, err := requireField(headerWebhookDelivery+" header", raw.Headers.Get(headerWebhookDelivery))
+	if err != nil {
+		writeHTTPError(w, err)
+		return
+	}
+
+	receipt, err := s.ledger.RecordPromotion(r.Context(), ledger.RecordInput{
+		Env:         decision.TargetEnv,
+		ArtifactIDs: artifacts,
+		PromotedBy:  decision.Initiator,
+		ApprovedBy:  decision.RequestedBy,
+		TicketID:    domain.TicketID(ticketStr),
+		Now:         s.now(),
+	})
+	if err != nil {
+		writeHTTPError(w, err)
+		return
+	}
+	wire.WriteJSON(w, http.StatusOK, wire.PromoteResponse{Decision: decision, Receipt: &receipt})
+}
+
+func parseWebhookTagEnv(rawRef string) (domain.Environment, error) {
+	ref := strings.TrimSpace(rawRef)
+	rest, ok := strings.CutPrefix(ref, "refs/tags/")
+	if !ok {
+		return "", fmt.Errorf("%w: webhook ref %q must start with refs/tags/", domain.ErrInvalidRequest, rawRef)
+	}
+	envRaw, tag, ok := strings.Cut(rest, "/")
+	if !ok || strings.TrimSpace(tag) == "" {
+		return "", fmt.Errorf("%w: webhook ref %q must match refs/tags/<env>/<tag>", domain.ErrInvalidRequest, rawRef)
+	}
+	return domain.ParseEnvironment(envRaw)
 }
 
 func requireField(field, raw string) (string, error) {

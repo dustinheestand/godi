@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"github.com/dustinheestand/godi/demo/collab/auth"
 	"github.com/dustinheestand/godi/demo/collab/clock"
 	"github.com/dustinheestand/godi/demo/collab/directory"
+	"github.com/dustinheestand/godi/demo/collab/gitrepo"
 	"github.com/dustinheestand/godi/demo/collab/keystore"
 	"github.com/dustinheestand/godi/demo/collab/ledger"
 	"github.com/dustinheestand/godi/demo/collab/policyfile"
@@ -27,27 +29,31 @@ import (
 
 // integrationEnv wires a conventional Go integration harness directly around
 // real production clients: inline httptest.Server HTTP servers for Artifacts
-// and Directory, real on-disk Ed25519 PEM keys in t.TempDir(), and a real JSONL
-// Ledger.
+// and Directory, real on-disk Ed25519 PEM keys and freeze.json in t.TempDir(),
+// a real git init/commit repo for gitrepo.Client, and a real JSONL Ledger.
 type integrationEnv struct {
 	t         *testing.T
 	now       time.Time
 	keysDir   string
 	configDir string
+	repoDir   string
 
 	mu            sync.Mutex
 	artifacts     map[domain.ArtifactID]domain.ArtifactRecord
 	vulns         map[string]domain.VulnReport
 	authors       map[domain.AuthorHandle]domain.AuthorProfile
+	emails        map[string]domain.AuthorHandle
 	ticketRoutes  map[domain.TicketID]domain.Environment
 	signingPrivs  map[string]ed25519.PrivateKey
 	authorLookups map[domain.AuthorHandle]int
 	ticketLookups map[domain.TicketID]int
+	emailLookups  map[string]int
 	failVulns     bool
 	failAuthors   bool
 
 	artifactsClient *artifacts.Client
 	directoryClient *directory.Client
+	gitRepoClient   *gitrepo.Client
 	keystoreStore   *keystore.Store
 	policyStore     *policyfile.Store
 	ledger          *ledger.Ledger
@@ -61,11 +67,14 @@ func newIntegrationEnv(t *testing.T) *integrationEnv {
 	root := t.TempDir()
 	keysDir := filepath.Join(root, "keys")
 	configDir := filepath.Join(root, "config")
-	for _, dir := range []string{keysDir, configDir} {
+	repoDir := filepath.Join(root, "repo")
+	for _, dir := range []string{keysDir, configDir, repoDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatalf("mkdir %s: %v", dir, err)
 		}
 	}
+
+	initGitRepo(t, repoDir)
 
 	led, err := ledger.Open(filepath.Join(root, "promotions.jsonl"))
 	if err != nil {
@@ -77,15 +86,19 @@ func newIntegrationEnv(t *testing.T) *integrationEnv {
 		now:           now,
 		keysDir:       keysDir,
 		configDir:     configDir,
+		repoDir:       repoDir,
 		artifacts:     make(map[domain.ArtifactID]domain.ArtifactRecord),
 		vulns:         make(map[string]domain.VulnReport),
 		authors:       make(map[domain.AuthorHandle]domain.AuthorProfile),
+		emails:        make(map[string]domain.AuthorHandle),
 		ticketRoutes:  make(map[domain.TicketID]domain.Environment),
 		signingPrivs:  make(map[string]ed25519.PrivateKey),
 		authorLookups: make(map[domain.AuthorHandle]int),
 		ticketLookups: make(map[domain.TicketID]int),
+		emailLookups:  make(map[string]int),
 		keystoreStore: &keystore.Store{FS: os.DirFS(keysDir)},
 		policyStore:   &policyfile.Store{FS: os.DirFS(configDir), FreezePath: policyfile.DefaultFreezePath},
+		gitRepoClient: &gitrepo.Client{RepoDir: repoDir},
 		ledger:        led,
 		nowFn:         func() time.Time { return now },
 	}
@@ -106,6 +119,7 @@ func newIntegrationEnv(t *testing.T) *integrationEnv {
 	env.handler = NewService(Config{
 		Artifacts:    env.artifactsClient,
 		Directory:    env.directoryClient,
+		GitRepo:      env.gitRepoClient,
 		Keystore:     env.keystoreStore,
 		PolicyFile:   env.policyStore,
 		Ledger:       env.ledger,
@@ -187,6 +201,18 @@ func (e *integrationEnv) directoryMux() http.Handler {
 			"security_trained": prof.SecurityTrained,
 		})
 	})
+	mux.HandleFunc("GET /v1/users", func(w http.ResponseWriter, r *http.Request) {
+		email := r.URL.Query().Get("email")
+		e.mu.Lock()
+		e.emailLookups[email]++
+		h, ok := e.emails[email]
+		e.mu.Unlock()
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"handle": string(h)})
+	})
 	mux.HandleFunc("GET /v1/tickets/{id}/route", func(w http.ResponseWriter, r *http.Request) {
 		id := domain.TicketID(r.PathValue("id"))
 		e.mu.Lock()
@@ -233,6 +259,12 @@ func (e *integrationEnv) seedAuthor(p domain.AuthorProfile) {
 	e.mu.Unlock()
 }
 
+func (e *integrationEnv) seedEmail(email string, handle domain.AuthorHandle) {
+	e.mu.Lock()
+	e.emails[email] = handle
+	e.mu.Unlock()
+}
+
 func (e *integrationEnv) seedTicketRoute(id domain.TicketID, env domain.Environment) {
 	e.mu.Lock()
 	e.ticketRoutes[id] = env
@@ -268,6 +300,34 @@ func (e *integrationEnv) writeFreezeWindow(w domain.FreezeWindow) {
 
 func (e *integrationEnv) clearFreezeWindow() {
 	_ = os.Remove(filepath.Join(e.configDir, policyfile.DefaultFreezePath))
+}
+
+func (e *integrationEnv) createGitCommit(email, msg string) domain.CommitSHA {
+	e.t.Helper()
+	cmd := exec.Command("git", "-C", e.repoDir, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-q", "-m", msg)
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=Release Author",
+		"GIT_AUTHOR_EMAIL="+email,
+		"GIT_COMMITTER_NAME=Release Author",
+		"GIT_COMMITTER_EMAIL="+email,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		e.t.Fatalf("git commit: %v\n%s", err, string(out))
+	}
+	rev := exec.Command("git", "-C", e.repoDir, "rev-parse", "HEAD")
+	out, err := rev.CombinedOutput()
+	if err != nil {
+		e.t.Fatalf("git rev-parse: %v\n%s", err, string(out))
+	}
+	return domain.CommitSHA(strings.TrimSpace(string(out)))
+}
+
+func initGitRepo(t *testing.T, dir string) {
+	t.Helper()
+	cmd := exec.Command("git", "init", "-q", "-b", "main", dir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, string(out))
+	}
 }
 
 func (e *integrationEnv) post(path, body string, headers map[string]string) *httptest.ResponseRecorder {
@@ -448,5 +508,41 @@ func TestIntegration_PromoteOptionalEnvRoutesLazily(t *testing.T) {
 		`{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}}}`, headers)
 	if missRec.Code != http.StatusNotFound {
 		t.Fatalf("missing ticket status = %d, want 404", missRec.Code)
+	}
+}
+
+func TestIntegration_WebhookGitTagUsesRealGitRepoAndDirectory(t *testing.T) {
+	env := newIntegrationEnv(t)
+	sha := env.createGitCommit("alice@example.com", "Release v2.4.0")
+	env.seedEmail("alice@example.com", "alice")
+	env.seedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	for _, id := range []domain.ArtifactID{"api@v1", "worker@v1"} {
+		d := "sha256:" + string(id)
+		env.seedArtifact(domain.ArtifactRecord{
+			ID: id, Digest: d, CommitSHA: sha, KeyID: "releng-2026",
+			Signature: env.sign("releng-2026", d), CreatedAt: env.now.Add(-time.Hour),
+		})
+		env.seedVuln(d, domain.VulnReport{ArtifactID: id})
+	}
+
+	body := `{"ref":"refs/tags/prod/v2.4.0","head_commit":{"id":"` + string(sha) + `"},"artifacts":["api@v1","worker@v1"],"repository":"acme/payments"}`
+	rec := env.post("/webhooks/git-tag", body, map[string]string{
+		auth.HeaderCallerSubject: "git-webhook",
+		auth.HeaderCallerTeam:    "ci",
+		headerWebhookDelivery:    "CI-77",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("webhook status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got wire.PromoteResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if !got.Decision.Allowed || got.Decision.Initiator != "alice" || got.Receipt == nil || got.Receipt.TicketID != "CI-77" {
+		t.Fatalf("unexpected webhook response: %+v", got)
+	}
+	if env.emailLookups["alice@example.com"] != 1 || env.authorLookups["alice"] != 1 {
+		t.Fatalf("expected 1 email & 1 author lookup, got email=%d author=%d",
+			env.emailLookups["alice@example.com"], env.authorLookups["alice"])
 	}
 }

@@ -102,10 +102,16 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 		{"dry-run invalid env", "/v1/dry-run", `{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"mars"}`},
 		{"promote bad JSON", "/v1/releases/REL-1/promote", `{`},
 		{"promote missing bundle", "/v1/releases/REL-1/promote", `{"release":{"initiator":"alice"}}`},
-		{"promote blank initiator", "/v1/releases/REL-1/promote", `{"release":{"initiator":" ","bundle":{"refs":["api@v1"]}},"destination":{"env":"prod"}}`},
-		{"promote empty refs", "/v1/releases/REL-1/promote", `{"release":{"initiator":"alice","bundle":{"refs":[]}},"destination":{"env":"prod"}}`},
+		{"promote blank initiator", "/v1/releases/REL-1/promote", `{"release":{"initiator":" ","bundle":{"refs":["api@v1"]}}}`},
+		{"promote empty refs", "/v1/releases/REL-1/promote", `{"release":{"initiator":"alice","bundle":{"refs":[]}}}`},
 		{"promote invalid env", "/v1/releases/REL-1/promote", `{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"mars"}}`},
-		{"promote blank ticket_id", "/v1/releases/%20/promote", `{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"prod"}}`},
+		{"promote blank ticket_id", "/v1/releases/%20/promote", `{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}}}`},
+		{"webhook bad JSON", "/webhooks/git-tag", `{`},
+		{"webhook missing head_commit", "/webhooks/git-tag", `{"ref":"refs/tags/prod/v1","artifacts":["api@v1"]}`},
+		{"webhook blank head_commit.id", "/webhooks/git-tag", `{"ref":"refs/tags/prod/v1","head_commit":{"id":" "},"artifacts":["api@v1"]}`},
+		{"webhook bad ref prefix", "/webhooks/git-tag", `{"ref":"refs/heads/main","head_commit":{"id":"abc"},"artifacts":["api@v1"]}`},
+		{"webhook missing tag segment", "/webhooks/git-tag", `{"ref":"refs/tags/prod","head_commit":{"id":"abc"},"artifacts":["api@v1"]}`},
+		{"webhook empty artifacts", "/webhooks/git-tag", `{"ref":"refs/tags/prod/v1","head_commit":{"id":"abc"},"artifacts":[]}`},
 	}
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -124,9 +130,13 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 	if rec := env.post("/v1/releases/REL-MISS/promote", `{"release":{"initiator":"alice","bundle":{"refs":["missing@v1"]}},"destination":{"env":"prod"}}`, authed); rec.Code != http.StatusNotFound {
 		t.Fatalf("promote missing artifact status = %d, want 404", rec.Code)
 	}
+	if rec := env.post("/webhooks/git-tag", `{"ref":"refs/tags/prod/v1","head_commit":{"id":"0000000"},"artifacts":["api@v1"]}`, authed); rec.Code != http.StatusNotFound {
+		t.Fatalf("webhook unknown commit status = %d, want 404", rec.Code)
+	}
 
+	// Custom GatePolicies slice exercises multi-policy sorting.
 	customH := NewService(Config{
-		Artifacts: env.artifactsClient, Directory: env.directoryClient,
+		Artifacts: env.artifactsClient, Directory: env.directoryClient, GitRepo: env.gitRepoClient,
 		Keystore: env.keystoreStore, PolicyFile: env.policyStore, Ledger: env.ledger, Now: env.nowFn,
 		MaxBodyBytes: wire.DefaultMaxBodyBytes,
 		GatePolicies: []GatePolicy{
@@ -137,8 +147,10 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 		},
 	}).HTTPHandler()
 	env.seedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	sha := env.createGitCommit("alice@example.com", "base")
+	env.seedEmail("alice@example.com", "alice")
 	env.seedArtifact(domain.ArtifactRecord{
-		ID: "api@v1", Digest: "sha256:api@v1", CommitSHA: "abc", CreatedAt: env.now.Add(-time.Hour),
+		ID: "api@v1", Digest: "sha256:api@v1", CommitSHA: sha, CreatedAt: env.now.Add(-time.Hour),
 	})
 	env.seedVuln("sha256:api@v1", domain.VulnReport{ArtifactID: "api@v1"})
 	cReq := httptest.NewRequest(http.MethodPost, "/v1/dry-run", strings.NewReader(`{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"dev"}`))
@@ -149,11 +161,12 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 		t.Fatalf("custom gate policies status = %d, want 200", cRec.Code)
 	}
 
+	// Body too large across all three endpoints.
 	smallH := NewService(Config{
-		Artifacts: env.artifactsClient, Directory: env.directoryClient,
+		Artifacts: env.artifactsClient, Directory: env.directoryClient, GitRepo: env.gitRepoClient,
 		Keystore: env.keystoreStore, PolicyFile: env.policyStore, Ledger: env.ledger, Now: env.nowFn, MaxBodyBytes: 2,
 	}).HTTPHandler()
-	for _, path := range []string{"/v1/dry-run", "/v1/releases/REL-1/promote"} {
+	for _, path := range []string{"/v1/dry-run", "/v1/releases/REL-1/promote", "/webhooks/git-tag"} {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("12345"))
 		rec := httptest.NewRecorder()
 		smallH.ServeHTTP(rec, req)
@@ -162,18 +175,31 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 		}
 	}
 
+	// Blocked webhook skips write and returns 200 with Allowed=false.
+	if rec := env.post("/webhooks/git-tag",
+		`{"ref":"refs/tags/prod/v1","head_commit":{"id":"`+string(sha)+`"},"artifacts":["api@v1"]}`,
+		authed,
+	); rec.Code != http.StatusOK {
+		t.Fatalf("blocked webhook status = %d, want 200", rec.Code)
+	}
+
+	// Missing X-Webhook-Delivery header on allowed webhook returns 400.
 	env.seedArtifact(domain.ArtifactRecord{
-		ID: "ok@v1", Digest: "sha256:ok", CommitSHA: "abc",
+		ID: "ok@v1", Digest: "sha256:ok", CommitSHA: sha,
 		KeyID: "releng-2026", Signature: env.sign("releng-2026", "sha256:ok"),
 		CreatedAt: env.now,
 	})
 	env.seedVuln("sha256:ok", domain.VulnReport{ArtifactID: "ok@v1"})
+	if missHdr := env.post("/webhooks/git-tag", `{"ref":"refs/tags/prod/v1","head_commit":{"id":"`+string(sha)+`"},"artifacts":["ok@v1"]}`, authed); missHdr.Code != http.StatusBadRequest {
+		t.Fatalf("missing webhook delivery status = %d, want 400", missHdr.Code)
+	}
 
+	// Backend errors map to 500 across policyfile, keystore, vuln, directory, ledger.
 	boom := errors.New("backend failure")
 
 	t.Run("policyfile error -> 500", func(t *testing.T) {
 		h := NewService(Config{
-			Artifacts: env.artifactsClient, Directory: env.directoryClient,
+			Artifacts: env.artifactsClient, Directory: env.directoryClient, GitRepo: env.gitRepoClient,
 			Keystore:   env.keystoreStore,
 			PolicyFile: &policyfile.Store{FS: errFS{boom}, FreezePath: policyfile.DefaultFreezePath},
 			Ledger:     env.ledger, Now: env.nowFn, MaxBodyBytes: wire.DefaultMaxBodyBytes,
@@ -189,7 +215,7 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 
 	t.Run("keystore error -> 500", func(t *testing.T) {
 		h := NewService(Config{
-			Artifacts: env.artifactsClient, Directory: env.directoryClient,
+			Artifacts: env.artifactsClient, Directory: env.directoryClient, GitRepo: env.gitRepoClient,
 			Keystore: &keystore.Store{FS: errFS{boom}}, PolicyFile: env.policyStore,
 			Ledger: env.ledger, Now: env.nowFn, MaxBodyBytes: wire.DefaultMaxBodyBytes,
 		}).HTTPHandler()
@@ -230,13 +256,13 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("ledger commit error -> 500 on promote", func(t *testing.T) {
+	t.Run("ledger commit error -> 500 on promote and webhook", func(t *testing.T) {
 		failLedger, err := ledger.Open(filepath.Join(t.TempDir(), "missing", "promotions.jsonl"))
 		if err != nil {
 			t.Fatalf("open failing ledger: %v", err)
 		}
 		h := NewService(Config{
-			Artifacts: env.artifactsClient, Directory: env.directoryClient,
+			Artifacts: env.artifactsClient, Directory: env.directoryClient, GitRepo: env.gitRepoClient,
 			Keystore: env.keystoreStore, PolicyFile: env.policyStore,
 			Ledger: failLedger, Now: env.nowFn, MaxBodyBytes: wire.DefaultMaxBodyBytes,
 		}).HTTPHandler()
@@ -246,6 +272,14 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 		h.ServeHTTP(w1, r1)
 		if w1.Code != http.StatusInternalServerError {
 			t.Fatalf("promote got %d, want 500", w1.Code)
+		}
+		r2 := httptest.NewRequest(http.MethodPost, "/webhooks/git-tag", strings.NewReader(`{"ref":"refs/tags/prod/v1","head_commit":{"id":"`+string(sha)+`"},"artifacts":["ok@v1"]}`))
+		r2.Header.Set(auth.HeaderCallerSubject, "ci")
+		r2.Header.Set(headerWebhookDelivery, "CI-1")
+		w2 := httptest.NewRecorder()
+		h.ServeHTTP(w2, r2)
+		if w2.Code != http.StatusInternalServerError {
+			t.Fatalf("webhook got %d, want 500", w2.Code)
 		}
 	})
 }
