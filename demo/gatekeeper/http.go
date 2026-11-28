@@ -21,9 +21,10 @@ type HTTPConfig struct {
 type httpHandlerIn struct {
 	fx.In
 
-	DryRun  dryRunFunc
-	Promote promoteFunc
-	Config  HTTPConfig
+	DryRun        dryRunFunc
+	Promote       promoteFunc
+	CommitPromote commitPromoteFunc
+	Config        HTTPConfig
 }
 
 func provideHTTPHandler() fx.Option {
@@ -36,6 +37,7 @@ func newHTTPHandler(in httpHandlerIn) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/dry-run", jsonRoute(maxBody, in.DryRun))
 	mux.HandleFunc("POST /v1/releases/{ticket_id}/promote", jsonRoute(maxBody, in.Promote, PathParamTicketID))
+	mux.HandleFunc("POST /webhooks/git-tag", jsonRoute(maxBody, in.CommitPromote))
 	return auth.HTTPMiddleware(mux)
 }
 

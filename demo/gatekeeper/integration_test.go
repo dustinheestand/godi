@@ -17,6 +17,7 @@ import (
 	"github.com/dustinheestand/godi/demo/collab/auth"
 	"github.com/dustinheestand/godi/demo/collab/clock/clocktest"
 	"github.com/dustinheestand/godi/demo/collab/directory/directorytest"
+	"github.com/dustinheestand/godi/demo/collab/gitrepo/gitrepotest"
 	"github.com/dustinheestand/godi/demo/collab/keystore/keystoretest"
 	"github.com/dustinheestand/godi/demo/collab/ledger/ledgertest"
 	"github.com/dustinheestand/godi/demo/collab/policyfile/policyfiletest"
@@ -34,6 +35,7 @@ type integrationController struct {
 	now        time.Time
 	artifacts  *artifactstest.Controller
 	directory  *directorytest.Controller
+	gitRepo    *gitrepotest.Controller
 	keystore   *keystoretest.Controller
 	policyFile *policyfiletest.Controller
 	ledger     *ledgertest.Controller
@@ -47,6 +49,7 @@ func setUpIntegration(t *testing.T) (http.Handler, *integrationController) {
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	artMod, artCtrl := artifactstest.Module(t)
 	dirMod, dirCtrl := directorytest.Module(t)
+	repoMod, repoCtrl := gitrepotest.Module(t)
 	ksMod, ksCtrl := keystoretest.Module(t)
 	pfMod, pfCtrl := policyfiletest.Module(t)
 	ledMod, ledCtrl := ledgertest.Module(t)
@@ -55,7 +58,7 @@ func setUpIntegration(t *testing.T) (http.Handler, *integrationController) {
 	var handler http.Handler
 	app := fxtest.New(t,
 		fx.NopLogger,
-		artMod, dirMod, ksMod, pfMod, ledMod, clkMod,
+		artMod, dirMod, repoMod, ksMod, pfMod, ledMod, clkMod,
 		fx.Supply(
 			&http.Client{},
 			gatekeeper.FreshnessConfig{MaxProdAge: 24 * time.Hour},
@@ -72,6 +75,7 @@ func setUpIntegration(t *testing.T) (http.Handler, *integrationController) {
 		now:        now,
 		artifacts:  artCtrl,
 		directory:  dirCtrl,
+		gitRepo:    repoCtrl,
 		keystore:   ksCtrl,
 		policyFile: pfCtrl,
 		ledger:     ledCtrl,
@@ -233,6 +237,8 @@ func TestIntegration_DryRunPromoteAndPolicies(t *testing.T) {
 func TestIntegration_InboundIOFailureModesMapToHTTPStatus(t *testing.T) {
 	handler, ctrl := setUpIntegration(t)
 
+	sha := ctrl.gitRepo.SeedCommit("alice@example.com")
+	ctrl.directory.SeedEmail("alice@example.com", "alice")
 	ctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
 	ctrl.artifacts.SeedArtifact(domain.ArtifactRecord{
 		ID: "api@v1", Digest: "sha256:api@v1", CommitSHA: "deadbeef",
@@ -279,6 +285,22 @@ func TestIntegration_InboundIOFailureModesMapToHTTPStatus(t *testing.T) {
 			wantSubstr: "invalid environment",
 		},
 		{
+			name:       "unparseable webhook tag ref",
+			path:       "/webhooks/git-tag",
+			body:       `{"ref":"refs/heads/main","head_commit":{"id":"` + string(sha) + `"},"artifacts":["api@v1"]}`,
+			headers:    map[string]string{auth.HeaderCallerSubject: "git-webhook", gatekeeper.HeaderWebhookDelivery: "CI-1"},
+			wantStatus: http.StatusBadRequest,
+			wantSubstr: "refs/tags/",
+		},
+		{
+			name:       "missing webhook delivery header blocks write",
+			path:       "/webhooks/git-tag",
+			body:       `{"ref":"refs/tags/prod/v1.0.0","head_commit":{"id":"` + string(sha) + `"},"artifacts":["api@v1"]}`,
+			headers:    authed,
+			wantStatus: http.StatusBadRequest,
+			wantSubstr: gatekeeper.HeaderWebhookDelivery,
+		},
+		{
 			name:       "missing auth header returns 401",
 			path:       "/v1/dry-run",
 			body:       `{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"prod"}`,
@@ -291,6 +313,14 @@ func TestIntegration_InboundIOFailureModesMapToHTTPStatus(t *testing.T) {
 			path:       "/v1/dry-run",
 			body:       `{"change":{"author":"alice","artifacts":["missing@v1"]},"target_track":"prod"}`,
 			headers:    authed,
+			wantStatus: http.StatusNotFound,
+			wantSubstr: "not found",
+		},
+		{
+			name:       "unknown git commit returns 404",
+			path:       "/webhooks/git-tag",
+			body:       `{"ref":"refs/tags/prod/v1.0.0","head_commit":{"id":"0000000"},"artifacts":["api@v1"]}`,
+			headers:    map[string]string{auth.HeaderCallerSubject: "git-webhook", gatekeeper.HeaderWebhookDelivery: "CI-2"},
 			wantStatus: http.StatusNotFound,
 			wantSubstr: "not found",
 		},
@@ -585,6 +615,87 @@ func TestIntegration_PromoteEnvAsyncTicketRoutingAndSingleflight(t *testing.T) {
 		t.Fatalf("missing ticket status = %d, want 404 (body=%s)", missingRec.Code, missingRec.Body.String())
 	}
 	if diff := cmp.Diff([]domain.PromotionReceipt{wantRoutedReceipt, wantExplicitReceipt}, ctrl.ledger.RecordedPromotions()); diff != "" {
+		t.Fatalf("RecordedPromotions mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(t *testing.T) {
+	handler, ctrl := setUpIntegration(t)
+	ctrl.artifacts.SetLookupDelay(8 * time.Millisecond)
+	ctrl.directory.SetLookupDelay(8 * time.Millisecond)
+
+	sha := ctrl.gitRepo.SeedCommit("alice@example.com")
+	ctrl.directory.SeedEmail("alice@example.com", "alice")
+	ctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	artifactsList := []domain.ArtifactID{"api@v1", "worker@v1", "web@v1"}
+	for _, id := range artifactsList {
+		digest := "sha256:" + string(id)
+		ctrl.artifacts.SeedArtifact(domain.ArtifactRecord{
+			ID:        id,
+			Digest:    digest,
+			CommitSHA: sha,
+			KeyID:     "releng-2026",
+			Signature: ctrl.keystore.Sign("releng-2026", digest),
+			CreatedAt: ctrl.now.Add(-2 * time.Hour),
+		})
+		ctrl.artifacts.SeedVulnReport(digest, domain.VulnReport{ArtifactID: id, High: 1})
+	}
+
+	caller := domain.Caller{Subject: "git-webhook", Team: "ci", IsBot: true}
+	rec := doJSONRequest(t, handler, "/webhooks/git-tag",
+		`{"ref":"refs/tags/prod/v1.0.0","head_commit":{"id":"`+string(sha)+`"},"artifacts":["api@v1","worker@v1","web@v1"],"repository":"acme/payments"}`,
+		map[string]string{
+			auth.HeaderCallerSubject:         "git-webhook",
+			auth.HeaderCallerTeam:            "ci",
+			auth.HeaderCallerBot:             "true",
+			gatekeeper.HeaderWebhookDelivery: "CI-77",
+		},
+	)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got wire.PromoteResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	wantReceipt := domain.PromotionReceipt{
+		PromotionID:   "promo-0001",
+		Env:           domain.EnvProd,
+		ArtifactIDs:   artifactsList,
+		PromotedBy:    "alice",
+		ApprovedBy:    caller,
+		TicketID:      "CI-77",
+		RecordedAt:    ctrl.now,
+		LedgerVersion: 1,
+	}
+	want := wire.PromoteResponse{
+		Decision: domain.GateDecision{
+			Allowed:        true,
+			TargetEnv:      domain.EnvProd,
+			Initiator:      "alice",
+			InitiatorTrust: domain.TrustMaintainer,
+			RequestedBy:    caller,
+			Assessments: []domain.ArtifactAssessment{
+				{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
+				{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: true},
+				{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: true},
+			},
+		},
+		Receipt: &wantReceipt,
+	}
+	if diff := cmp.Diff(want, got, ignoreVerdictsJSON); diff != "" {
+		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
+	}
+	if ctrl.directory.EmailLookupCount("alice@example.com") != 1 {
+		t.Fatalf("expected 1 directory email lookup, got %d", ctrl.directory.EmailLookupCount("alice@example.com"))
+	}
+	if ctrl.directory.AuthorLookupCount("alice") != 1 {
+		t.Fatalf("expected 1 directory author lookup, got %d", ctrl.directory.AuthorLookupCount("alice"))
+	}
+	if ctrl.policyFile.ReadCount() != 1 {
+		t.Fatalf("expected 1 freeze.json read across 3 artifacts, got %d", ctrl.policyFile.ReadCount())
+	}
+	if diff := cmp.Diff([]domain.PromotionReceipt{wantReceipt}, ctrl.ledger.RecordedPromotions()); diff != "" {
 		t.Fatalf("RecordedPromotions mismatch (-want +got):\n%s", diff)
 	}
 }

@@ -85,13 +85,14 @@ func DefaultPolicyPlugins() fx.Option {
 	)
 }
 
-// ServiceModule wires the entire data graph ONCE, plus all HTTP+JSON RPC
-// boundaries, handlers, and the net/http router.
+// ServiceModule wires the entire data graph ONCE, plus all three HTTP+JSON
+// RPC boundaries, handlers, and the net/http router.
 func ServiceModule() fx.Option {
 	return fx.Options(
 		boundaryInputsModule(),
 		dryRunWireModule(),
 		promoteWireModule(),
+		commitPromoteWireModule(),
 		provideAuthorProfile(),
 		provideAuthorRiskScore(),
 		provideAuthorTrust(),
@@ -101,11 +102,13 @@ func ServiceModule() fx.Option {
 		provideArtifactAssessment(),
 		provideArtifactAssessments(),
 		provideGateDecision(),
+		provideCommitAuthor(),
 		providePromoteEnv(),
 		provideFreezeWindow(),
 		providePromotionWriter(),
 		provideDryRunHandler(),
 		providePromoteHandler(),
+		provideCommitPromoteHandler(),
 		provideHTTPHandler(),
 		DefaultPolicyPlugins(),
 	)

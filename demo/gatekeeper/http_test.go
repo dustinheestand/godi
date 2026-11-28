@@ -23,6 +23,8 @@ type httpRouterController struct {
 	dryRunErr   error
 	promoteResp wire.PromoteResponse
 	promoteErr  error
+	commitResp  wire.PromoteResponse
+	commitErr   error
 	lastReq     wire.InboundRequest
 }
 
@@ -38,14 +40,18 @@ func setUpHTTPHandler(t *testing.T, cfg HTTPConfig) (http.Handler, *httpRouterCo
 			ctrl.lastReq = req
 			return ctrl.promoteResp, ctrl.promoteErr
 		}
+		commitPromote commitPromoteFunc = func(_ context.Context, req wire.InboundRequest) (wire.PromoteResponse, error) {
+			ctrl.lastReq = req
+			return ctrl.commitResp, ctrl.commitErr
+		}
 	)
 	return buildWithFx[http.Handler](t,
 		provideHTTPHandler(),
-		fx.Supply(dryRun, promote, cfg),
+		fx.Supply(dryRun, promote, commitPromote, cfg),
 	), ctrl
 }
 
-func TestHTTPHandler_routesEndpoints(t *testing.T) {
+func TestHTTPHandler_routesAllThreeEndpoints(t *testing.T) {
 	h, ctrl := setUpHTTPHandler(t, HTTPConfig{MaxBodyBytes: wire.DefaultMaxBodyBytes})
 
 	ctrl.dryRunResp = wire.DryRunResponse{
@@ -91,6 +97,32 @@ func TestHTTPHandler_routesEndpoints(t *testing.T) {
 	if diff := cmp.Diff(wantPromReq, ctrl.lastReq); diff != "" {
 		t.Fatalf("promote InboundRequest mismatch (-want +got):\n%s", diff)
 	}
+
+	ctrl.commitResp = wire.PromoteResponse{
+		Decision: domain.GateDecision{Allowed: true, TargetEnv: domain.EnvProd},
+		Receipt:  &domain.PromotionReceipt{PromotionID: "promo-2", TicketID: "CI-9"},
+	}
+	ciReq := httptest.NewRequest(http.MethodPost, "/webhooks/git-tag", strings.NewReader(`{"raw":3}`))
+	ciReq.Header.Set(HeaderWebhookDelivery, "CI-9")
+	ciRec := httptest.NewRecorder()
+	h.ServeHTTP(ciRec, ciReq)
+	if ciRec.Code != http.StatusOK {
+		t.Fatalf("commit-promote status = %d, body = %s", ciRec.Code, ciRec.Body.String())
+	}
+	var ciGot wire.PromoteResponse
+	if err := json.Unmarshal(ciRec.Body.Bytes(), &ciGot); err != nil {
+		t.Fatalf("unmarshal commit-promote: %v", err)
+	}
+	if diff := cmp.Diff(ctrl.commitResp, ciGot); diff != "" {
+		t.Fatalf("commit-promote PromoteResponse mismatch (-want +got):\n%s", diff)
+	}
+	wantCIReq := wire.InboundRequest{
+		Body:    []byte(`{"raw":3}`),
+		Headers: http.Header{HeaderWebhookDelivery: []string{"CI-9"}},
+	}
+	if diff := cmp.Diff(wantCIReq, ctrl.lastReq); diff != "" {
+		t.Fatalf("commit-promote InboundRequest mismatch (-want +got):\n%s", diff)
+	}
 }
 
 func TestHTTPHandler_mapsErrorCategoriesToStatusCodes(t *testing.T) {
@@ -103,7 +135,7 @@ func TestHTTPHandler_mapsErrorCategoriesToStatusCodes(t *testing.T) {
 		{name: "invalid request -> 400", path: "/v1/dry-run", err: domain.ErrInvalidRequest, wantStatus: http.StatusBadRequest},
 		{name: "unauthenticated -> 401", path: "/v1/dry-run", err: auth.ErrUnauthenticated, wantStatus: http.StatusUnauthorized},
 		{name: "not found -> 404", path: "/v1/releases/REL-1/promote", err: domain.ErrNotFound, wantStatus: http.StatusNotFound},
-		{name: "already promoted -> 409", path: "/v1/releases/REL-1/promote", err: ledger.ErrAlreadyPromoted, wantStatus: http.StatusConflict},
+		{name: "already promoted -> 409", path: "/webhooks/git-tag", err: ledger.ErrAlreadyPromoted, wantStatus: http.StatusConflict},
 		{name: "unexpected -> 500", path: "/v1/dry-run", err: errors.New("db down"), wantStatus: http.StatusInternalServerError},
 	}
 
@@ -112,6 +144,7 @@ func TestHTTPHandler_mapsErrorCategoriesToStatusCodes(t *testing.T) {
 			h, ctrl := setUpHTTPHandler(t, HTTPConfig{MaxBodyBytes: wire.DefaultMaxBodyBytes})
 			ctrl.dryRunErr = tc.err
 			ctrl.promoteErr = tc.err
+			ctrl.commitErr = tc.err
 
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(`{}`)))
@@ -130,7 +163,7 @@ func TestHTTPHandler_mapsErrorCategoriesToStatusCodes(t *testing.T) {
 }
 
 func TestHTTPHandler_rejectsOversizedBodiesWith413(t *testing.T) {
-	paths := []string{"/v1/dry-run", "/v1/releases/REL-1/promote"}
+	paths := []string{"/v1/dry-run", "/v1/releases/REL-1/promote", "/webhooks/git-tag"}
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {
 			h, _ := setUpHTTPHandler(t, HTTPConfig{MaxBodyBytes: 4})

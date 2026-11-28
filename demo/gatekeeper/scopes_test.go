@@ -27,7 +27,7 @@ func (unhandledGateScope) IsGateScope(GateScopeMarker) {}
 
 type stubAuthorCaseModule struct{ fx.In }
 
-func (stubAuthorCaseModule) produce(_ context.Context, _ DryRunScope) (domain.AuthorHandle, error) {
+func (stubAuthorCaseModule) produce(_ context.Context, _ CommitPromoteScope) (domain.AuthorHandle, error) {
 	return "carol", nil
 }
 
@@ -49,7 +49,7 @@ func TestBoundaryAuthorHandle_routesRegisteredCase(t *testing.T) {
 		fxscope.Case[AuthorScope](fxscope.Provide(stubAuthorCaseModule.produce)),
 	)
 
-	scopeToken := DryRunScope{}
+	scopeToken := CommitPromoteScope{}
 	ctx := scope.Enter(t.Context(), scopeToken)
 	got, err := sut(ctx, scopeToken)
 	if err != nil {

@@ -71,6 +71,16 @@ func (PromoteScope) ThisIsAScope(source.ScopeMarker) {}
 func (PromoteScope) IsAuthorScope(AuthorScopeMarker) {}
 func (PromoteScope) IsGateScope(GateScopeMarker)     {}
 
+// CommitPromoteScope wraps the raw inbound HTTP request for
+// POST /webhooks/git-tag.
+type CommitPromoteScope struct {
+	Req wire.InboundRequest
+}
+
+func (CommitPromoteScope) ThisIsAScope(source.ScopeMarker) {}
+func (CommitPromoteScope) IsAuthorScope(AuthorScopeMarker) {}
+func (CommitPromoteScope) IsGateScope(GateScopeMarker)     {}
+
 // ArtifactScope is a concrete per-artifact sub-scope holding Parent directly
 // so child modules can invoke GateScope and AuthorScope sources with s.Parent.
 type ArtifactScope struct {
