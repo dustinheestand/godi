@@ -959,3 +959,62 @@ func TestIntegration_PromotedScopeReusesPreWriteCachesAndReadsPostWriteLedger(t 
 		t.Fatalf("unexpected second audit: %+v", got2.Audit)
 	}
 }
+
+func TestIntegration_BuilderRiskSharesAuthorEntityKeyedPoolWithInitiator(t *testing.T) {
+	handler, ctrl := setUpIntegration(t)
+	ctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})                     // risk 0
+	ctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: "bob", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1}) // risk 75
+
+	seedBuilt := func(id domain.ArtifactID, builder domain.AuthorHandle) {
+		d := "sha256:" + string(id)
+		ctrl.artifacts.SeedArtifact(domain.ArtifactRecord{
+			ID:        id,
+			Digest:    d,
+			CommitSHA: "aaa111",
+			BuiltBy:   builder,
+			KeyID:     "releng-2026",
+			Signature: ctrl.keystore.Sign("releng-2026", d),
+			CreatedAt: ctrl.now.Add(-1 * time.Hour),
+		})
+		ctrl.artifacts.SeedVulnReport(d, domain.VulnReport{ArtifactID: id})
+	}
+	seedBuilt("alice1@v1", "alice")
+	seedBuilt("alice2@v1", "alice")
+	seedBuilt("bob1@v1", "bob")
+	seedBuilt("bob2@v1", "bob")
+
+	headers := map[string]string{
+		auth.HeaderCallerSubject: "ci-runner",
+		auth.HeaderCallerTeam:    "platform",
+	}
+
+	// Alice initiates prod dry-run of 2 alice-built + 2 bob-built artifacts:
+	// AuthorEntityScope coalesces initiator + builder lookups to 1x alice and 1x bob.
+	rec := doJSONRequest(t, handler, "/v1/dry-run",
+		`{"change":{"author":"alice","artifacts":["alice1@v1","alice2@v1","bob1@v1","bob2@v1"]},"target_track":"prod"}`,
+		headers,
+	)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got wire.DryRunResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	wantBlockers := []string{
+		`bob1@v1 [artifact-builder-risk]: artifact builder "bob" risk score 75 meets or exceeds prod limit 50`,
+		`bob2@v1 [artifact-builder-risk]: artifact builder "bob" risk score 75 meets or exceeds prod limit 50`,
+	}
+	if got.Decision.Allowed {
+		t.Fatal("expected high-risk builder to block prod dry-run")
+	}
+	if diff := cmp.Diff(wantBlockers, got.Decision.BlockingReasons); diff != "" {
+		t.Fatalf("BlockingReasons mismatch (-want +got):\n%s", diff)
+	}
+	if ctrl.directory.AuthorLookupCount("alice") != 1 {
+		t.Fatalf("expected 1 coalesced alice lookup (initiator + 2 artifacts), got %d", ctrl.directory.AuthorLookupCount("alice"))
+	}
+	if ctrl.directory.AuthorLookupCount("bob") != 1 {
+		t.Fatalf("expected 1 coalesced bob lookup (2 artifacts), got %d", ctrl.directory.AuthorLookupCount("bob"))
+	}
+}

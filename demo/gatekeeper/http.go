@@ -56,6 +56,7 @@ func jsonRoute[Resp any](
 			return
 		}
 		ctx := scope.EnterKeyed[ArtifactEntityScope](r.Context())
+		ctx = scope.EnterKeyed[AuthorEntityScope](ctx)
 		resp, err := fn(ctx, req)
 		if err != nil {
 			writeHTTPError(w, err)
