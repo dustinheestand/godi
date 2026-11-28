@@ -95,10 +95,17 @@ type fetchedArtifact struct {
 	vulns    domain.VulnReport
 }
 
-func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.GateDecision, error) {
+type gateEvalResult struct {
+	decision  domain.GateDecision
+	risk      domain.AuthorRiskScore
+	freeze    domain.FreezeWindow
+	artifacts []domain.ArtifactRecord
+}
+
+func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (gateEvalResult, error) {
 	caller, err := extractCaller(ctx)
 	if err != nil {
-		return domain.GateDecision{}, err
+		return gateEvalResult{}, err
 	}
 	now := s.now()
 
@@ -161,7 +168,7 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 	}
 
 	if err := g.Wait(); err != nil {
-		return domain.GateDecision{}, err
+		return gateEvalResult{}, err
 	}
 
 	gateIn := GateEvalInput{
@@ -213,7 +220,53 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 			}
 		}
 	}
-	return decision, nil
+	records := make([]domain.ArtifactRecord, len(fetched))
+	for i, fa := range fetched {
+		records[i] = fa.record
+	}
+	return gateEvalResult{
+		decision:  decision,
+		risk:      risk,
+		freeze:    freeze,
+		artifacts: records,
+	}, nil
+}
+
+func (s *Service) buildPromotionAudit(
+	eval gateEvalResult,
+	receipt domain.PromotionReceipt,
+) domain.PromotionAudit {
+	envCount := 0
+	for _, p := range s.ledger.ListPromotions() {
+		if p.Env == receipt.Env {
+			envCount++
+		}
+	}
+	emergencyOverride := receipt.Env == domain.EnvProd &&
+		!eval.freeze.Start.IsZero() &&
+		!receipt.RecordedAt.Before(eval.freeze.Start) &&
+		receipt.RecordedAt.Before(eval.freeze.End)
+
+	artifacts := make([]domain.PromotedArtifactAudit, len(eval.artifacts))
+	for i, r := range eval.artifacts {
+		artifacts[i] = domain.PromotedArtifactAudit{
+			ArtifactID: r.ID,
+			Digest:     r.Digest,
+			CommitSHA:  r.CommitSHA,
+			BuiltBy:    r.BuiltBy,
+		}
+	}
+	return domain.PromotionAudit{
+		PromotionID:       receipt.PromotionID,
+		LedgerVersion:     receipt.LedgerVersion,
+		TicketID:          receipt.TicketID,
+		TargetEnv:         receipt.Env,
+		Initiator:         receipt.PromotedBy,
+		InitiatorRisk:     eval.risk,
+		EmergencyOverride: emergencyOverride,
+		EnvPromotionCount: envCount,
+		Artifacts:         artifacts,
+	}
 }
 
 type batchDeploymentInput struct {
