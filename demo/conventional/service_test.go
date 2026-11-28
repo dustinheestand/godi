@@ -112,6 +112,11 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 		{"webhook bad ref prefix", "/webhooks/git-tag", `{"ref":"refs/heads/main","head_commit":{"id":"abc"},"artifacts":["api@v1"]}`},
 		{"webhook missing tag segment", "/webhooks/git-tag", `{"ref":"refs/tags/prod","head_commit":{"id":"abc"},"artifacts":["api@v1"]}`},
 		{"webhook empty artifacts", "/webhooks/git-tag", `{"ref":"refs/tags/prod/v1","head_commit":{"id":"abc"},"artifacts":[]}`},
+		{"batch-check bad JSON", "/v1/deployments/batch-check", `{`},
+		{"batch-check blank author", "/v1/deployments/batch-check", `{"author":" ","deployments":[{"env":"prod","artifacts":["api@v1"]}]}`},
+		{"batch-check empty deployments", "/v1/deployments/batch-check", `{"author":"alice","deployments":[]}`},
+		{"batch-check invalid env", "/v1/deployments/batch-check", `{"author":"alice","deployments":[{"env":"mars","artifacts":["api@v1"]}]}`},
+		{"batch-check empty artifacts", "/v1/deployments/batch-check", `{"author":"alice","deployments":[{"env":"prod","artifacts":[]}]}`},
 	}
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -124,8 +129,14 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 	if rec := env.post("/v1/dry-run", `{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"prod"}`, nil); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated status = %d, want 401", rec.Code)
 	}
+	if rec := env.post("/v1/deployments/batch-check", `{"author":"alice","deployments":[{"env":"prod","artifacts":["api@v1"]}]}`, nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("batch-check unauthenticated status = %d, want 401", rec.Code)
+	}
 	if rec := env.post("/v1/dry-run", `{"change":{"author":"alice","artifacts":["missing@v1"]},"target_track":"prod"}`, authed); rec.Code != http.StatusNotFound {
 		t.Fatalf("missing artifact status = %d, want 404", rec.Code)
+	}
+	if rec := env.post("/v1/deployments/batch-check", `{"author":"alice","deployments":[{"env":"prod","artifacts":["missing@v1"]}]}`, authed); rec.Code != http.StatusNotFound {
+		t.Fatalf("batch-check missing artifact status = %d, want 404", rec.Code)
 	}
 	if rec := env.post("/v1/releases/REL-MISS/promote", `{"release":{"initiator":"alice","bundle":{"refs":["missing@v1"]}},"destination":{"env":"prod"}}`, authed); rec.Code != http.StatusNotFound {
 		t.Fatalf("promote missing artifact status = %d, want 404", rec.Code)
@@ -166,7 +177,7 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 		Artifacts: env.artifactsClient, Directory: env.directoryClient, GitRepo: env.gitRepoClient,
 		Keystore: env.keystoreStore, PolicyFile: env.policyStore, Ledger: env.ledger, Now: env.nowFn, MaxBodyBytes: 2,
 	}).HTTPHandler()
-	for _, path := range []string{"/v1/dry-run", "/v1/releases/REL-1/promote", "/webhooks/git-tag"} {
+	for _, path := range []string{"/v1/dry-run", "/v1/releases/REL-1/promote", "/webhooks/git-tag", "/v1/deployments/batch-check"} {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("12345"))
 		rec := httptest.NewRecorder()
 		smallH.ServeHTTP(rec, req)
@@ -240,6 +251,9 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 		if r := env.post("/v1/dry-run", `{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"dev"}`, authed); r.Code != http.StatusInternalServerError {
 			t.Fatalf("got %d, want 500", r.Code)
 		}
+		if r := env.post("/v1/deployments/batch-check", `{"author":"alice","deployments":[{"env":"dev","artifacts":["api@v1"]}]}`, authed); r.Code != http.StatusInternalServerError {
+			t.Fatalf("batch-check got %d, want 500", r.Code)
+		}
 	})
 
 	t.Run("author lookup error -> 500", func(t *testing.T) {
@@ -253,6 +267,9 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 		}()
 		if r := env.post("/v1/dry-run", `{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"dev"}`, authed); r.Code != http.StatusInternalServerError {
 			t.Fatalf("got %d, want 500", r.Code)
+		}
+		if r := env.post("/v1/deployments/batch-check", `{"author":"alice","deployments":[{"env":"dev","artifacts":["api@v1"]}]}`, authed); r.Code != http.StatusInternalServerError {
+			t.Fatalf("batch-check got %d, want 500", r.Code)
 		}
 	})
 
