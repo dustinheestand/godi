@@ -10,25 +10,37 @@ import (
 )
 
 // ArtifactSnapshot bundles an artifact's provenance record with its verified
-// signature state and security vulnerability scan report.
+// signature state, security vulnerability scan report, and builder risk score.
 type ArtifactSnapshot struct {
-	Record   domain.ArtifactRecord
-	SigCheck domain.SignatureCheck
-	Vulns    domain.VulnReport
+	Record      domain.ArtifactRecord
+	SigCheck    domain.SignatureCheck
+	Vulns       domain.VulnReport
+	BuilderRisk domain.AuthorRiskScore
 }
 
 // ArtifactLoader fetches artifact records, verifies cryptographic signatures,
-// and retrieves vulnerability scan reports concurrently with per-ID deduplication.
+// retrieves vulnerability scan reports, and resolves artifact builder risk
+// concurrently with per-ID and per-builder deduplication.
 type ArtifactLoader struct {
 	catalog  ArtifactCatalog
 	verifier DigestVerifier
+	authors  AuthorStandingResolver
 }
 
 // NewArtifactLoader constructs an ArtifactLoader from narrow collaborator interfaces.
-func NewArtifactLoader(catalog ArtifactCatalog, verifier DigestVerifier) *ArtifactLoader {
+func NewArtifactLoader(catalog ArtifactCatalog, verifier DigestVerifier, authors AuthorStandingResolver) *ArtifactLoader {
 	return &ArtifactLoader{
 		catalog:  catalog,
 		verifier: verifier,
+		authors:  authors,
+	}
+}
+
+func (l *ArtifactLoader) withAuthors(authors AuthorStandingResolver) *ArtifactLoader {
+	return &ArtifactLoader{
+		catalog:  l.catalog,
+		verifier: l.verifier,
+		authors:  authors,
 	}
 }
 
@@ -52,7 +64,8 @@ func (l *ArtifactLoader) VerifySignature(ctx context.Context, art domain.Artifac
 }
 
 // Load fetches a single artifact record and then concurrently verifies its
-// signature and fetches its vulnerability report.
+// signature, fetches its vulnerability report, and resolves its builder's risk
+// score when BuiltBy is set.
 func (l *ArtifactLoader) Load(ctx context.Context, id domain.ArtifactID) (ArtifactSnapshot, error) {
 	art, err := l.catalog.LookupArtifact(ctx, id)
 	if err != nil {
@@ -60,8 +73,9 @@ func (l *ArtifactLoader) Load(ctx context.Context, id domain.ArtifactID) (Artifa
 	}
 
 	var (
-		sig   domain.SignatureCheck
-		vulns domain.VulnReport
+		sig         domain.SignatureCheck
+		vulns       domain.VulnReport
+		builderRisk domain.AuthorRiskScore
 	)
 	g := newErrGroup(ctx)
 	g.Go(func(ctx context.Context) error {
@@ -80,22 +94,39 @@ func (l *ArtifactLoader) Load(ctx context.Context, id domain.ArtifactID) (Artifa
 		vulns = rep
 		return nil
 	})
+	if art.BuiltBy != "" {
+		g.Go(func(ctx context.Context) error {
+			st, err := l.authors.ResolveByHandle(ctx, art.BuiltBy)
+			if err != nil {
+				return fmt.Errorf("resolving builder for artifact %q: %w", art.ID, err)
+			}
+			builderRisk = st.Risk
+			return nil
+		})
+	}
 	if err := g.Wait(); err != nil {
 		return ArtifactSnapshot{}, err
 	}
-	return ArtifactSnapshot{Record: art, SigCheck: sig, Vulns: vulns}, nil
+	return ArtifactSnapshot{Record: art, SigCheck: sig, Vulns: vulns, BuilderRisk: builderRisk}, nil
 }
 
 // LoadMany deduplicates ids and loads all unique artifacts concurrently,
-// guaranteeing at most one lookup, scan, and signature verification per ID.
+// guaranteeing at most one lookup, scan, and signature verification per ID
+// and deduplicating builder author lookups across artifacts.
 func (l *ArtifactLoader) LoadMany(ctx context.Context, ids []domain.ArtifactID) (map[domain.ArtifactID]ArtifactSnapshot, error) {
 	uniqueIDs := uniqueArtifactIDs(ids)
 	fetched := make([]ArtifactSnapshot, len(uniqueIDs))
 
 	g := newErrGroup(ctx)
+	loader := l
+	if r, ok := l.authors.(*AuthorResolver); ok {
+		scope := r.NewScope(g.ctx)
+		defer scope.Wait()
+		loader = l.withAuthors(scope)
+	}
 	for i, id := range uniqueIDs {
 		g.Go(func(ctx context.Context) error {
-			snap, err := l.Load(ctx, id)
+			snap, err := loader.Load(ctx, id)
 			if err != nil {
 				return err
 			}

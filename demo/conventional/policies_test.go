@@ -204,6 +204,48 @@ func TestArtifactPolicies_cases(t *testing.T) {
 		}
 	})
 
+	t.Run("ArtifactBuilderRiskPolicy", func(t *testing.T) {
+		if v := ArtifactBuilderRiskPolicy(ArtifactEvalInput{
+			Env:         domain.EnvDev,
+			Artifact:    domain.ArtifactRecord{BuiltBy: "eve"},
+			BuilderRisk: 100,
+		}); !v.Passed {
+			t.Fatalf("dev should pass: %+v", v)
+		}
+		if v := ArtifactBuilderRiskPolicy(ArtifactEvalInput{
+			Env:         domain.EnvStaging,
+			Artifact:    domain.ArtifactRecord{BuiltBy: "bob"},
+			BuilderRisk: 75,
+		}); !v.Passed {
+			t.Fatalf("staging should pass: %+v", v)
+		}
+		if v := ArtifactBuilderRiskPolicy(ArtifactEvalInput{
+			Env: domain.EnvProd,
+		}); !v.Passed || v.Reason != "no artifact builder recorded" {
+			t.Fatalf("prod empty builder should pass: %+v", v)
+		}
+		if v := ArtifactBuilderRiskPolicy(ArtifactEvalInput{
+			Env:         domain.EnvProd,
+			Artifact:    domain.ArtifactRecord{BuiltBy: "carol"},
+			BuilderRisk: 49,
+		}); !v.Passed {
+			t.Fatalf("prod builder risk 49 should pass: %+v", v)
+		}
+		got := ArtifactBuilderRiskPolicy(ArtifactEvalInput{
+			Env:         domain.EnvProd,
+			Artifact:    domain.ArtifactRecord{BuiltBy: "bob"},
+			BuilderRisk: 50,
+		})
+		want := domain.PolicyVerdict{
+			Policy: "artifact-builder-risk",
+			Passed: false,
+			Reason: `artifact builder "bob" risk score 50 meets or exceeds prod limit 50`,
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Fatalf("mismatch (-want +got):\n%s", diff)
+		}
+	})
+
 	t.Run("RegexPolicy", func(t *testing.T) {
 		p := RegexPolicy("no-wip", func(a domain.ArtifactRecord) string { return string(a.CommitSHA) }, regexp.MustCompile(`^wip-`), "wip disallowed")
 		if v := p(ArtifactEvalInput{Artifact: domain.ArtifactRecord{CommitSHA: "abc123"}}); !v.Passed {

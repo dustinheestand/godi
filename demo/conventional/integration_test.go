@@ -649,3 +649,204 @@ func TestIntegration_PostWritePromotionAuditReusesPreWriteLookups(t *testing.T) 
 		t.Fatalf("unexpected second audit: %+v", got2.Audit)
 	}
 }
+
+func TestIntegration_ArtifactBuilderRiskAcrossAllEndpoints(t *testing.T) {
+	env := newIntegrationEnv(t)
+	sha := env.createGitCommit("alice@example.com", "Release v3.0.0")
+	env.seedEmail("alice@example.com", "alice")
+	env.seedTicketRoute("REL-PROD", domain.EnvProd)
+
+	env.seedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})                     // risk 0
+	env.seedAuthor(domain.AuthorProfile{Handle: "carol", TenureDays: 500, SecurityTrained: true, RecentIncidents: 1}) // risk 45
+	env.seedAuthor(domain.AuthorProfile{Handle: "dave", TenureDays: 30, SecurityTrained: false, RecentIncidents: 0})  // risk 50
+	env.seedAuthor(domain.AuthorProfile{Handle: "bob", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1})  // risk 75
+
+	seedBuilt := func(id domain.ArtifactID, builder domain.AuthorHandle) {
+		d := "sha256:" + string(id)
+		env.seedArtifact(domain.ArtifactRecord{
+			ID:        id,
+			Digest:    d,
+			CommitSHA: sha,
+			BuiltBy:   builder,
+			KeyID:     "releng-2026",
+			Signature: env.sign("releng-2026", d),
+			CreatedAt: env.now.Add(-time.Hour),
+		})
+		env.seedVuln(d, domain.VulnReport{ArtifactID: id})
+	}
+	seedBuilt("safe@v1", "carol")
+	seedBuilt("border@v1", "dave")
+	seedBuilt("risky@v1", "bob")
+	seedBuilt("risky2@v1", "bob")
+	seedBuilt("ghost@v1", "ghost-builder")
+
+	headers := map[string]string{
+		auth.HeaderCallerSubject: "sre-alice",
+		auth.HeaderCallerTeam:    "oncall",
+	}
+
+	// 1. Dry-run: builder risk 45 passes prod; risk 50 and 75 block prod; bob deduplicated across 2 artifacts.
+	safeDry := env.post("/v1/dry-run", `{"change":{"author":"alice","artifacts":["safe@v1"]},"target_track":"prod"}`, headers)
+	if safeDry.Code != http.StatusOK {
+		t.Fatalf("safe dry-run status = %d, body = %s", safeDry.Code, safeDry.Body.String())
+	}
+	var safeDryGot wire.DryRunResponse
+	if err := json.Unmarshal(safeDry.Body.Bytes(), &safeDryGot); err != nil {
+		t.Fatalf("unmarshal safe dry-run: %v", err)
+	}
+	if !safeDryGot.Decision.Allowed {
+		t.Fatalf("expected risk-45 builder to pass prod, blockers=%v", safeDryGot.Decision.BlockingReasons)
+	}
+
+	riskyDry := env.post("/v1/dry-run", `{"change":{"author":"alice","artifacts":["safe@v1","border@v1","risky@v1","risky2@v1"]},"target_track":"prod"}`, headers)
+	if riskyDry.Code != http.StatusOK {
+		t.Fatalf("risky dry-run status = %d, body = %s", riskyDry.Code, riskyDry.Body.String())
+	}
+	var riskyDryGot wire.DryRunResponse
+	if err := json.Unmarshal(riskyDry.Body.Bytes(), &riskyDryGot); err != nil {
+		t.Fatalf("unmarshal risky dry-run: %v", err)
+	}
+	if riskyDryGot.Decision.Allowed {
+		t.Fatal("expected high-risk artifact builders to block prod dry-run")
+	}
+	if !riskyDryGot.Decision.Assessments[0].Allowed || riskyDryGot.Decision.Assessments[1].Allowed || riskyDryGot.Decision.Assessments[2].Allowed || riskyDryGot.Decision.Assessments[3].Allowed {
+		t.Fatalf("unexpected assessments: %+v", riskyDryGot.Decision.Assessments)
+	}
+	if env.authorLookups["bob"] != 1 {
+		t.Fatalf("expected 1 deduplicated bob lookup across risky@v1 and risky2@v1, got %d", env.authorLookups["bob"])
+	}
+
+	stagingDry := env.post("/v1/dry-run", `{"change":{"author":"alice","artifacts":["risky@v1"]},"target_track":"staging"}`, headers)
+	if stagingDry.Code != http.StatusOK {
+		t.Fatalf("staging dry-run status = %d, body = %s", stagingDry.Code, stagingDry.Body.String())
+	}
+	var stagingDryGot wire.DryRunResponse
+	if err := json.Unmarshal(stagingDry.Body.Bytes(), &stagingDryGot); err != nil {
+		t.Fatalf("unmarshal staging dry-run: %v", err)
+	}
+	if !stagingDryGot.Decision.Allowed {
+		t.Fatalf("expected staging dry-run to allow risk-75 builder, blockers=%v", stagingDryGot.Decision.BlockingReasons)
+	}
+
+	// 2. Promote: blocks prod (via ticket routing) with 0 commits; allows staging.
+	promBlocked := env.post("/v1/releases/REL-PROD/promote",
+		`{"release":{"initiator":"alice","bundle":{"refs":["risky@v1"]}}}`, headers)
+	if promBlocked.Code != http.StatusOK {
+		t.Fatalf("blocked promote status = %d, body = %s", promBlocked.Code, promBlocked.Body.String())
+	}
+	var promBlockedGot wire.PromoteResponse
+	if err := json.Unmarshal(promBlocked.Body.Bytes(), &promBlockedGot); err != nil {
+		t.Fatalf("unmarshal blocked promote: %v", err)
+	}
+	if promBlockedGot.Decision.Allowed || promBlockedGot.Receipt != nil || promBlockedGot.Audit != nil {
+		t.Fatalf("expected blocked promote with nil Receipt/Audit: %+v", promBlockedGot)
+	}
+	if len(env.ledger.ListPromotions()) != 0 {
+		t.Fatalf("expected 0 ledger commits on blocked promote, got %d", len(env.ledger.ListPromotions()))
+	}
+
+	promStaging := env.post("/v1/releases/REL-STG/promote",
+		`{"release":{"initiator":"alice","bundle":{"refs":["risky@v1"]}},"destination":{"env":"staging"}}`, headers)
+	if promStaging.Code != http.StatusOK {
+		t.Fatalf("staging promote status = %d, body = %s", promStaging.Code, promStaging.Body.String())
+	}
+	if len(env.ledger.ListPromotions()) != 1 {
+		t.Fatalf("expected 1 ledger commit for staging promote, got %d", len(env.ledger.ListPromotions()))
+	}
+
+	// 3. Git-tag webhook: blocks prod for risk-50 builder without writing to ledger; allows risk-45 builder.
+	whHeaders := map[string]string{
+		auth.HeaderCallerSubject: "git-webhook",
+		auth.HeaderCallerTeam:    "ci",
+		headerWebhookDelivery:    "CI-300",
+	}
+	whBlocked := env.post("/webhooks/git-tag",
+		`{"ref":"refs/tags/prod/v3.0.0","head_commit":{"id":"`+string(sha)+`"},"artifacts":["border@v1"]}`, whHeaders)
+	if whBlocked.Code != http.StatusOK {
+		t.Fatalf("blocked webhook status = %d, body = %s", whBlocked.Code, whBlocked.Body.String())
+	}
+	var whBlockedGot wire.PromoteResponse
+	if err := json.Unmarshal(whBlocked.Body.Bytes(), &whBlockedGot); err != nil {
+		t.Fatalf("unmarshal blocked webhook: %v", err)
+	}
+	if whBlockedGot.Decision.Allowed || whBlockedGot.Receipt != nil || len(env.ledger.ListPromotions()) != 1 {
+		t.Fatalf("expected blocked webhook without commit: %+v (commits=%d)", whBlockedGot, len(env.ledger.ListPromotions()))
+	}
+
+	whAllowed := env.post("/webhooks/git-tag",
+		`{"ref":"refs/tags/prod/v3.0.1","head_commit":{"id":"`+string(sha)+`"},"artifacts":["safe@v1"]}`, whHeaders)
+	if whAllowed.Code != http.StatusOK {
+		t.Fatalf("allowed webhook status = %d, body = %s", whAllowed.Code, whAllowed.Body.String())
+	}
+	var whAllowedGot wire.PromoteResponse
+	if err := json.Unmarshal(whAllowed.Body.Bytes(), &whAllowedGot); err != nil {
+		t.Fatalf("unmarshal allowed webhook: %v", err)
+	}
+	if !whAllowedGot.Decision.Allowed || whAllowedGot.Receipt == nil || len(env.ledger.ListPromotions()) != 2 {
+		t.Fatalf("expected allowed webhook commit: %+v (commits=%d)", whAllowedGot, len(env.ledger.ListPromotions()))
+	}
+
+	// 4. Batch-check: allows dev & staging, blocks prod, deduplicates builder lookup across deployments.
+	bobBefore := env.authorLookups["bob"]
+	batchRec := env.post("/v1/deployments/batch-check",
+		`{"author":"alice","deployments":[{"env":"dev","artifacts":["safe@v1","risky@v1"]},{"env":"staging","artifacts":["safe@v1","risky@v1"]},{"env":"prod","artifacts":["safe@v1","risky@v1"]}]}`,
+		headers,
+	)
+	if batchRec.Code != http.StatusOK {
+		t.Fatalf("batch-check status = %d, body = %s", batchRec.Code, batchRec.Body.String())
+	}
+	var batchGot wire.BatchCheckResponse
+	if err := json.Unmarshal(batchRec.Body.Bytes(), &batchGot); err != nil {
+		t.Fatalf("unmarshal batch-check: %v", err)
+	}
+	if batchGot.Result.Allowed || !batchGot.Result.Deployments[0].Allowed || !batchGot.Result.Deployments[1].Allowed || batchGot.Result.Deployments[2].Allowed {
+		t.Fatalf("unexpected batch-check result: %+v", batchGot.Result)
+	}
+	if env.authorLookups["bob"]-bobBefore != 1 {
+		t.Fatalf("expected 1 bob lookup across 3 batch deployments, got %d", env.authorLookups["bob"]-bobBefore)
+	}
+
+	// 5. Missing builder in Directory returns 404 across all 4 endpoints with no ledger writes.
+	missingCases := []struct {
+		name    string
+		path    string
+		body    string
+		headers map[string]string
+	}{
+		{
+			name:    "dry-run missing builder -> 404",
+			path:    "/v1/dry-run",
+			body:    `{"change":{"author":"alice","artifacts":["ghost@v1"]},"target_track":"prod"}`,
+			headers: headers,
+		},
+		{
+			name:    "promote missing builder -> 404",
+			path:    "/v1/releases/REL-GHOST/promote",
+			body:    `{"release":{"initiator":"alice","bundle":{"refs":["ghost@v1"]}},"destination":{"env":"prod"}}`,
+			headers: headers,
+		},
+		{
+			name:    "git-tag missing builder -> 404",
+			path:    "/webhooks/git-tag",
+			body:    `{"ref":"refs/tags/prod/v3.0.2","head_commit":{"id":"` + string(sha) + `"},"artifacts":["ghost@v1"]}`,
+			headers: whHeaders,
+		},
+		{
+			name:    "batch-check missing builder -> 404",
+			path:    "/v1/deployments/batch-check",
+			body:    `{"author":"alice","deployments":[{"env":"prod","artifacts":["ghost@v1"]}]}`,
+			headers: headers,
+		},
+	}
+	for _, tc := range missingCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := env.post(tc.path, tc.body, tc.headers)
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want 404 (body=%s)", rec.Code, rec.Body.String())
+			}
+		})
+	}
+	if len(env.ledger.ListPromotions()) != 2 {
+		t.Fatalf("expected no additional ledger commits on 404s, got %d", len(env.ledger.ListPromotions()))
+	}
+}

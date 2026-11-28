@@ -51,12 +51,13 @@ func (e *PolicyEvaluator) AssessArtifact(
 	now time.Time,
 ) domain.ArtifactAssessment {
 	artIn := ArtifactEvalInput{
-		Artifact: snap.Record,
-		SigCheck: snap.SigCheck,
-		Vulns:    snap.Vulns,
-		Env:      env,
-		Trust:    trust,
-		Now:      now,
+		Artifact:    snap.Record,
+		SigCheck:    snap.SigCheck,
+		Vulns:       snap.Vulns,
+		BuilderRisk: snap.BuilderRisk,
+		Env:         env,
+		Trust:       trust,
+		Now:         now,
 	}
 	verdicts := make([]domain.PolicyVerdict, len(e.artifactPolicies))
 	for i, p := range e.artifactPolicies {

@@ -26,12 +26,13 @@ type GatePolicy func(GateEvalInput) domain.PolicyVerdict
 
 // ArtifactEvalInput carries every per-artifact input needed by any artifact policy.
 type ArtifactEvalInput struct {
-	Artifact domain.ArtifactRecord
-	SigCheck domain.SignatureCheck
-	Vulns    domain.VulnReport
-	Env      domain.Environment
-	Trust    domain.TrustLevel
-	Now      time.Time
+	Artifact    domain.ArtifactRecord
+	SigCheck    domain.SignatureCheck
+	Vulns       domain.VulnReport
+	BuilderRisk domain.AuthorRiskScore
+	Env         domain.Environment
+	Trust       domain.TrustLevel
+	Now         time.Time
 }
 
 // ArtifactPolicy evaluates a policy for one artifact in a release bundle.
@@ -52,6 +53,7 @@ func DefaultArtifactPolicies(maxProdAge time.Duration) []ArtifactPolicy {
 		SignaturePolicy,
 		VulnPolicy,
 		FreshnessPolicy(maxProdAge),
+		ArtifactBuilderRiskPolicy,
 		RegexPolicy("no-wip-commits", func(a domain.ArtifactRecord) string { return string(a.CommitSHA) },
 			regexp.MustCompile(`^wip-`), "artifacts built from WIP commits cannot be promoted"),
 		RegexPolicy("no-dev-artifacts", func(a domain.ArtifactRecord) string { return string(a.ID) },
@@ -184,6 +186,35 @@ func FreshnessPolicy(maxProdAge time.Duration) ArtifactPolicy {
 			}
 		}
 		return domain.PolicyVerdict{Policy: "freshness", Passed: true, Reason: "artifact is fresh"}
+	}
+}
+
+func ArtifactBuilderRiskPolicy(in ArtifactEvalInput) domain.PolicyVerdict {
+	if in.Env != domain.EnvProd {
+		return domain.PolicyVerdict{
+			Policy: "artifact-builder-risk",
+			Passed: true,
+			Reason: "artifact builder risk threshold enforced in prod only",
+		}
+	}
+	if in.BuilderRisk >= maxProdAuthorRiskScore {
+		return domain.PolicyVerdict{
+			Policy: "artifact-builder-risk",
+			Passed: false,
+			Reason: fmt.Sprintf("artifact builder %q risk score %d meets or exceeds prod limit %d", in.Artifact.BuiltBy, in.BuilderRisk, maxProdAuthorRiskScore),
+		}
+	}
+	if in.Artifact.BuiltBy == "" {
+		return domain.PolicyVerdict{
+			Policy: "artifact-builder-risk",
+			Passed: true,
+			Reason: "no artifact builder recorded",
+		}
+	}
+	return domain.PolicyVerdict{
+		Policy: "artifact-builder-risk",
+		Passed: true,
+		Reason: "artifact builder risk score within prod limit",
 	}
 }
 

@@ -455,3 +455,133 @@ func TestService_BatchCheck_skipsFreezeAndDeduplicatesAcrossDeployments(t *testi
 		t.Fatalf("missing artifact err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestService_ArtifactBuilderRisk_acrossAllUseCases(t *testing.T) {
+	f := newUnitFixture()
+	f.dir.authors["carol"] = domain.AuthorProfile{Handle: "carol", TenureDays: 500, SecurityTrained: true, RecentIncidents: 1} // risk 45
+	f.dir.authors["dave"] = domain.AuthorProfile{Handle: "dave", TenureDays: 30, SecurityTrained: false, RecentIncidents: 0}   // risk 50
+	f.dir.authors["bob"] = domain.AuthorProfile{Handle: "bob", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1}    // risk 75
+	f.commits.commits["sha-alice"] = domain.CommitRecord{SHA: "sha-alice", AuthorEmail: "alice@example.com"}
+	f.dir.emails["alice@example.com"] = "alice"
+	f.dir.ticketRoutes["REL-PROD"] = domain.EnvProd
+
+	seedWithBuilder := func(id domain.ArtifactID, builder domain.AuthorHandle) {
+		f.seedSigned(id)
+		art := f.catalog.artifacts[id]
+		art.BuiltBy = builder
+		f.catalog.artifacts[id] = art
+	}
+	seedWithBuilder("safe@v1", "carol")
+	seedWithBuilder("borderline@v1", "dave")
+	seedWithBuilder("risky1@v1", "bob")
+	seedWithBuilder("risky2@v1", "bob")
+	seedWithBuilder("ghost@v1", "missing-builder")
+
+	ctx := auth.WithCaller(context.Background(), domain.Caller{Subject: "sre", Team: "oncall"})
+
+	// 1. DryRun: builder risk 45 passes prod; risk 50 and 75 block prod; duplicate builder looked up once.
+	if dec, err := f.svc.DryRun(ctx, DryRunRequest{
+		Author: "alice", Artifacts: []domain.ArtifactID{"safe@v1"}, Env: domain.EnvProd,
+	}); err != nil || !dec.Allowed {
+		t.Fatalf("DryRun safe builder = (%+v, %v), want allowed", dec, err)
+	}
+	dec, err := f.svc.DryRun(ctx, DryRunRequest{
+		Author: "alice", Artifacts: []domain.ArtifactID{"safe@v1", "borderline@v1", "risky1@v1", "risky2@v1"}, Env: domain.EnvProd,
+	})
+	if err != nil {
+		t.Fatalf("DryRun risky builders: %v", err)
+	}
+	if dec.Allowed || !dec.Assessments[0].Allowed || dec.Assessments[1].Allowed || dec.Assessments[2].Allowed || dec.Assessments[3].Allowed {
+		t.Fatalf("unexpected DryRun assessments: %+v", dec)
+	}
+	wantReasons := []string{
+		`borderline@v1 [artifact-builder-risk]: artifact builder "dave" risk score 50 meets or exceeds prod limit 50`,
+		`risky1@v1 [artifact-builder-risk]: artifact builder "bob" risk score 75 meets or exceeds prod limit 50`,
+		`risky2@v1 [artifact-builder-risk]: artifact builder "bob" risk score 75 meets or exceeds prod limit 50`,
+	}
+	if diff := cmp.Diff(wantReasons, dec.BlockingReasons); diff != "" {
+		t.Fatalf("DryRun blockers mismatch (-want +got):\n%s", diff)
+	}
+	if f.dir.authorCalls["bob"] != 1 {
+		t.Fatalf("expected 1 deduplicated bob lookup across 2 risky artifacts, got %d", f.dir.authorCalls["bob"])
+	}
+
+	// Staging allows high-risk builder.
+	if stagingDec, err := f.svc.DryRun(ctx, DryRunRequest{
+		Author: "alice", Artifacts: []domain.ArtifactID{"risky1@v1"}, Env: domain.EnvStaging,
+	}); err != nil || !stagingDec.Allowed {
+		t.Fatalf("DryRun staging risky builder = (%+v, %v), want allowed", stagingDec, err)
+	}
+
+	// 2. Promote: blocks prod (via ticket route) with 0 ledger writes; allows staging.
+	promBlk, err := f.svc.Promote(ctx, PromoteRequest{
+		Author: "alice", Artifacts: []domain.ArtifactID{"risky1@v1"}, TicketID: "REL-PROD",
+	})
+	if err != nil {
+		t.Fatalf("Promote risky builder: %v", err)
+	}
+	if promBlk.Decision.Allowed || promBlk.Receipt != nil || promBlk.Audit != nil || len(f.ledger.recorded) != 0 {
+		t.Fatalf("expected blocked Promote with no ledger write: %+v (writes=%d)", promBlk, len(f.ledger.recorded))
+	}
+
+	// 3. CommitPromote (git-tag): blocks prod with 0 ledger writes even without DeliveryID.
+	whBlk, err := f.svc.CommitPromote(ctx, CommitPromoteRequest{
+		CommitSHA: "sha-alice", Artifacts: []domain.ArtifactID{"borderline@v1"}, Env: domain.EnvProd,
+	})
+	if err != nil {
+		t.Fatalf("CommitPromote risky builder: %v", err)
+	}
+	if whBlk.Decision.Allowed || whBlk.Receipt != nil || len(f.ledger.recorded) != 0 {
+		t.Fatalf("expected blocked CommitPromote: %+v (writes=%d)", whBlk, len(f.ledger.recorded))
+	}
+
+	// 4. BatchCheck: allows dev/staging, blocks prod, deduplicates builder lookup across deployments.
+	bobBefore := f.dir.authorCalls["bob"]
+	aliceBefore := f.dir.authorCalls["alice"]
+	batch, err := f.svc.BatchCheck(ctx, BatchCheckRequest{
+		Author: "alice",
+		Deployments: []DeploymentTarget{
+			{Env: domain.EnvDev, Artifacts: []domain.ArtifactID{"safe@v1", "risky1@v1"}},
+			{Env: domain.EnvStaging, Artifacts: []domain.ArtifactID{"safe@v1", "risky1@v1"}},
+			{Env: domain.EnvProd, Artifacts: []domain.ArtifactID{"safe@v1", "risky1@v1"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("BatchCheck: %v", err)
+	}
+	if batch.Allowed || !batch.Deployments[0].Allowed || !batch.Deployments[1].Allowed || batch.Deployments[2].Allowed {
+		t.Fatalf("unexpected BatchCheck allowed flags: %+v", batch)
+	}
+	wantProdBlockers := []string{
+		`risky1@v1 [artifact-builder-risk]: artifact builder "bob" risk score 75 meets or exceeds prod limit 50`,
+	}
+	if diff := cmp.Diff(wantProdBlockers, batch.Deployments[2].BlockingReasons); diff != "" {
+		t.Fatalf("BatchCheck prod blockers mismatch (-want +got):\n%s", diff)
+	}
+	if f.dir.authorCalls["bob"]-bobBefore != 1 || f.dir.authorCalls["alice"]-aliceBefore != 1 {
+		t.Fatalf("expected 1 lookup each for bob & alice in batch-check, got bob=%d alice=%d",
+			f.dir.authorCalls["bob"]-bobBefore, f.dir.authorCalls["alice"]-aliceBefore)
+	}
+
+	// 5. Missing builder in Directory propagates ErrNotFound across all 4 use cases.
+	if _, err := f.svc.DryRun(ctx, DryRunRequest{
+		Author: "alice", Artifacts: []domain.ArtifactID{"ghost@v1"}, Env: domain.EnvProd,
+	}); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("DryRun missing builder err = %v, want ErrNotFound", err)
+	}
+	if _, err := f.svc.Promote(ctx, PromoteRequest{
+		Author: "alice", Artifacts: []domain.ArtifactID{"ghost@v1"}, TicketID: "REL-1", ExplicitEnv: domain.EnvProd,
+	}); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("Promote missing builder err = %v, want ErrNotFound", err)
+	}
+	if _, err := f.svc.CommitPromote(ctx, CommitPromoteRequest{
+		CommitSHA: "sha-alice", Artifacts: []domain.ArtifactID{"ghost@v1"}, Env: domain.EnvProd, DeliveryID: "CI-1",
+	}); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("CommitPromote missing builder err = %v, want ErrNotFound", err)
+	}
+	if _, err := f.svc.BatchCheck(ctx, BatchCheckRequest{
+		Author: "alice", Deployments: []DeploymentTarget{{Env: domain.EnvProd, Artifacts: []domain.ArtifactID{"ghost@v1"}}},
+	}); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("BatchCheck missing builder err = %v, want ErrNotFound", err)
+	}
+}

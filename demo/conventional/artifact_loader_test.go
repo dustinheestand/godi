@@ -114,7 +114,7 @@ func (f *fakeDigestVerifier) VerifyDigest(ctx context.Context, keyID, digest, si
 func TestArtifactLoader_VerifySignature(t *testing.T) {
 	t.Run("unsigned artifact skips verifier", func(t *testing.T) {
 		v := newFakeDigestVerifier()
-		loader := NewArtifactLoader(nil, v)
+		loader := NewArtifactLoader(nil, v, nil)
 
 		for _, art := range []domain.ArtifactRecord{
 			{ID: "a@v1", Digest: "sha256:a"},
@@ -139,7 +139,7 @@ func TestArtifactLoader_VerifySignature(t *testing.T) {
 		v := newFakeDigestVerifier()
 		v.keys["releng"] = true
 		v.valid["releng:sha256:ok:goodsig"] = true
-		loader := NewArtifactLoader(nil, v)
+		loader := NewArtifactLoader(nil, v, nil)
 
 		gotValid, err := loader.VerifySignature(context.Background(), domain.ArtifactRecord{
 			ID: "ok@v1", Digest: "sha256:ok", KeyID: "releng", Signature: "goodsig",
@@ -181,13 +181,18 @@ func TestArtifactLoader_VerifySignature(t *testing.T) {
 	})
 }
 
-func TestArtifactLoader_Load_runsVerifyAndVulnInParallel(t *testing.T) {
+func TestArtifactLoader_Load_runsVerifyVulnAndBuilderInParallel(t *testing.T) {
 	cat := newFakeArtifactCatalog()
 	v := newFakeDigestVerifier()
+	authors := &stubAuthorLookup{
+		profiles: map[domain.AuthorHandle]domain.AuthorProfile{
+			"bob": {Handle: "bob", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1},
+		},
+	}
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 
 	rec := domain.ArtifactRecord{
-		ID: "api@v1", Digest: "sha256:api", CommitSHA: "abc", KeyID: "releng", Signature: "sig", CreatedAt: now,
+		ID: "api@v1", Digest: "sha256:api", CommitSHA: "abc", BuiltBy: "bob", KeyID: "releng", Signature: "sig", CreatedAt: now,
 	}
 	rep := domain.VulnReport{ArtifactID: "api@v1", High: 1}
 	cat.artifacts["api@v1"] = rec
@@ -195,25 +200,33 @@ func TestArtifactLoader_Load_runsVerifyAndVulnInParallel(t *testing.T) {
 	v.keys["releng"] = true
 	v.valid["releng:sha256:api:sig"] = true
 
-	// Rendezvous barrier proves VerifyDigest and LookupVulnReport overlap concurrently.
+	// 3-way rendezvous barrier proves VerifyDigest, LookupVulnReport, and LookupAuthor overlap concurrently.
 	verifyEntered := make(chan struct{})
 	vulnEntered := make(chan struct{})
+	authorEntered := make(chan struct{})
+	waitAll := func(ctx context.Context) {
+		for _, ch := range []chan struct{}{verifyEntered, vulnEntered, authorEntered} {
+			select {
+			case <-ch:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}
 	v.onVerify = func(ctx context.Context, _ string) {
 		close(verifyEntered)
-		select {
-		case <-vulnEntered:
-		case <-ctx.Done():
-		}
+		waitAll(ctx)
 	}
 	cat.onLookupVuln = func(ctx context.Context, _ string) {
 		close(vulnEntered)
-		select {
-		case <-verifyEntered:
-		case <-ctx.Done():
-		}
+		waitAll(ctx)
+	}
+	authors.onLookup = func(ctx context.Context, _ domain.AuthorHandle) {
+		close(authorEntered)
+		waitAll(ctx)
 	}
 
-	loader := NewArtifactLoader(cat, v)
+	loader := NewArtifactLoader(cat, v, NewAuthorResolver(authors, nil, nil))
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
@@ -222,9 +235,10 @@ func TestArtifactLoader_Load_runsVerifyAndVulnInParallel(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	want := ArtifactSnapshot{
-		Record:   rec,
-		SigCheck: domain.SignatureCheck{KeyID: "releng", State: domain.SignatureValid},
-		Vulns:    rep,
+		Record:      rec,
+		SigCheck:    domain.SignatureCheck{KeyID: "releng", State: domain.SignatureValid},
+		Vulns:       rep,
+		BuilderRisk: 75,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Fatalf("snapshot mismatch (-want +got):\n%s", diff)
@@ -232,16 +246,56 @@ func TestArtifactLoader_Load_runsVerifyAndVulnInParallel(t *testing.T) {
 }
 
 func TestArtifactLoader_Load_errorHandling(t *testing.T) {
-	t.Run("missing artifact skips verify and vuln lookup", func(t *testing.T) {
+	t.Run("missing artifact skips verify, vuln, and builder lookup", func(t *testing.T) {
 		cat := newFakeArtifactCatalog()
 		v := newFakeDigestVerifier()
-		loader := NewArtifactLoader(cat, v)
+		authors := &stubAuthorLookup{}
+		loader := NewArtifactLoader(cat, v, NewAuthorResolver(authors, nil, nil))
 
 		if _, err := loader.Load(context.Background(), "missing@v1"); !errors.Is(err, domain.ErrNotFound) {
 			t.Fatalf("err = %v, want ErrNotFound", err)
 		}
-		if v.calls != 0 || len(cat.vulnCalls) != 0 {
-			t.Fatalf("expected 0 downstream calls, got verify=%d vulns=%v", v.calls, cat.vulnCalls)
+		if v.calls != 0 || len(cat.vulnCalls) != 0 || authors.calls != 0 {
+			t.Fatalf("expected 0 downstream calls, got verify=%d vulns=%v authors=%d", v.calls, cat.vulnCalls, authors.calls)
+		}
+	})
+
+	t.Run("empty BuiltBy skips author lookup", func(t *testing.T) {
+		cat := newFakeArtifactCatalog()
+		cat.artifacts["api@v1"] = domain.ArtifactRecord{ID: "api@v1", Digest: "sha256:api"}
+		cat.vulns["sha256:api"] = domain.VulnReport{ArtifactID: "api@v1"}
+		authors := &stubAuthorLookup{}
+		loader := NewArtifactLoader(cat, newFakeDigestVerifier(), NewAuthorResolver(authors, nil, nil))
+
+		snap, err := loader.Load(context.Background(), "api@v1")
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if snap.BuilderRisk != 0 || authors.calls != 0 {
+			t.Fatalf("expected BuilderRisk=0 and 0 author lookups, got risk=%d calls=%d", snap.BuilderRisk, authors.calls)
+		}
+	})
+
+	t.Run("propagates missing builder ErrNotFound", func(t *testing.T) {
+		cat := newFakeArtifactCatalog()
+		cat.artifacts["api@v1"] = domain.ArtifactRecord{ID: "api@v1", Digest: "sha256:api", BuiltBy: "ghost"}
+		cat.vulns["sha256:api"] = domain.VulnReport{ArtifactID: "api@v1"}
+		loader := NewArtifactLoader(cat, newFakeDigestVerifier(), NewAuthorResolver(&stubAuthorLookup{}, nil, nil))
+
+		if _, err := loader.Load(context.Background(), "api@v1"); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("err = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("propagates builder lookup backend error", func(t *testing.T) {
+		boom := errors.New("directory unavailable")
+		cat := newFakeArtifactCatalog()
+		cat.artifacts["api@v1"] = domain.ArtifactRecord{ID: "api@v1", Digest: "sha256:api", BuiltBy: "bob"}
+		cat.vulns["sha256:api"] = domain.VulnReport{ArtifactID: "api@v1"}
+		loader := NewArtifactLoader(cat, newFakeDigestVerifier(), NewAuthorResolver(&stubAuthorLookup{err: boom}, nil, nil))
+
+		if _, err := loader.Load(context.Background(), "api@v1"); !errors.Is(err, boom) {
+			t.Fatalf("err = %v, want %v", err, boom)
 		}
 	})
 
@@ -250,7 +304,7 @@ func TestArtifactLoader_Load_errorHandling(t *testing.T) {
 		cat := newFakeArtifactCatalog()
 		cat.artifacts["api@v1"] = domain.ArtifactRecord{ID: "api@v1", Digest: "sha256:api"}
 		cat.vulnErr = boom
-		loader := NewArtifactLoader(cat, newFakeDigestVerifier())
+		loader := NewArtifactLoader(cat, newFakeDigestVerifier(), nil)
 
 		if _, err := loader.Load(context.Background(), "api@v1"); !errors.Is(err, boom) {
 			t.Fatalf("err = %v, want %v", err, boom)
@@ -266,7 +320,7 @@ func TestArtifactLoader_Load_errorHandling(t *testing.T) {
 		cat.vulns["sha256:api"] = domain.VulnReport{ArtifactID: "api@v1"}
 		v := newFakeDigestVerifier()
 		v.err = boom
-		loader := NewArtifactLoader(cat, v)
+		loader := NewArtifactLoader(cat, v, nil)
 
 		if _, err := loader.Load(context.Background(), "api@v1"); !errors.Is(err, boom) {
 			t.Fatalf("err = %v, want %v", err, boom)
@@ -277,11 +331,16 @@ func TestArtifactLoader_Load_errorHandling(t *testing.T) {
 func TestArtifactLoader_LoadMany_deduplicatesAndRunsConcurrently(t *testing.T) {
 	cat := newFakeArtifactCatalog()
 	v := newFakeDigestVerifier()
+	authors := &stubAuthorLookup{
+		profiles: map[domain.AuthorHandle]domain.AuthorProfile{
+			"bob": {Handle: "bob", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1},
+		},
+	}
 	v.keys["releng"] = true
 	for _, id := range []domain.ArtifactID{"api@v1", "worker@v1"} {
 		d := "sha256:" + string(id)
 		cat.artifacts[id] = domain.ArtifactRecord{
-			ID: id, Digest: d, KeyID: "releng", Signature: "sig-" + string(id),
+			ID: id, Digest: d, BuiltBy: "bob", KeyID: "releng", Signature: "sig-" + string(id),
 		}
 		cat.vulns[d] = domain.VulnReport{ArtifactID: id}
 		v.valid["releng:"+d+":sig-"+string(id)] = true
@@ -303,7 +362,7 @@ func TestArtifactLoader_LoadMany_deduplicatesAndRunsConcurrently(t *testing.T) {
 		}
 	}
 
-	loader := NewArtifactLoader(cat, v)
+	loader := NewArtifactLoader(cat, v, NewAuthorResolver(authors, nil, nil))
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
@@ -314,6 +373,9 @@ func TestArtifactLoader_LoadMany_deduplicatesAndRunsConcurrently(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("len(got) = %d, want 2", len(got))
 	}
+	if got["api@v1"].BuilderRisk != 75 || got["worker@v1"].BuilderRisk != 75 {
+		t.Fatalf("unexpected builder risks: api=%d worker=%d", got["api@v1"].BuilderRisk, got["worker@v1"].BuilderRisk)
+	}
 	if cat.artCalls["api@v1"] != 1 || cat.artCalls["worker@v1"] != 1 {
 		t.Fatalf("expected 1 artifact lookup each, got %v", cat.artCalls)
 	}
@@ -322,6 +384,9 @@ func TestArtifactLoader_LoadMany_deduplicatesAndRunsConcurrently(t *testing.T) {
 	}
 	if v.calls != 2 {
 		t.Fatalf("expected 2 signature verifications total, got %d", v.calls)
+	}
+	if authors.byHandle["bob"] != 1 {
+		t.Fatalf("expected 1 deduplicated builder lookup for bob across 2 artifacts, got %d", authors.byHandle["bob"])
 	}
 
 	// Propagates errors from any unique artifact.

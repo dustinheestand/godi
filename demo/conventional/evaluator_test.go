@@ -26,8 +26,8 @@ func TestPolicyEvaluator_defaultsAndExplicitEmptySlices(t *testing.T) {
 		if len(decision.GateVerdicts) != 3 {
 			t.Fatalf("got %d gate verdicts, want 3", len(decision.GateVerdicts))
 		}
-		if len(decision.Assessments[0].Verdicts) != 5 {
-			t.Fatalf("got %d artifact verdicts, want 5", len(decision.Assessments[0].Verdicts))
+		if len(decision.Assessments[0].Verdicts) != 6 {
+			t.Fatalf("got %d artifact verdicts, want 6", len(decision.Assessments[0].Verdicts))
 		}
 	})
 
@@ -145,5 +145,53 @@ func TestPolicyEvaluator_EvaluateBatch_reusesSnapshotsPerTargetEnv(t *testing.T)
 	wantBlockers := []string{"unsigned@v1 [signature]: prod requires signed artifacts"}
 	if diff := cmp.Diff(wantBlockers, got.Deployments[1].BlockingReasons); diff != "" {
 		t.Fatalf("prod blockers mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestPolicyEvaluator_artifactBuilderRiskBlocksProdOnly(t *testing.T) {
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	eval := NewPolicyEvaluator(nil, nil, 24*time.Hour)
+
+	safeSnap := ArtifactSnapshot{
+		Record:      domain.ArtifactRecord{ID: "safe@v1", Digest: "sha256:safe", CommitSHA: "abc", BuiltBy: "alice", CreatedAt: now.Add(-time.Hour)},
+		SigCheck:    domain.SignatureCheck{KeyID: "releng", State: domain.SignatureValid},
+		BuilderRisk: 45,
+	}
+	riskySnap := ArtifactSnapshot{
+		Record:      domain.ArtifactRecord{ID: "risky@v1", Digest: "sha256:risky", CommitSHA: "def", BuiltBy: "bob", CreatedAt: now.Add(-time.Hour)},
+		SigCheck:    domain.SignatureCheck{KeyID: "releng", State: domain.SignatureValid},
+		BuilderRisk: 75,
+	}
+
+	// Gate evaluation blocks prod when any artifact builder has risk >= 50, while passing safe artifacts.
+	prodGate := eval.EvaluateGate(GateEvalInput{
+		Author: "alice", Risk: 0, Trust: domain.TrustMaintainer, Env: domain.EnvProd,
+		Caller: domain.Caller{Subject: "ci"}, Now: now,
+	}, []ArtifactSnapshot{safeSnap, riskySnap})
+	if prodGate.Allowed || !prodGate.Assessments[0].Allowed || prodGate.Assessments[1].Allowed {
+		t.Fatalf("unexpected prod gate decision: %+v", prodGate)
+	}
+	wantReasons := []string{`risky@v1 [artifact-builder-risk]: artifact builder "bob" risk score 75 meets or exceeds prod limit 50`}
+	if diff := cmp.Diff(wantReasons, prodGate.BlockingReasons); diff != "" {
+		t.Fatalf("prod gate blockers mismatch (-want +got):\n%s", diff)
+	}
+
+	// Batch evaluation allows staging and blocks only prod for riskySnap.
+	batch := eval.EvaluateBatch(BatchEvalInput{
+		Author: "alice", Trust: domain.TrustMaintainer, Caller: domain.Caller{Subject: "dash"}, Now: now,
+		Deployments: []DeploymentTarget{
+			{Env: domain.EnvStaging, Artifacts: []domain.ArtifactID{"safe@v1", "risky@v1"}},
+			{Env: domain.EnvProd, Artifacts: []domain.ArtifactID{"safe@v1", "risky@v1"}},
+		},
+		Snapshots: map[domain.ArtifactID]ArtifactSnapshot{
+			"safe@v1":  safeSnap,
+			"risky@v1": riskySnap,
+		},
+	})
+	if batch.Allowed || !batch.Deployments[0].Allowed || batch.Deployments[1].Allowed {
+		t.Fatalf("unexpected batch result: %+v", batch)
+	}
+	if diff := cmp.Diff(wantReasons, batch.Deployments[1].BlockingReasons); diff != "" {
+		t.Fatalf("prod batch blockers mismatch (-want +got):\n%s", diff)
 	}
 }

@@ -50,9 +50,10 @@ type Service struct {
 
 // NewService builds a Service with default policies when none are overridden.
 func NewService(cfg Config) *Service {
+	authors := NewAuthorResolver(cfg.Directory, cfg.Directory, cfg.GitRepo)
 	return &Service{
-		authors:      NewAuthorResolver(cfg.Directory, cfg.Directory, cfg.GitRepo),
-		artifacts:    NewArtifactLoader(cfg.Artifacts, cfg.Keystore),
+		authors:      authors,
+		artifacts:    NewArtifactLoader(cfg.Artifacts, cfg.Keystore, authors),
 		evaluator:    NewPolicyEvaluator(cfg.GatePolicies, cfg.ArtifactPolicies, cfg.MaxProdAge),
 		promoter:     NewPromoter(cfg.Ledger, cfg.Now),
 		ticketRouter: cfg.Directory,
@@ -66,8 +67,8 @@ func NewService(cfg Config) *Service {
 func (s *Service) DryRun(ctx context.Context, req DryRunRequest) (domain.GateDecision, error) {
 	eval, err := s.evaluateGate(ctx, gateRequest{
 		artifacts: req.Artifacts,
-		resolveAuthor: func(ctx context.Context) (AuthorStanding, error) {
-			return s.authors.ResolveByHandle(ctx, req.Author)
+		resolveAuthor: func(ctx context.Context, authors *AuthorScope) (AuthorStanding, error) {
+			return authors.ResolveByHandle(ctx, req.Author)
 		},
 		resolveEnv: func(context.Context) (domain.Environment, error) {
 			return req.Env, nil
@@ -84,8 +85,8 @@ func (s *Service) DryRun(ctx context.Context, req DryRunRequest) (domain.GateDec
 func (s *Service) Promote(ctx context.Context, req PromoteRequest) (PromoteResult, error) {
 	return s.evaluateAndCommit(ctx, gateRequest{
 		artifacts: req.Artifacts,
-		resolveAuthor: func(ctx context.Context) (AuthorStanding, error) {
-			return s.authors.ResolveByHandle(ctx, req.Author)
+		resolveAuthor: func(ctx context.Context, authors *AuthorScope) (AuthorStanding, error) {
+			return authors.ResolveByHandle(ctx, req.Author)
 		},
 		resolveEnv: func(ctx context.Context) (domain.Environment, error) {
 			if req.ExplicitEnv != "" {
@@ -103,8 +104,8 @@ func (s *Service) Promote(ctx context.Context, req PromoteRequest) (PromoteResul
 func (s *Service) CommitPromote(ctx context.Context, req CommitPromoteRequest) (PromoteResult, error) {
 	return s.evaluateAndCommit(ctx, gateRequest{
 		artifacts: req.Artifacts,
-		resolveAuthor: func(ctx context.Context) (AuthorStanding, error) {
-			return s.authors.ResolveByCommit(ctx, req.CommitSHA)
+		resolveAuthor: func(ctx context.Context, authors *AuthorScope) (AuthorStanding, error) {
+			return authors.ResolveByCommit(ctx, req.CommitSHA)
 		},
 		resolveEnv: func(context.Context) (domain.Environment, error) {
 			return req.Env, nil
@@ -115,7 +116,7 @@ func (s *Service) CommitPromote(ctx context.Context, req CommitPromoteRequest) (
 }
 
 // BatchCheck evaluates per-artifact policies across multiple deployment targets
-// while sharing one author lookup and deduplicated artifact loading.
+// while sharing deduplicated author lookups and artifact loading.
 func (s *Service) BatchCheck(ctx context.Context, req BatchCheckRequest) (domain.BatchCheckResult, error) {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
@@ -129,8 +130,12 @@ func (s *Service) BatchCheck(ctx context.Context, req BatchCheckRequest) (domain
 	)
 
 	g := newErrGroup(ctx)
+	authors := s.authors.NewScope(g.ctx)
+	defer authors.Wait()
+	artifacts := s.artifacts.withAuthors(authors)
+
 	g.Go(func(ctx context.Context) error {
-		st, err := s.authors.ResolveByHandle(ctx, req.Author)
+		st, err := authors.ResolveByHandle(ctx, req.Author)
 		if err != nil {
 			return err
 		}
@@ -138,7 +143,7 @@ func (s *Service) BatchCheck(ctx context.Context, req BatchCheckRequest) (domain
 		return nil
 	})
 	g.Go(func(ctx context.Context) error {
-		loaded, err := s.artifacts.LoadMany(ctx, collectDeploymentArtifacts(req.Deployments))
+		loaded, err := artifacts.LoadMany(ctx, collectDeploymentArtifacts(req.Deployments))
 		if err != nil {
 			return err
 		}
@@ -161,7 +166,7 @@ func (s *Service) BatchCheck(ctx context.Context, req BatchCheckRequest) (domain
 
 type gateRequest struct {
 	artifacts     []domain.ArtifactID
-	resolveAuthor func(context.Context) (AuthorStanding, error)
+	resolveAuthor func(context.Context, *AuthorScope) (AuthorStanding, error)
 	resolveEnv    func(context.Context) (domain.Environment, error)
 }
 
@@ -220,8 +225,12 @@ func (s *Service) evaluateGate(ctx context.Context, req gateRequest) (gateEvalRe
 	)
 
 	g := newErrGroup(ctx)
+	authors := s.authors.NewScope(g.ctx)
+	defer authors.Wait()
+	artifacts := s.artifacts.withAuthors(authors)
+
 	g.Go(func(ctx context.Context) error {
-		st, err := req.resolveAuthor(ctx)
+		st, err := req.resolveAuthor(ctx, authors)
 		if err != nil {
 			return err
 		}
@@ -245,7 +254,7 @@ func (s *Service) evaluateGate(ctx context.Context, req gateRequest) (gateEvalRe
 		return nil
 	})
 	g.Go(func(ctx context.Context) error {
-		loaded, err := s.artifacts.LoadMany(ctx, req.artifacts)
+		loaded, err := artifacts.LoadMany(ctx, req.artifacts)
 		if err != nil {
 			return err
 		}
