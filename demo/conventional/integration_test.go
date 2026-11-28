@@ -1,0 +1,304 @@
+package conventional
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/dustinheestand/godi/demo/collab/artifacts"
+	"github.com/dustinheestand/godi/demo/collab/auth"
+	"github.com/dustinheestand/godi/demo/collab/clock"
+	"github.com/dustinheestand/godi/demo/collab/directory"
+	"github.com/dustinheestand/godi/demo/collab/keystore"
+	"github.com/dustinheestand/godi/demo/collab/ledger"
+	"github.com/dustinheestand/godi/demo/domain"
+	"github.com/dustinheestand/godi/demo/wire"
+)
+
+// integrationEnv wires a conventional Go integration harness directly around
+// real production clients: inline httptest.Server HTTP servers for Artifacts
+// and Directory, real on-disk Ed25519 PEM keys in t.TempDir(), and a real JSONL
+// Ledger.
+type integrationEnv struct {
+	t       *testing.T
+	now     time.Time
+	keysDir string
+
+	mu            sync.Mutex
+	artifacts     map[domain.ArtifactID]domain.ArtifactRecord
+	vulns         map[string]domain.VulnReport
+	authors       map[domain.AuthorHandle]domain.AuthorProfile
+	signingPrivs  map[string]ed25519.PrivateKey
+	authorLookups map[domain.AuthorHandle]int
+	failVulns     bool
+	failAuthors   bool
+
+	artifactsClient *artifacts.Client
+	directoryClient *directory.Client
+	keystoreStore   *keystore.Store
+	ledger          *ledger.Ledger
+	nowFn           clock.NowFunc
+	handler         http.Handler
+}
+
+func newIntegrationEnv(t *testing.T) *integrationEnv {
+	t.Helper()
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	root := t.TempDir()
+	keysDir := filepath.Join(root, "keys")
+	if err := os.MkdirAll(keysDir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", keysDir, err)
+	}
+
+	led, err := ledger.Open(filepath.Join(root, "promotions.jsonl"))
+	if err != nil {
+		t.Fatalf("open ledger: %v", err)
+	}
+
+	env := &integrationEnv{
+		t:             t,
+		now:           now,
+		keysDir:       keysDir,
+		artifacts:     make(map[domain.ArtifactID]domain.ArtifactRecord),
+		vulns:         make(map[string]domain.VulnReport),
+		authors:       make(map[domain.AuthorHandle]domain.AuthorProfile),
+		signingPrivs:  make(map[string]ed25519.PrivateKey),
+		authorLookups: make(map[domain.AuthorHandle]int),
+		keystoreStore: &keystore.Store{FS: os.DirFS(keysDir)},
+		ledger:        led,
+		nowFn:         func() time.Time { return now },
+	}
+
+	artSrv := httptest.NewServer(env.artifactsMux())
+	t.Cleanup(artSrv.Close)
+	dirSrv := httptest.NewServer(env.directoryMux())
+	t.Cleanup(dirSrv.Close)
+
+	env.artifactsClient = &artifacts.Client{
+		BaseURL:    artSrv.URL,
+		HTTPClient: artSrv.Client(),
+	}
+	env.directoryClient = &directory.Client{
+		BaseURL:    dirSrv.URL,
+		HTTPClient: dirSrv.Client(),
+	}
+	env.handler = NewService(Config{
+		Artifacts:    env.artifactsClient,
+		Directory:    env.directoryClient,
+		Keystore:     env.keystoreStore,
+		Ledger:       env.ledger,
+		Now:          env.nowFn,
+		MaxProdAge:   24 * time.Hour,
+		MaxBodyBytes: wire.DefaultMaxBodyBytes,
+	}).HTTPHandler()
+	return env
+}
+
+func (e *integrationEnv) artifactsMux() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/artifacts/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := domain.ArtifactID(r.PathValue("id"))
+		e.mu.Lock()
+		art, ok := e.artifacts[id]
+		e.mu.Unlock()
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":         art.ID,
+			"digest":     art.Digest,
+			"commit_sha": art.CommitSHA,
+			"built_by":   art.BuiltBy,
+			"key_id":     art.KeyID,
+			"signature":  art.Signature,
+			"created_at": art.CreatedAt,
+		})
+	})
+	mux.HandleFunc("GET /v1/scans/{digest}", func(w http.ResponseWriter, r *http.Request) {
+		digest := r.PathValue("digest")
+		e.mu.Lock()
+		fail := e.failVulns
+		rep, ok := e.vulns[digest]
+		e.mu.Unlock()
+		if fail {
+			http.Error(w, "scanner unavailable", http.StatusInternalServerError)
+			return
+		}
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"artifact_id": rep.ArtifactID,
+			"findings": map[string]int{
+				"critical": rep.Critical,
+				"high":     rep.High,
+				"medium":   rep.Medium,
+			},
+		})
+	})
+	return mux
+}
+
+func (e *integrationEnv) directoryMux() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/authors/{handle}", func(w http.ResponseWriter, r *http.Request) {
+		h := domain.AuthorHandle(r.PathValue("handle"))
+		e.mu.Lock()
+		e.authorLookups[h]++
+		fail := e.failAuthors
+		prof, ok := e.authors[h]
+		e.mu.Unlock()
+		if fail {
+			http.Error(w, "directory unavailable", http.StatusInternalServerError)
+			return
+		}
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"handle":           prof.Handle,
+			"tenure_days":      prof.TenureDays,
+			"recent_incidents": prof.RecentIncidents,
+			"security_trained": prof.SecurityTrained,
+		})
+	})
+	return mux
+}
+
+func (e *integrationEnv) sign(keyID, digest string) string {
+	e.t.Helper()
+	e.mu.Lock()
+	priv, ok := e.signingPrivs[keyID]
+	e.mu.Unlock()
+	if !ok {
+		pub, generated, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			e.t.Fatalf("generate ed25519 key: %v", err)
+		}
+		pemBytes, err := keystore.EncodePublicKeyPEM(pub)
+		if err != nil {
+			e.t.Fatalf("encode PEM: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(e.keysDir, keyID+".pub"), pemBytes, 0o600); err != nil {
+			e.t.Fatalf("write pub key: %v", err)
+		}
+		e.mu.Lock()
+		e.signingPrivs[keyID] = generated
+		priv = generated
+		e.mu.Unlock()
+	}
+	return base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(digest)))
+}
+
+func (e *integrationEnv) seedAuthor(p domain.AuthorProfile) {
+	e.mu.Lock()
+	e.authors[p.Handle] = p
+	e.mu.Unlock()
+}
+
+func (e *integrationEnv) seedArtifact(a domain.ArtifactRecord) {
+	e.mu.Lock()
+	e.artifacts[a.ID] = a
+	e.mu.Unlock()
+}
+
+func (e *integrationEnv) seedVuln(digest string, rep domain.VulnReport) {
+	e.mu.Lock()
+	e.vulns[digest] = rep
+	e.mu.Unlock()
+}
+
+func (e *integrationEnv) post(path, body string, headers map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	e.handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestIntegration_DryRunAndPromote(t *testing.T) {
+	env := newIntegrationEnv(t)
+	env.seedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	env.seedAuthor(domain.AuthorProfile{Handle: "eve", TenureDays: 10, SecurityTrained: false, RecentIncidents: 2})
+
+	for _, id := range []domain.ArtifactID{"api@v1", "worker@v1", "web@v1"} {
+		d := "sha256:" + string(id)
+		env.seedArtifact(domain.ArtifactRecord{
+			ID: id, Digest: d, CommitSHA: "abc1234",
+			KeyID: "releng-2026", Signature: env.sign("releng-2026", d),
+			CreatedAt: env.now.Add(-2 * time.Hour),
+		})
+		env.seedVuln(d, domain.VulnReport{ArtifactID: id, High: 1})
+	}
+	env.seedArtifact(domain.ArtifactRecord{
+		ID: "bad@v1-dev", Digest: "sha256:bad", CommitSHA: "wip-001", CreatedAt: env.now.Add(-48 * time.Hour),
+	})
+	env.seedVuln("sha256:bad", domain.VulnReport{ArtifactID: "bad@v1-dev", Critical: 1})
+	env.seedArtifact(domain.ArtifactRecord{
+		ID: "tampered@v1", Digest: "sha256:tampered", CommitSHA: "abc",
+		KeyID: "releng-2026", Signature: env.sign("releng-2026", "sha256:other"), CreatedAt: env.now,
+	})
+	env.seedVuln("sha256:tampered", domain.VulnReport{ArtifactID: "tampered@v1", High: 1})
+	env.seedArtifact(domain.ArtifactRecord{
+		ID: "rogue@v1", Digest: "sha256:rogue", CommitSHA: "abc",
+		KeyID: "rogue-key", Signature: "AAAA", CreatedAt: env.now,
+	})
+	env.seedVuln("sha256:rogue", domain.VulnReport{ArtifactID: "rogue@v1"})
+
+	authed := map[string]string{auth.HeaderCallerSubject: "ci-runner", auth.HeaderCallerTeam: "platform"}
+
+	dryRec := env.post("/v1/dry-run", `{"change":{"author":"alice","artifacts":["api@v1","worker@v1","web@v1"]},"target_track":"prod"}`, authed)
+	if dryRec.Code != http.StatusOK {
+		t.Fatalf("dry-run status = %d, body = %s", dryRec.Code, dryRec.Body.String())
+	}
+	var dryGot wire.DryRunResponse
+	if err := json.Unmarshal(dryRec.Body.Bytes(), &dryGot); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if !dryGot.Decision.Allowed || env.authorLookups["alice"] != 1 {
+		t.Fatalf("allowed=%v lookups=%d", dryGot.Decision.Allowed, env.authorLookups["alice"])
+	}
+
+	devRec := env.post("/v1/dry-run", `{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"dev"}`, authed)
+	if devRec.Code != http.StatusOK {
+		t.Fatalf("dev dry-run status = %d", devRec.Code)
+	}
+
+	badRec := env.post("/v1/dry-run", `{"change":{"author":"eve","artifacts":["bad@v1-dev","tampered@v1","rogue@v1"]},"target_track":"prod"}`, authed)
+	var badGot wire.DryRunResponse
+	if err := json.Unmarshal(badRec.Body.Bytes(), &badGot); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if badGot.Decision.Allowed || len(badGot.Decision.BlockingReasons) == 0 {
+		t.Fatalf("expected bad bundle to be blocked: %+v", badGot)
+	}
+
+	blockedProm := env.post("/v1/releases/REL-0/promote", `{"release":{"initiator":"eve","bundle":{"refs":["bad@v1-dev"]}},"destination":{"env":"prod"}}`, authed)
+	if blockedProm.Code != http.StatusOK || len(env.ledger.ListPromotions()) != 0 {
+		t.Fatalf("blocked promote status=%d commits=%d", blockedProm.Code, len(env.ledger.ListPromotions()))
+	}
+
+	okProm := env.post("/v1/releases/REL-1/promote", `{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"prod"}}`, authed)
+	if okProm.Code != http.StatusOK || len(env.ledger.ListPromotions()) != 1 {
+		t.Fatalf("promote status=%d commits=%d", okProm.Code, len(env.ledger.ListPromotions()))
+	}
+
+	dupProm := env.post("/v1/releases/REL-2/promote", `{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"prod"}}`, authed)
+	if dupProm.Code != http.StatusConflict {
+		t.Fatalf("duplicate status = %d, want 409", dupProm.Code)
+	}
+}
