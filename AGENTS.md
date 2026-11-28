@@ -40,4 +40,4 @@ Use **unit tests** and **integration tests** (do not introduce "E2E" as a separa
 ## 6. Repository verification invariants
 
 - Keep **100.0% statement coverage** across every production package in `demo/` under `go test -count=1 -race -cover ./...`.
-- When changing `demo/gatekeeper/`, `demo/conventional/`, or shared `demo/` packages, rebuild and verify both 7-step evolution branches (`evolution/godi` and `evolution/conventional`) and regenerate `docs/data.js` with `cd demo && go run ./tools/gencompare`.
+- When changing `demo/gatekeeper/`, `demo/conventional/`, or shared `demo/` packages, rebuild and verify both 9-step evolution branches (`evolution/godi` and `evolution/conventional`) and regenerate `docs/data.js` with `cd demo && go run ./tools/gencompare`.

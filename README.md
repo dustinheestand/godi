@@ -6,7 +6,7 @@
 Go primitives for building services as **scoped, one-way data graphs**, designed to pair naturally with [Uber `fx`](https://github.com/uber-go/fx) (or manual wiring).
 
 > **See the trade-offs in real diffs before reading a line of API docs:**
-> Explore the **[Interactive Comparison App](https://dustinheestand.github.io/godi/)** ([`docs/index.html`](docs/index.html))—a 7-step parallel evolution (`Step 0 → Step 6`) comparing `godi` against steel-manned conventional Go on the exact same HTTP contract suite, with real `git diff`s, side-by-side unit tests, and live singleflight DAG traces.
+> Explore the **[Interactive Comparison App](https://dustinheestand.github.io/godi/)** ([`docs/index.html`](docs/index.html))—a 9-step parallel evolution (`Step 0 → Step 6 → Step 6.5 → Step 7`) comparing `godi` against conventional Go (including a verbatim clean-room LLM modularization refactor at Step 6.5 and cross-endpoint feature at Step 7) on the exact same HTTP contract suite, with real `git diff`s, side-by-side unit tests, and live singleflight DAG traces.
 
 ```bash
 go get github.com/dustinheestand/godi
@@ -27,7 +27,9 @@ Most service code isn't stateful—it derives data from inbound requests and rea
 
 ### The honest trade-off (and why it matters even more with coding agents)
 
-`godi` writes more files and more lines of wiring than a plain Go `Service` struct (in [`demo/`](demo/), **2,251 vs. 1,069 prod LOC** at Step 6). For a tiny 2-endpoint CRUD service, don't use it.
+`godi` writes more files and more lines of wiring up front than a plain Go monolith (in [`demo/`](demo/), **2,251 vs. 1,069 prod LOC** at Step 6). For a tiny 2-endpoint CRUD service that can stay a monolith, don't use it.
+
+The hidden catch shows up in **Step 6.5** and **Step 7**: when a clean-room coding agent (with zero `godi` or DI context) is asked to refactor that Step 6 monolith into modular, unit-testable components, conventional Go jumps to **10 files / 1,495 prod LOC and 3,093 test LOC** (+9 nominal interfaces, 4 duplicate Directory fakes) while `godi` changes **0 lines**. On the very next cross-cutting feature (Step 7, `artifact-builder-risk`), `godi` actually writes **less** code (**+119/−11 vs. +193/−41 prod LOC**, **+334/−51 vs. +698/−30 test LOC**; steady state **2,359 vs. 1,647 prod LOC**) without hand-rolling ad-hoc singleflight caches or runtime type assertions.
 
 Where those explicit boundaries pay off—for human reviewers and bounded-context coding agents alike—is **safe, verifiable evolution**:
 
@@ -279,9 +281,9 @@ Using a coding agent with `godi`? See [`AGENTS.md`](AGENTS.md) and [`demo/TESTIN
 
 ## Sample App (`demo/`) & Interactive Comparison (`docs/`)
 
-- **[Interactive Comparison App (Live)](https://dustinheestand.github.io/godi/)** ([`docs/index.html`](docs/index.html)) — Step through `Step 0 → Step 6` with real `git diff`s, blast-radius maps, side-by-side unit/integration tests, and live `scope.Recorder` traces.
+- **[Interactive Comparison App (Live)](https://dustinheestand.github.io/godi/)** ([`docs/index.html`](docs/index.html)) — Step through `Step 0 → Step 7` (9 steps, including clean-room Step 6.5) with real `git diff`s, blast-radius maps, side-by-side unit/integration tests, and live `scope.Recorder` traces.
 - **`demo/gatekeeper/` vs. `demo/conventional/`** — Both share `demo/domain`, `demo/wire`, and `demo/collab/*`, and pass the identical black-box HTTP contract suite ([`demo/contracttest/`](demo/contracttest/contract.go)) at **100.0% statement coverage** across all 12 production packages.
-- **`evolution/godi` & `evolution/conventional`** — Parallel 7-commit branches (`Step 0` baseline → `Step 1` live `freeze.json` → `Step 2` `AuthorRiskScore` diamond → `Step 3` lazy ticket routing → `Step 4` git-tag webhook → `Step 5` 3-lifetime batch check + keyed dedup → `Step 6` post-write `PromotedScope` audit), each verified passing `go vet` and `-race` at 100.0% coverage. Regenerate `docs/data.js` anytime with `cd demo && go run ./tools/gencompare`.
+- **`evolution/godi` & `evolution/conventional`** — Parallel 9-commit branches (`Step 0` baseline → `Step 1` live `freeze.json` → `Step 2` `AuthorRiskScore` diamond → `Step 3` lazy ticket routing → `Step 4` git-tag webhook → `Step 5` 3-lifetime batch check + keyed dedup → `Step 6` post-write `PromotedScope` audit → `Step 6.5` clean-room modularization refactor [0 changes in `godi`] → `Step 7` keyed `AuthorEntityScope` + `artifact-builder-risk`), each verified passing `go vet` and `-race` at 100.0% coverage. Regenerate `docs/data.js` anytime with `cd demo && go run ./tools/gencompare`.
 - **[`demo/README.md`](demo/README.md)**, **[`demo/EVOLUTION.md`](demo/EVOLUTION.md)**, **[`demo/TESTING.md`](demo/TESTING.md)** — endpoint reference, evolution notes, and testing guide.
 
 ```bash
