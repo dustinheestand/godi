@@ -27,7 +27,7 @@ func setUpRegexPolicy(t *testing.T, scopeToken ArtifactScope, cfg RegexPolicyCon
 	ctrl := &regexPolicyController{}
 	sut := buildPolicyWithFx(t,
 		ProvideRegexPolicy(cfg),
-		fx.Supply(fakesource.Producing(t, scopeToken, &ctrl.artifact, &ctrl.artifactErr)),
+		fx.Supply(fakesource.Producing(t, scopeToken.Entity, &ctrl.artifact, &ctrl.artifactErr)),
 	)
 	return sut, ctrl
 }

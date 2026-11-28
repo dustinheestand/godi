@@ -21,7 +21,7 @@ func provideFreezeWindowPolicy() fx.Option {
 type freezeWindowPluginModule struct {
 	fx.In
 
-	Env    source.Source[GateScope, domain.Environment]
+	Env    source.Source[EnvScope, domain.Environment]
 	Trust  source.Source[AuthorScope, domain.TrustLevel]
 	Freeze source.Source[GateScope, domain.FreezeWindow]
 	Caller source.Ambient[domain.Caller]

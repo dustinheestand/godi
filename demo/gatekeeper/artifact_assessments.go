@@ -32,7 +32,7 @@ func (m artifactAssessmentsModule) produce(ctx context.Context, s GateScope) ([]
 		return nil, fmt.Errorf("producing artifactAssessments: %w", err)
 	}
 	assessments, err := scope.Map(ctx, ids, func(id domain.ArtifactID) ArtifactScope {
-		return ArtifactScope{Parent: s, ArtifactID: id}
+		return ArtifactScope{Author: s, Env: s, Entity: ArtifactEntityScope{ID: id}}
 	}, m.Assess)
 	if err != nil {
 		return nil, fmt.Errorf("producing artifactAssessments: %w", err)

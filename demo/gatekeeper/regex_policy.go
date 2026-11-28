@@ -37,11 +37,11 @@ func ProvideRegexPolicy(cfg RegexPolicyConfig) fx.Option {
 type regexPolicyPluginModule struct {
 	fx.In
 
-	Artifact source.Source[ArtifactScope, domain.ArtifactRecord]
+	Artifact source.Source[ArtifactEntityScope, domain.ArtifactRecord]
 }
 
 func (m regexPolicyPluginModule) produce(ctx context.Context, s ArtifactScope, cfg RegexPolicyConfig) (domain.PolicyVerdict, error) {
-	art, err := m.Artifact(ctx, s)
+	art, err := m.Artifact(ctx, s.Entity)
 	if err != nil {
 		return domain.PolicyVerdict{}, fmt.Errorf("evaluating %s policy: %w", cfg.PolicyName, err)
 	}

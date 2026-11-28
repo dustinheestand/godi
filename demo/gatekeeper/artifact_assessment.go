@@ -20,7 +20,7 @@ func provideArtifactAssessment() fx.Option {
 type artifactAssessmentModule struct {
 	fx.In
 
-	Artifact source.Source[ArtifactScope, domain.ArtifactRecord]
+	Artifact source.Source[ArtifactEntityScope, domain.ArtifactRecord]
 	Policies source.Sources[ArtifactScope, domain.PolicyVerdict] `group:"artifact_policies"`
 }
 
@@ -30,7 +30,7 @@ func (m artifactAssessmentModule) produce(ctx context.Context, s ArtifactScope) 
 		verdicts []domain.PolicyVerdict
 	)
 	g := source.NewGroup(ctx)
-	m.Artifact.Fetch(g, s, &art)
+	m.Artifact.Fetch(g, s.Entity, &art)
 	m.Policies.Fetch(g, s, &verdicts)
 	if err := g.Wait(); err != nil {
 		return domain.ArtifactAssessment{}, fmt.Errorf("producing artifactAssessment: %w", err)

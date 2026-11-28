@@ -30,7 +30,7 @@ func setUpRiskPolicy(t *testing.T, scopeToken GateScope) (
 		provideAuthorRiskPolicy(),
 		fx.Supply(
 			fakesource.Producing[AuthorScope](t, scopeToken, &ctrl.risk, &ctrl.riskErr),
-			fakesource.Producing(t, scopeToken, &ctrl.env, &ctrl.envErr),
+			fakesource.Producing[EnvScope](t, scopeToken, &ctrl.env, &ctrl.envErr),
 		),
 	)
 	return sut, ctrl

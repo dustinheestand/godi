@@ -19,11 +19,11 @@ func provideVulnReport() fx.Option {
 type vulnReportModule struct {
 	fx.In
 
-	Artifact  source.Source[ArtifactScope, domain.ArtifactRecord]
+	Artifact  source.Source[ArtifactEntityScope, domain.ArtifactRecord]
 	Artifacts *artifacts.Client
 }
 
-func (m vulnReportModule) produce(ctx context.Context, s ArtifactScope) (domain.VulnReport, error) {
+func (m vulnReportModule) produce(ctx context.Context, s ArtifactEntityScope) (domain.VulnReport, error) {
 	art, err := m.Artifact(ctx, s)
 	if err != nil {
 		return domain.VulnReport{}, fmt.Errorf("producing vulnReport: %w", err)

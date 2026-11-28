@@ -36,7 +36,7 @@ func setUpFreezePolicy(t *testing.T, scopeToken GateScope) (
 	sut := buildGatePolicyWithFx(t,
 		provideFreezeWindowPolicy(),
 		fx.Supply(
-			fakesource.Producing(t, scopeToken, &ctrl.env, &ctrl.envErr),
+			fakesource.Producing[EnvScope](t, scopeToken, &ctrl.env, &ctrl.envErr),
 			fakesource.Producing[AuthorScope](t, scopeToken, &ctrl.trust, &ctrl.trustErr),
 			fakesource.Producing(t, scopeToken, &ctrl.freeze, &ctrl.freezeErr),
 			fakesource.Ambient(t, &ctrl.caller, &ctrl.callerErr),

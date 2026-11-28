@@ -36,21 +36,39 @@ type AuthorScope interface {
 	IsAuthorScope(AuthorScopeMarker)
 }
 
+// EnvScopeMarker is the named empty struct parameter for EnvScope.IsEnvScope,
+// preventing accidental cross-package satisfaction.
+type EnvScopeMarker struct{}
+
+// EnvScope is a polymorphic marker interface for any concrete scope that can
+// produce a validated domain.Environment via fxscope.Case[EnvScope].
+type EnvScope interface {
+	source.Scope
+	IsEnvScope(EnvScopeMarker)
+}
+
 // GateScopeMarker is the named empty struct parameter for
 // GateScope.IsGateScope, preventing accidental cross-package satisfaction.
 type GateScopeMarker struct{}
 
-// GateScope composes AuthorScope as a polymorphic marker interface for any
-// concrete RPC scope that can produce validated domain.Environment and
-// []domain.ArtifactID values via fxscope.Case[GateScope].
+// GateScope composes AuthorScope and EnvScope as a polymorphic marker interface
+// for any concrete RPC scope that also produces validated []domain.ArtifactID
+// values via fxscope.Case[GateScope].
 type GateScope interface {
 	AuthorScope
+	EnvScope
 	IsGateScope(GateScopeMarker)
 }
 
 // RequestedEnv distinguishes the optional validated destination.env field on
 // PromoteScope from the final domain.Environment resolved by promoteEnvModule.
 type RequestedEnv domain.Environment
+
+// DeploymentTarget is a validated (Env, Artifacts) entry inside a batch check.
+type DeploymentTarget struct {
+	Env       domain.Environment
+	Artifacts []domain.ArtifactID
+}
 
 // DryRunScope wraps the raw inbound HTTP request for POST /v1/dry-run.
 type DryRunScope struct {
@@ -59,6 +77,7 @@ type DryRunScope struct {
 
 func (DryRunScope) ThisIsAScope(source.ScopeMarker) {}
 func (DryRunScope) IsAuthorScope(AuthorScopeMarker) {}
+func (DryRunScope) IsEnvScope(EnvScopeMarker)       {}
 func (DryRunScope) IsGateScope(GateScopeMarker)     {}
 
 // PromoteScope wraps the raw inbound HTTP request for
@@ -69,6 +88,7 @@ type PromoteScope struct {
 
 func (PromoteScope) ThisIsAScope(source.ScopeMarker) {}
 func (PromoteScope) IsAuthorScope(AuthorScopeMarker) {}
+func (PromoteScope) IsEnvScope(EnvScopeMarker)       {}
 func (PromoteScope) IsGateScope(GateScopeMarker)     {}
 
 // CommitPromoteScope wraps the raw inbound HTTP request for
@@ -79,13 +99,53 @@ type CommitPromoteScope struct {
 
 func (CommitPromoteScope) ThisIsAScope(source.ScopeMarker) {}
 func (CommitPromoteScope) IsAuthorScope(AuthorScopeMarker) {}
+func (CommitPromoteScope) IsEnvScope(EnvScopeMarker)       {}
 func (CommitPromoteScope) IsGateScope(GateScopeMarker)     {}
 
-// ArtifactScope is a concrete per-artifact sub-scope holding Parent directly
-// so child modules can invoke GateScope and AuthorScope sources with s.Parent.
+// BatchCheckScope wraps the raw inbound HTTP request for
+// POST /v1/deployments/batch-check. It implements AuthorScope at the request
+// lifetime so AuthorProfile/AuthorRiskScore/AuthorTrust compute once across all
+// deployments and artifacts in the batch.
+type BatchCheckScope struct {
+	Req wire.InboundRequest
+}
+
+func (BatchCheckScope) ThisIsAScope(source.ScopeMarker) {}
+func (BatchCheckScope) IsAuthorScope(AuthorScopeMarker) {}
+
+// DeploymentScope is a per-deployment sub-scope nested under BatchCheckScope.
+// Keeping Author on Parent (request lifetime) and Env on DeploymentScope
+// (per-deployment lifetime) preserves singleflight caching at each lifetime.
+type DeploymentScope struct {
+	Parent    AuthorScope
+	Env       domain.Environment
+	Artifacts []domain.ArtifactID
+}
+
+func (DeploymentScope) ThisIsAScope(source.ScopeMarker) {}
+func (DeploymentScope) IsEnvScope(EnvScopeMarker)       {}
+
+// ArtifactEntityScope is a pure comparable entity scope keyed by ArtifactID.
+// Entering it once per HTTP request via scope.EnterKeyed[ArtifactEntityScope](ctx)
+// lets artifactRecord, signatureCheck, and vulnReport deduplicate by ID across
+// multiple deployments while per-deployment policy verdicts remain isolated on
+// ArtifactScope.
+type ArtifactEntityScope struct {
+	ID domain.ArtifactID
+}
+
+func (ArtifactEntityScope) ThisIsAScope(source.ScopeMarker) {}
+
+// ArtifactScope is a concrete per-artifact evaluation sub-scope holding
+// separate Author, Env, and Entity handles. For release-gate RPCs Author and
+// Env both reference GateScope (request lifetime); for batch checks Author
+// references BatchCheckScope (request lifetime) while Env references
+// DeploymentScope (per-deployment lifetime), and Entity references the
+// request-keyed ArtifactEntityScope pool.
 type ArtifactScope struct {
-	Parent     GateScope
-	ArtifactID domain.ArtifactID
+	Author AuthorScope
+	Env    EnvScope
+	Entity ArtifactEntityScope
 }
 
 func (ArtifactScope) ThisIsAScope(source.ScopeMarker) {}
@@ -93,12 +153,12 @@ func (ArtifactScope) ThisIsAScope(source.ScopeMarker) {}
 func boundaryInputsModule() fx.Option {
 	return fx.Options(
 		fxscope.Dispatch[AuthorScope, domain.AuthorHandle](),
-		fxscope.Dispatch[GateScope, domain.Environment](),
+		fxscope.Dispatch[EnvScope, domain.Environment](),
 		fxscope.Dispatch[GateScope, []domain.ArtifactID](),
 		fx.Provide(
-			func() source.Source[ArtifactScope, domain.ArtifactID] {
-				return func(_ context.Context, s ArtifactScope) (domain.ArtifactID, error) {
-					return s.ArtifactID, nil
+			func() source.Source[ArtifactEntityScope, domain.ArtifactID] {
+				return func(_ context.Context, s ArtifactEntityScope) (domain.ArtifactID, error) {
+					return s.ID, nil
 				}
 			},
 		),

@@ -24,8 +24,8 @@ type FreshnessConfig struct {
 type freshnessPluginModule struct {
 	fx.In
 
-	Artifact source.Source[ArtifactScope, domain.ArtifactRecord]
-	Env      source.Source[GateScope, domain.Environment]
+	Artifact source.Source[ArtifactEntityScope, domain.ArtifactRecord]
+	Env      source.Source[EnvScope, domain.Environment]
 	Now      source.Ambient[time.Time]
 	Config   FreshnessConfig
 }
@@ -37,8 +37,8 @@ func (m freshnessPluginModule) produce(ctx context.Context, s ArtifactScope) (do
 		now time.Time
 	)
 	g := source.NewGroup(ctx)
-	m.Artifact.Fetch(g, s, &art)
-	m.Env.Fetch(g, s.Parent, &env)
+	m.Artifact.Fetch(g, s.Entity, &art)
+	m.Env.Fetch(g, s.Env, &env)
 	m.Now.Fetch(g, &now)
 	if err := g.Wait(); err != nil {
 		return domain.PolicyVerdict{}, fmt.Errorf("evaluating freshness policy: %w", err)

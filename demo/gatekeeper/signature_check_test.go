@@ -20,14 +20,14 @@ type signatureCheckController struct {
 	keystore    *keystoretest.Controller
 }
 
-func setUpSignatureCheck(t *testing.T, scopeToken ArtifactScope) (
-	source.Source[ArtifactScope, domain.SignatureCheck],
+func setUpSignatureCheck(t *testing.T, scopeToken ArtifactEntityScope) (
+	source.Source[ArtifactEntityScope, domain.SignatureCheck],
 	*signatureCheckController,
 ) {
 	t.Helper()
 	ksMod, ksCtrl := keystoretest.Module(t)
 	ctrl := &signatureCheckController{keystore: ksCtrl}
-	sut := buildWithFx[source.Source[ArtifactScope, domain.SignatureCheck]](t,
+	sut := buildWithFx[source.Source[ArtifactEntityScope, domain.SignatureCheck]](t,
 		provideSignatureCheck(),
 		ksMod,
 		fx.Supply(fakesource.Producing(t, scopeToken, &ctrl.artifact, &ctrl.artifactErr)),
@@ -36,7 +36,7 @@ func setUpSignatureCheck(t *testing.T, scopeToken ArtifactScope) (
 }
 
 func TestSignatureCheckSource_classifiesSignatureOutcomes(t *testing.T) {
-	scopeToken := ArtifactScope{}
+	scopeToken := ArtifactEntityScope{}
 
 	t.Run("unsigned when key or signature absent", func(t *testing.T) {
 		sut, ctrl := setUpSignatureCheck(t, scopeToken)
@@ -101,7 +101,7 @@ func TestSignatureCheckSource_classifiesSignatureOutcomes(t *testing.T) {
 }
 
 func TestSignatureCheckSource_propagatesUpstreamAndKeystoreErrors(t *testing.T) {
-	scopeToken := ArtifactScope{}
+	scopeToken := ArtifactEntityScope{}
 	boom := errors.New("boom")
 
 	t.Run("artifact source error", func(t *testing.T) {

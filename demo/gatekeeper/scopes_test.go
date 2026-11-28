@@ -19,11 +19,18 @@ type unhandledAuthorScope struct{}
 func (unhandledAuthorScope) ThisIsAScope(source.ScopeMarker) {}
 func (unhandledAuthorScope) IsAuthorScope(AuthorScopeMarker) {}
 
+type unhandledEnvScope struct{}
+
+func (unhandledEnvScope) ThisIsAScope(source.ScopeMarker) {}
+func (unhandledEnvScope) IsEnvScope(EnvScopeMarker)       {}
+
 type unhandledGateScope struct {
 	unhandledAuthorScope
+	unhandledEnvScope
 }
 
-func (unhandledGateScope) IsGateScope(GateScopeMarker) {}
+func (unhandledGateScope) ThisIsAScope(source.ScopeMarker) {}
+func (unhandledGateScope) IsGateScope(GateScopeMarker)     {}
 
 type stubAuthorCaseModule struct{ fx.In }
 
@@ -69,9 +76,9 @@ func TestBoundaryAuthorHandle_unhandledScopeReturnsError(t *testing.T) {
 }
 
 func TestBoundaryEnvironment_routesRegisteredCase(t *testing.T) {
-	sut := buildWithFx[source.Source[GateScope, domain.Environment]](t,
+	sut := buildWithFx[source.Source[EnvScope, domain.Environment]](t,
 		boundaryInputsModule(),
-		fxscope.Case[GateScope](fxscope.Provide(stubEnvCaseModule.produce)),
+		fxscope.Case[EnvScope](fxscope.Provide(stubEnvCaseModule.produce)),
 	)
 
 	scopeToken := PromoteScope{}
@@ -86,9 +93,9 @@ func TestBoundaryEnvironment_routesRegisteredCase(t *testing.T) {
 }
 
 func TestBoundaryEnvironment_unhandledScopeReturnsError(t *testing.T) {
-	sut := buildWithFx[source.Source[GateScope, domain.Environment]](t, boundaryInputsModule())
+	sut := buildWithFx[source.Source[EnvScope, domain.Environment]](t, boundaryInputsModule())
 
-	if _, err := sut(t.Context(), unhandledGateScope{}); !errors.Is(err, scope.ErrUnhandledScope) {
+	if _, err := sut(t.Context(), unhandledEnvScope{}); !errors.Is(err, scope.ErrUnhandledScope) {
 		t.Fatalf("got err %v, want ErrUnhandledScope", err)
 	}
 }
@@ -118,10 +125,10 @@ func TestBoundaryArtifactIDs_unhandledScopeReturnsError(t *testing.T) {
 	}
 }
 
-func TestBoundaryArtifactID_extractsFromArtifactScope(t *testing.T) {
-	sut := buildWithFx[source.Source[ArtifactScope, domain.ArtifactID]](t, boundaryInputsModule())
+func TestBoundaryArtifactID_extractsFromArtifactEntityScope(t *testing.T) {
+	sut := buildWithFx[source.Source[ArtifactEntityScope, domain.ArtifactID]](t, boundaryInputsModule())
 
-	got, err := sut(t.Context(), ArtifactScope{ArtifactID: "api@v1"})
+	got, err := sut(t.Context(), ArtifactEntityScope{ID: "api@v1"})
 	if err != nil {
 		t.Fatalf("sut: %v", err)
 	}
@@ -144,11 +151,11 @@ func TestBoundaryAuthorHandle_failsStartupWhenRegisteredScopeMissingCase(t *test
 }
 
 func TestBoundaryEnvironment_failsStartupWhenRegisteredScopeMissingCase(t *testing.T) {
-	var dst source.Source[GateScope, domain.Environment]
+	var dst source.Source[EnvScope, domain.Environment]
 	app := fx.New(
 		fx.NopLogger,
 		boundaryInputsModule(),
-		fxscope.RegisterScope[unhandledGateScope](),
+		fxscope.RegisterScope[unhandledEnvScope](),
 		fx.Populate(&dst),
 	)
 	if !errors.Is(app.Err(), fxscope.ErrMissingDispatchCase) {

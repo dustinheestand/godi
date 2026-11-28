@@ -25,7 +25,7 @@ type gateDecisionModule struct {
 
 	Author       source.Source[AuthorScope, domain.AuthorHandle]
 	Trust        source.Source[AuthorScope, domain.TrustLevel]
-	Env          source.Source[GateScope, domain.Environment]
+	Env          source.Source[EnvScope, domain.Environment]
 	Caller       source.Ambient[domain.Caller]
 	GatePolicies source.Sources[GateScope, domain.PolicyVerdict] `group:"gate_policies"`
 	Assessments  source.Source[GateScope, []domain.ArtifactAssessment]

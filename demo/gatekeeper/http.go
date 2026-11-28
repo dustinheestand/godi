@@ -11,6 +11,7 @@ import (
 	"github.com/dustinheestand/godi/demo/collab/ledger"
 	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/demo/wire"
+	"github.com/dustinheestand/godi/scope"
 )
 
 // HTTPConfig configures the HTTP transport layer.
@@ -24,6 +25,7 @@ type httpHandlerIn struct {
 	DryRun        dryRunFunc
 	Promote       promoteFunc
 	CommitPromote commitPromoteFunc
+	BatchCheck    batchCheckFunc
 	Config        HTTPConfig
 }
 
@@ -38,6 +40,7 @@ func newHTTPHandler(in httpHandlerIn) http.Handler {
 	mux.HandleFunc("POST /v1/dry-run", jsonRoute(maxBody, in.DryRun))
 	mux.HandleFunc("POST /v1/releases/{ticket_id}/promote", jsonRoute(maxBody, in.Promote, PathParamTicketID))
 	mux.HandleFunc("POST /webhooks/git-tag", jsonRoute(maxBody, in.CommitPromote))
+	mux.HandleFunc("POST /v1/deployments/batch-check", jsonRoute(maxBody, in.BatchCheck))
 	return auth.HTTPMiddleware(mux)
 }
 
@@ -52,7 +55,8 @@ func jsonRoute[Resp any](
 			writeHTTPError(w, err)
 			return
 		}
-		resp, err := fn(r.Context(), req)
+		ctx := scope.EnterKeyed[ArtifactEntityScope](r.Context())
+		resp, err := fn(ctx, req)
 		if err != nil {
 			writeHTTPError(w, err)
 			return

@@ -31,16 +31,16 @@ func setUpSignature(t *testing.T, scopeToken ArtifactScope) (
 	sut := buildPolicyWithFx(t,
 		provideSignaturePolicy(),
 		fx.Supply(
-			fakesource.Producing(t, scopeToken, &ctrl.sigCheck, &ctrl.sigCheckErr),
-			fakesource.Producing[GateScope](t, scopeToken.Parent, &ctrl.env, &ctrl.envErr),
-			fakesource.Producing[AuthorScope](t, scopeToken.Parent, &ctrl.trust, &ctrl.trustErr),
+			fakesource.Producing(t, scopeToken.Entity, &ctrl.sigCheck, &ctrl.sigCheckErr),
+			fakesource.Producing[EnvScope](t, scopeToken.Env, &ctrl.env, &ctrl.envErr),
+			fakesource.Producing[AuthorScope](t, scopeToken.Author, &ctrl.trust, &ctrl.trustErr),
 		),
 	)
 	return sut, ctrl
 }
 
 func TestSignaturePolicy_evaluatesVerdict(t *testing.T) {
-	scopeToken := ArtifactScope{Parent: opaqueGateScope{}}
+	scopeToken := ArtifactScope{Author: opaqueAuthorScope{}, Env: opaqueEnvScope{}}
 	cases := []struct {
 		name  string
 		sig   domain.SignatureCheck
@@ -133,7 +133,7 @@ func TestSignaturePolicy_evaluatesVerdict(t *testing.T) {
 }
 
 func TestSignaturePolicy_propagatesUpstreamErrors(t *testing.T) {
-	scopeToken := ArtifactScope{Parent: opaqueGateScope{}}
+	scopeToken := ArtifactScope{Author: opaqueAuthorScope{}, Env: opaqueEnvScope{}}
 	boom := errors.New("boom")
 	cases := []struct {
 		name        string

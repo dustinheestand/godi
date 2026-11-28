@@ -18,16 +18,16 @@ func provideSignatureCheck() fx.Option {
 }
 
 // signatureCheckModule isolates filesystem key loading and Ed25519 verification
-// into a memoized ArtifactScope data node so signaturePluginModule remains a
-// pure policy function with zero I/O collaborators.
+// into a memoized ArtifactEntityScope data node so signaturePluginModule
+// remains a pure policy function and repeated artifacts verify once per request.
 type signatureCheckModule struct {
 	fx.In
 
-	Artifact source.Source[ArtifactScope, domain.ArtifactRecord]
+	Artifact source.Source[ArtifactEntityScope, domain.ArtifactRecord]
 	Keystore *keystore.Store
 }
 
-func (m signatureCheckModule) produce(ctx context.Context, s ArtifactScope) (domain.SignatureCheck, error) {
+func (m signatureCheckModule) produce(ctx context.Context, s ArtifactEntityScope) (domain.SignatureCheck, error) {
 	art, err := m.Artifact(ctx, s)
 	if err != nil {
 		return domain.SignatureCheck{}, fmt.Errorf("producing signatureCheck: %w", err)

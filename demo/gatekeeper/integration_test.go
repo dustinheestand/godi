@@ -699,3 +699,107 @@ func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(t *testing.T) {
 		t.Fatalf("RecordedPromotions mismatch (-want +got):\n%s", diff)
 	}
 }
+
+func TestIntegration_BatchCheckSharesSingleAuthorLookupAcrossThreeLifetimes(t *testing.T) {
+	handler, ctrl := setUpIntegration(t)
+	ctrl.artifacts.SetLookupDelay(8 * time.Millisecond)
+	ctrl.directory.SetLookupDelay(8 * time.Millisecond)
+
+	// Active freeze must NOT affect batch-check (which reuses ArtifactAssessment
+	// without GateScope policies or freeze.json).
+	ctrl.policyFile.SetFreezeWindow(domain.FreezeWindow{
+		Start:  ctrl.now.Add(-1 * time.Hour),
+		End:    ctrl.now.Add(2 * time.Hour),
+		Reason: "holiday freeze",
+	})
+	ctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+
+	signedDigest := "sha256:api-v1"
+	ctrl.artifacts.SeedArtifact(domain.ArtifactRecord{
+		ID:        "api@v1",
+		Digest:    signedDigest,
+		CommitSHA: "abc123",
+		KeyID:     "releng-2026",
+		Signature: ctrl.keystore.Sign("releng-2026", signedDigest),
+		CreatedAt: ctrl.now.Add(-2 * time.Hour),
+	})
+	ctrl.artifacts.SeedVulnReport(signedDigest, domain.VulnReport{ArtifactID: "api@v1", High: 1})
+
+	// Unsigned artifact: allowed in staging for maintainer alice, blocked in prod.
+	unsignedDigest := "sha256:canary-v1"
+	ctrl.artifacts.SeedArtifact(domain.ArtifactRecord{
+		ID:        "canary@v1",
+		Digest:    unsignedDigest,
+		CommitSHA: "def456",
+		CreatedAt: ctrl.now.Add(-1 * time.Hour),
+	})
+	ctrl.artifacts.SeedVulnReport(unsignedDigest, domain.VulnReport{ArtifactID: "canary@v1"})
+
+	caller := domain.Caller{Subject: "release-dashboard", Team: "platform"}
+	rec := doJSONRequest(t, handler, "/v1/deployments/batch-check",
+		`{"author":"alice","deployments":[{"env":"staging","artifacts":["api@v1","canary@v1"]},{"env":"prod","artifacts":["api@v1","canary@v1"]}]}`,
+		map[string]string{
+			auth.HeaderCallerSubject: "release-dashboard",
+			auth.HeaderCallerTeam:    "platform",
+		},
+	)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got wire.BatchCheckResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	want := wire.BatchCheckResponse{
+		Result: domain.BatchCheckResult{
+			Allowed:        false,
+			Initiator:      "alice",
+			InitiatorTrust: domain.TrustMaintainer,
+			RequestedBy:    caller,
+			Deployments: []domain.DeploymentCheck{
+				{
+					TargetEnv: domain.EnvStaging,
+					Allowed:   true,
+					Assessments: []domain.ArtifactAssessment{
+						{ArtifactID: "api@v1", Digest: signedDigest, Allowed: true},
+						{ArtifactID: "canary@v1", Digest: unsignedDigest, Allowed: true},
+					},
+				},
+				{
+					TargetEnv: domain.EnvProd,
+					Allowed:   false,
+					Assessments: []domain.ArtifactAssessment{
+						{ArtifactID: "api@v1", Digest: signedDigest, Allowed: true},
+						{ArtifactID: "canary@v1", Digest: unsignedDigest, Allowed: false},
+					},
+					BlockingReasons: []string{
+						"canary@v1 [signature]: prod requires signed artifacts",
+					},
+				},
+			},
+		},
+	}
+	if diff := cmp.Diff(want, got, ignoreVerdictsJSON); diff != "" {
+		t.Fatalf("BatchCheckResponse mismatch (-want +got):\n%s", diff)
+	}
+	if ctrl.directory.AuthorLookupCount("alice") != 1 {
+		t.Fatalf("expected 1 directory author lookup across 2 deployments x 2 artifacts, got %d", ctrl.directory.AuthorLookupCount("alice"))
+	}
+	if ctrl.artifacts.ArtifactLookupCount("api@v1") != 1 || ctrl.artifacts.ArtifactLookupCount("canary@v1") != 1 {
+		t.Fatalf("expected 1 artifact lookup per unique ID across staging+prod via EnterKeyed, got api=%d canary=%d",
+			ctrl.artifacts.ArtifactLookupCount("api@v1"), ctrl.artifacts.ArtifactLookupCount("canary@v1"))
+	}
+	if ctrl.artifacts.VulnLookupCount(signedDigest) != 1 || ctrl.artifacts.VulnLookupCount(unsignedDigest) != 1 {
+		t.Fatalf("expected 1 vuln lookup per unique digest across staging+prod, got api=%d canary=%d",
+			ctrl.artifacts.VulnLookupCount(signedDigest), ctrl.artifacts.VulnLookupCount(unsignedDigest))
+	}
+	if ctrl.keystore.LookupCount("releng-2026") != 1 {
+		t.Fatalf("expected 1 keystore verify for api@v1 across staging+prod, got %d", ctrl.keystore.LookupCount("releng-2026"))
+	}
+	if ctrl.policyFile.ReadCount() != 0 {
+		t.Fatalf("expected 0 freeze.json reads during batch-check, got %d", ctrl.policyFile.ReadCount())
+	}
+	if ctrl.ledger.CommitCount() != 0 {
+		t.Fatalf("expected 0 ledger commits during batch-check, got %d", ctrl.ledger.CommitCount())
+	}
+}

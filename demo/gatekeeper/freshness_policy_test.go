@@ -32,8 +32,8 @@ func setUpFreshness(t *testing.T, scopeToken ArtifactScope, maxAge time.Duration
 	sut := buildPolicyWithFx(t,
 		provideFreshnessPolicy(),
 		fx.Supply(
-			fakesource.Producing(t, scopeToken, &ctrl.artifact, &ctrl.artifactErr),
-			fakesource.Producing[GateScope](t, scopeToken.Parent, &ctrl.env, &ctrl.envErr),
+			fakesource.Producing(t, scopeToken.Entity, &ctrl.artifact, &ctrl.artifactErr),
+			fakesource.Producing[EnvScope](t, scopeToken.Env, &ctrl.env, &ctrl.envErr),
 			fakesource.Ambient(t, &ctrl.now, &ctrl.nowErr),
 			FreshnessConfig{MaxProdAge: maxAge},
 		),
@@ -42,7 +42,7 @@ func setUpFreshness(t *testing.T, scopeToken ArtifactScope, maxAge time.Duration
 }
 
 func TestFreshnessPolicy_evaluatesVerdict(t *testing.T) {
-	scopeToken := ArtifactScope{Parent: opaqueGateScope{}}
+	scopeToken := ArtifactScope{Env: opaqueEnvScope{}}
 	base := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	cases := []struct {
 		name string
@@ -108,7 +108,7 @@ func TestFreshnessPolicy_evaluatesVerdict(t *testing.T) {
 }
 
 func TestFreshnessPolicy_propagatesUpstreamErrors(t *testing.T) {
-	scopeToken := ArtifactScope{Parent: opaqueGateScope{}}
+	scopeToken := ArtifactScope{Env: opaqueEnvScope{}}
 	boom := errors.New("boom")
 	cases := []struct {
 		name        string

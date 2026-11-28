@@ -19,11 +19,11 @@ func provideArtifactRecord() fx.Option {
 type artifactRecordModule struct {
 	fx.In
 
-	ArtifactID source.Source[ArtifactScope, domain.ArtifactID]
+	ArtifactID source.Source[ArtifactEntityScope, domain.ArtifactID]
 	Artifacts  *artifacts.Client
 }
 
-func (m artifactRecordModule) produce(ctx context.Context, s ArtifactScope) (domain.ArtifactRecord, error) {
+func (m artifactRecordModule) produce(ctx context.Context, s ArtifactEntityScope) (domain.ArtifactRecord, error) {
 	id, err := m.ArtifactID(ctx, s)
 	if err != nil {
 		return domain.ArtifactRecord{}, fmt.Errorf("producing artifactRecord: %w", err)

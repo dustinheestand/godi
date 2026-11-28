@@ -17,7 +17,7 @@ import (
 type commitPromoteWireSources struct {
 	fx.In
 	SHA       source.Source[CommitPromoteScope, domain.CommitSHA]
-	Env       source.Source[GateScope, domain.Environment]
+	Env       source.Source[EnvScope, domain.Environment]
 	Artifacts source.Source[GateScope, []domain.ArtifactID]
 	Ticket    source.Source[CommitPromoteScope, domain.TicketID]
 }

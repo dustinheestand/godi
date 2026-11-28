@@ -14,7 +14,7 @@ import (
 )
 
 func providePromoteEnv() fx.Option {
-	return fxscope.Case[GateScope](fxscope.Provide(promoteEnvModule.produce, scope.WithName("promoteEnv")))
+	return fxscope.Case[EnvScope](fxscope.Provide(promoteEnvModule.produce, scope.WithName("promoteEnv")))
 }
 
 // promoteEnvModule resolves PromoteScope's target Environment: if RequestedEnv
