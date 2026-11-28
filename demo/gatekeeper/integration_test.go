@@ -169,7 +169,22 @@ func TestIntegration_DryRunPromoteAndPolicies(t *testing.T) {
 		RecordedAt:    ctrl.now,
 		LedgerVersion: 1,
 	}
-	if diff := cmp.Diff(wire.PromoteResponse{Decision: wantFullDecision, Receipt: &wantReceipt}, promGot, ignoreVerdictsJSON); diff != "" {
+	wantAudit := domain.PromotionAudit{
+		PromotionID:       "promo-0001",
+		LedgerVersion:     1,
+		TicketID:          "REL-601",
+		TargetEnv:         domain.EnvProd,
+		Initiator:         "alice",
+		InitiatorRisk:     0,
+		EmergencyOverride: false,
+		EnvPromotionCount: 1,
+		Artifacts: []domain.PromotedArtifactAudit{
+			{ArtifactID: "api@v1", Digest: "sha256:api@v1", CommitSHA: "abc1234"},
+			{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", CommitSHA: "abc1234"},
+			{ArtifactID: "web@v1", Digest: "sha256:web@v1", CommitSHA: "abc1234"},
+		},
+	}
+	if diff := cmp.Diff(wire.PromoteResponse{Decision: wantFullDecision, Receipt: &wantReceipt, Audit: &wantAudit}, promGot, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
 	}
 	if got := ctrl.directory.AuthorLookupCount("alice"); got != 2 {
@@ -419,6 +434,19 @@ func TestIntegration_FreezeWindowReadsLivePolicyFileOncePerRequest(t *testing.T)
 		RecordedAt:    ctrl.now,
 		LedgerVersion: 1,
 	}
+	wantAudit := domain.PromotionAudit{
+		PromotionID:       "promo-0001",
+		LedgerVersion:     1,
+		TicketID:          "REL-701",
+		TargetEnv:         domain.EnvProd,
+		Initiator:         "alice",
+		InitiatorRisk:     0,
+		EmergencyOverride: false,
+		EnvPromotionCount: 1,
+		Artifacts: []domain.PromotedArtifactAudit{
+			{ArtifactID: "api@v2", Digest: "sha256:aaa", CommitSHA: "abc123"},
+		},
+	}
 	wantAllowed := wire.PromoteResponse{
 		Decision: domain.GateDecision{
 			Allowed:        true,
@@ -431,6 +459,7 @@ func TestIntegration_FreezeWindowReadsLivePolicyFileOncePerRequest(t *testing.T)
 			},
 		},
 		Receipt: &wantReceipt,
+		Audit:   &wantAudit,
 	}
 	if diff := cmp.Diff(wantAllowed, okGot, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("allowed PromoteResponse mismatch (-want +got):\n%s", diff)
@@ -544,6 +573,21 @@ func TestIntegration_PromoteEnvAsyncTicketRoutingAndSingleflight(t *testing.T) {
 		RecordedAt:    ctrl.now,
 		LedgerVersion: 1,
 	}
+	wantRoutedAudit := domain.PromotionAudit{
+		PromotionID:       "promo-0001",
+		LedgerVersion:     1,
+		TicketID:          "REL-ROUTE-1",
+		TargetEnv:         domain.EnvProd,
+		Initiator:         "alice",
+		InitiatorRisk:     0,
+		EmergencyOverride: false,
+		EnvPromotionCount: 1,
+		Artifacts: []domain.PromotedArtifactAudit{
+			{ArtifactID: "api@v1", Digest: "sha256:api@v1", CommitSHA: "abc123"},
+			{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", CommitSHA: "abc123"},
+			{ArtifactID: "web@v1", Digest: "sha256:web@v1", CommitSHA: "abc123"},
+		},
+	}
 	wantRouted := wire.PromoteResponse{
 		Decision: domain.GateDecision{
 			Allowed:        true,
@@ -558,6 +602,7 @@ func TestIntegration_PromoteEnvAsyncTicketRoutingAndSingleflight(t *testing.T) {
 			},
 		},
 		Receipt: &wantRoutedReceipt,
+		Audit:   &wantRoutedAudit,
 	}
 	if diff := cmp.Diff(wantRouted, routedGot, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("routed PromoteResponse mismatch (-want +got):\n%s", diff)
@@ -587,6 +632,19 @@ func TestIntegration_PromoteEnvAsyncTicketRoutingAndSingleflight(t *testing.T) {
 		RecordedAt:    ctrl.now,
 		LedgerVersion: 2,
 	}
+	wantExplicitAudit := domain.PromotionAudit{
+		PromotionID:       "promo-0002",
+		LedgerVersion:     2,
+		TicketID:          "REL-EXPLICIT",
+		TargetEnv:         domain.EnvStaging,
+		Initiator:         "alice",
+		InitiatorRisk:     0,
+		EmergencyOverride: false,
+		EnvPromotionCount: 1,
+		Artifacts: []domain.PromotedArtifactAudit{
+			{ArtifactID: "api@v1", Digest: "sha256:api@v1", CommitSHA: "abc123"},
+		},
+	}
 	wantExplicit := wire.PromoteResponse{
 		Decision: domain.GateDecision{
 			Allowed:        true,
@@ -599,6 +657,7 @@ func TestIntegration_PromoteEnvAsyncTicketRoutingAndSingleflight(t *testing.T) {
 			},
 		},
 		Receipt: &wantExplicitReceipt,
+		Audit:   &wantExplicitAudit,
 	}
 	if diff := cmp.Diff(wantExplicit, explicitGot, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("explicit PromoteResponse mismatch (-want +got):\n%s", diff)
@@ -668,6 +727,21 @@ func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(t *testing.T) {
 		RecordedAt:    ctrl.now,
 		LedgerVersion: 1,
 	}
+	wantAudit := domain.PromotionAudit{
+		PromotionID:       "promo-0001",
+		LedgerVersion:     1,
+		TicketID:          "CI-77",
+		TargetEnv:         domain.EnvProd,
+		Initiator:         "alice",
+		InitiatorRisk:     0,
+		EmergencyOverride: false,
+		EnvPromotionCount: 1,
+		Artifacts: []domain.PromotedArtifactAudit{
+			{ArtifactID: "api@v1", Digest: "sha256:api@v1", CommitSHA: sha},
+			{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", CommitSHA: sha},
+			{ArtifactID: "web@v1", Digest: "sha256:web@v1", CommitSHA: sha},
+		},
+	}
 	want := wire.PromoteResponse{
 		Decision: domain.GateDecision{
 			Allowed:        true,
@@ -682,6 +756,7 @@ func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(t *testing.T) {
 			},
 		},
 		Receipt: &wantReceipt,
+		Audit:   &wantAudit,
 	}
 	if diff := cmp.Diff(want, got, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
@@ -801,5 +876,86 @@ func TestIntegration_BatchCheckSharesSingleAuthorLookupAcrossThreeLifetimes(t *t
 	}
 	if ctrl.ledger.CommitCount() != 0 {
 		t.Fatalf("expected 0 ledger commits during batch-check, got %d", ctrl.ledger.CommitCount())
+	}
+}
+
+func TestIntegration_PromotedScopeReusesPreWriteCachesAndReadsPostWriteLedger(t *testing.T) {
+	handler, ctrl := setUpIntegration(t)
+	ctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	ctrl.policyFile.SetFreezeWindow(domain.FreezeWindow{
+		Start:  ctrl.now.Add(-1 * time.Hour),
+		End:    ctrl.now.Add(2 * time.Hour),
+		Reason: "holiday freeze",
+	})
+	for _, id := range []domain.ArtifactID{"api@v1", "worker@v1"} {
+		d := "sha256:" + string(id)
+		ctrl.artifacts.SeedArtifact(domain.ArtifactRecord{
+			ID:        id,
+			Digest:    d,
+			CommitSHA: domain.CommitSHA("sha-" + string(id)),
+			BuiltBy:   "alice",
+			KeyID:     "releng-2026",
+			Signature: ctrl.keystore.Sign("releng-2026", d),
+			CreatedAt: ctrl.now.Add(-1 * time.Hour),
+		})
+		ctrl.artifacts.SeedVulnReport(d, domain.VulnReport{ArtifactID: id})
+	}
+
+	oncallHeaders := map[string]string{
+		auth.HeaderCallerSubject: "sre-alice",
+		auth.HeaderCallerTeam:    "oncall",
+	}
+	rec1 := doJSONRequest(t, handler, "/v1/releases/REL-EMG-1/promote",
+		`{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"prod"}}`,
+		oncallHeaders,
+	)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec1.Code, rec1.Body.String())
+	}
+	var got1 wire.PromoteResponse
+	if err := json.Unmarshal(rec1.Body.Bytes(), &got1); err != nil {
+		t.Fatalf("unmarshal 1: %v", err)
+	}
+	wantAudit1 := &domain.PromotionAudit{
+		PromotionID:       "promo-0001",
+		LedgerVersion:     1,
+		TicketID:          "REL-EMG-1",
+		TargetEnv:         domain.EnvProd,
+		Initiator:         "alice",
+		InitiatorRisk:     0,
+		EmergencyOverride: true,
+		EnvPromotionCount: 1,
+		Artifacts: []domain.PromotedArtifactAudit{
+			{ArtifactID: "api@v1", Digest: "sha256:api@v1", CommitSHA: "sha-api@v1", BuiltBy: "alice"},
+		},
+	}
+	if diff := cmp.Diff(wantAudit1, got1.Audit); diff != "" {
+		t.Fatalf("emergency Audit mismatch (-want +got):\n%s", diff)
+	}
+	if ctrl.directory.AuthorLookupCount("alice") != 1 {
+		t.Fatalf("expected 1 author lookup (reused by PromotedScope), got %d", ctrl.directory.AuthorLookupCount("alice"))
+	}
+	if ctrl.policyFile.ReadCount() != 1 {
+		t.Fatalf("expected 1 freeze.json read (reused by PromotedScope), got %d", ctrl.policyFile.ReadCount())
+	}
+	if ctrl.artifacts.ArtifactLookupCount("api@v1") != 1 {
+		t.Fatalf("expected 1 artifact lookup (reused via ArtifactEntityScope), got %d", ctrl.artifacts.ArtifactLookupCount("api@v1"))
+	}
+
+	// Clear freeze and promote a second artifact to prod; post-write EnvPromotionCount becomes 2.
+	ctrl.policyFile.Clear()
+	rec2 := doJSONRequest(t, handler, "/v1/releases/REL-2/promote",
+		`{"release":{"initiator":"alice","bundle":{"refs":["worker@v1"]}},"destination":{"env":"prod"}}`,
+		oncallHeaders,
+	)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec2.Code, rec2.Body.String())
+	}
+	var got2 wire.PromoteResponse
+	if err := json.Unmarshal(rec2.Body.Bytes(), &got2); err != nil {
+		t.Fatalf("unmarshal 2: %v", err)
+	}
+	if got2.Audit == nil || got2.Audit.EmergencyOverride || got2.Audit.EnvPromotionCount != 2 {
+		t.Fatalf("unexpected second audit: %+v", got2.Audit)
 	}
 }

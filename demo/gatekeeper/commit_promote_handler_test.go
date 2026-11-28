@@ -17,6 +17,7 @@ type commitPromoteHandlerController struct {
 	decisions   []fakesource.Entry[GateScope, domain.GateDecision]
 	artifacts   []fakesource.Entry[GateScope, []domain.ArtifactID]
 	tickets     []fakesource.Entry[CommitPromoteScope, domain.TicketID]
+	audits      []fakesource.Entry[PromotedScope, domain.PromotionAudit]
 	receipt     domain.PromotionReceipt
 	recordErr   error
 	recordCalls int
@@ -40,6 +41,7 @@ func setUpCommitPromoteHandler(t *testing.T) (commitPromoteFunc, *commitPromoteH
 			fakesource.ProducingEntries(t, &ctrl.decisions),
 			fakesource.ProducingEntries(t, &ctrl.artifacts),
 			fakesource.ProducingEntries(t, &ctrl.tickets),
+			fakesource.ProducingEntries(t, &ctrl.audits),
 			record,
 		),
 	)
@@ -68,6 +70,12 @@ func TestCommitPromoteHandler_writesPromotionWhenAllowed(t *testing.T) {
 		{Scope: scopeVal, Value: "CI-1"},
 	}
 	ctrl.receipt = domain.PromotionReceipt{PromotionID: "promo-0001", TicketID: "CI-1"}
+	ctrl.audits = []fakesource.Entry[PromotedScope, domain.PromotionAudit]{
+		{
+			Scope: PromotedScope{Pre: scopeVal, Receipt: ctrl.receipt},
+			Value: domain.PromotionAudit{PromotionID: "promo-0001", TicketID: "CI-1", EnvPromotionCount: 1},
+		},
+	}
 
 	got, err := sut(t.Context(), req)
 	if err != nil {
@@ -81,6 +89,7 @@ func TestCommitPromoteHandler_writesPromotionWhenAllowed(t *testing.T) {
 			RequestedBy: domain.Caller{Subject: "git-webhook"},
 		},
 		Receipt: &domain.PromotionReceipt{PromotionID: "promo-0001", TicketID: "CI-1"},
+		Audit:   &domain.PromotionAudit{PromotionID: "promo-0001", TicketID: "CI-1", EnvPromotionCount: 1},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
@@ -141,12 +150,14 @@ func TestCommitPromoteHandler_propagatesErrors(t *testing.T) {
 		artifactsErr error
 		ticketErr    error
 		recordErr    error
+		auditErr     error
 		wantErr      error
 	}{
 		{name: "decision", decisionErr: boom, wantErr: boom},
 		{name: "artifacts", artifactsErr: boom, wantErr: boom},
 		{name: "ticket", ticketErr: boom, wantErr: boom},
 		{name: "record", recordErr: boom, wantErr: boom},
+		{name: "audit", auditErr: boom, wantErr: boom},
 	}
 
 	for _, tc := range cases {
@@ -162,6 +173,10 @@ func TestCommitPromoteHandler_propagatesErrors(t *testing.T) {
 				{Scope: scopeVal, Value: "CI-1", Err: tc.ticketErr},
 			}
 			ctrl.recordErr = tc.recordErr
+			ctrl.receipt = domain.PromotionReceipt{PromotionID: "promo-0001"}
+			ctrl.audits = []fakesource.Entry[PromotedScope, domain.PromotionAudit]{
+				{Scope: PromotedScope{Pre: scopeVal, Receipt: ctrl.receipt}, Err: tc.auditErr},
+			}
 
 			if _, err := sut(t.Context(), req); !errors.Is(err, tc.wantErr) {
 				t.Fatalf("got err %v, want %v", err, tc.wantErr)
