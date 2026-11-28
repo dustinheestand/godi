@@ -469,3 +469,122 @@ func TestIntegration_AuthorRiskDiamondSharesSingleflightWithAuthorTrust(t *testi
 		t.Fatalf("expected 1 singleflight directory author lookup shared by author-trust & author-risk, got %d", got)
 	}
 }
+
+func TestIntegration_PromoteEnvAsyncTicketRoutingAndSingleflight(t *testing.T) {
+	handler, ctrl := setUpIntegration(t)
+	ctrl.directory.SetLookupDelay(8 * time.Millisecond)
+
+	ctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	ctrl.directory.SeedTicketRoute("REL-ROUTE-1", domain.EnvProd)
+	artifactsList := []domain.ArtifactID{"api@v1", "worker@v1", "web@v1"}
+	for _, id := range artifactsList {
+		d := "sha256:" + string(id)
+		ctrl.artifacts.SeedArtifact(domain.ArtifactRecord{
+			ID: id, Digest: d, CommitSHA: "abc123",
+			KeyID: "releng-2026", Signature: ctrl.keystore.Sign("releng-2026", d),
+			CreatedAt: ctrl.now.Add(-1 * time.Hour),
+		})
+		ctrl.artifacts.SeedVulnReport(d, domain.VulnReport{ArtifactID: id})
+	}
+
+	caller := domain.Caller{Subject: "release-bot", Team: "releng"}
+	headers := map[string]string{
+		auth.HeaderCallerSubject: "release-bot",
+		auth.HeaderCallerTeam:    "releng",
+	}
+
+	routedRec := doJSONRequest(t, handler, "/v1/releases/REL-ROUTE-1/promote",
+		`{"release":{"initiator":"alice","bundle":{"refs":["api@v1","worker@v1","web@v1"]}}}`,
+		headers,
+	)
+	if routedRec.Code != http.StatusOK {
+		t.Fatalf("routed status = %d, body = %s", routedRec.Code, routedRec.Body.String())
+	}
+	var routedGot wire.PromoteResponse
+	if err := json.Unmarshal(routedRec.Body.Bytes(), &routedGot); err != nil {
+		t.Fatalf("unmarshal routed: %v", err)
+	}
+	wantRoutedReceipt := domain.PromotionReceipt{
+		PromotionID:   "promo-0001",
+		Env:           domain.EnvProd,
+		ArtifactIDs:   artifactsList,
+		PromotedBy:    "alice",
+		ApprovedBy:    caller,
+		TicketID:      "REL-ROUTE-1",
+		RecordedAt:    ctrl.now,
+		LedgerVersion: 1,
+	}
+	wantRouted := wire.PromoteResponse{
+		Decision: domain.GateDecision{
+			Allowed:        true,
+			TargetEnv:      domain.EnvProd,
+			Initiator:      "alice",
+			InitiatorTrust: domain.TrustMaintainer,
+			RequestedBy:    caller,
+			Assessments: []domain.ArtifactAssessment{
+				{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
+				{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: true},
+				{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: true},
+			},
+		},
+		Receipt: &wantRoutedReceipt,
+	}
+	if diff := cmp.Diff(wantRouted, routedGot, ignoreVerdictsJSON); diff != "" {
+		t.Fatalf("routed PromoteResponse mismatch (-want +got):\n%s", diff)
+	}
+	if got := ctrl.directory.TicketRouteLookupCount("REL-ROUTE-1"); got != 1 {
+		t.Fatalf("expected 1 singleflight ticket-route lookup across all plugins, got %d", got)
+	}
+
+	explicitRec := doJSONRequest(t, handler, "/v1/releases/REL-EXPLICIT/promote",
+		`{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"staging"}}`,
+		headers,
+	)
+	if explicitRec.Code != http.StatusOK {
+		t.Fatalf("explicit status = %d, body = %s", explicitRec.Code, explicitRec.Body.String())
+	}
+	var explicitGot wire.PromoteResponse
+	if err := json.Unmarshal(explicitRec.Body.Bytes(), &explicitGot); err != nil {
+		t.Fatalf("unmarshal explicit: %v", err)
+	}
+	wantExplicitReceipt := domain.PromotionReceipt{
+		PromotionID:   "promo-0002",
+		Env:           domain.EnvStaging,
+		ArtifactIDs:   []domain.ArtifactID{"api@v1"},
+		PromotedBy:    "alice",
+		ApprovedBy:    caller,
+		TicketID:      "REL-EXPLICIT",
+		RecordedAt:    ctrl.now,
+		LedgerVersion: 2,
+	}
+	wantExplicit := wire.PromoteResponse{
+		Decision: domain.GateDecision{
+			Allowed:        true,
+			TargetEnv:      domain.EnvStaging,
+			Initiator:      "alice",
+			InitiatorTrust: domain.TrustMaintainer,
+			RequestedBy:    caller,
+			Assessments: []domain.ArtifactAssessment{
+				{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
+			},
+		},
+		Receipt: &wantExplicitReceipt,
+	}
+	if diff := cmp.Diff(wantExplicit, explicitGot, ignoreVerdictsJSON); diff != "" {
+		t.Fatalf("explicit PromoteResponse mismatch (-want +got):\n%s", diff)
+	}
+	if got := ctrl.directory.TicketRouteLookupCount("REL-EXPLICIT"); got != 0 {
+		t.Fatalf("expected 0 ticket-route lookups when destination.env is set, got %d", got)
+	}
+
+	missingRec := doJSONRequest(t, handler, "/v1/releases/REL-MISSING/promote",
+		`{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}}}`,
+		headers,
+	)
+	if missingRec.Code != http.StatusNotFound {
+		t.Fatalf("missing ticket status = %d, want 404 (body=%s)", missingRec.Code, missingRec.Body.String())
+	}
+	if diff := cmp.Diff([]domain.PromotionReceipt{wantRoutedReceipt, wantExplicitReceipt}, ctrl.ledger.RecordedPromotions()); diff != "" {
+		t.Fatalf("RecordedPromotions mismatch (-want +got):\n%s", diff)
+	}
+}

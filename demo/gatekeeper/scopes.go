@@ -48,6 +48,10 @@ type GateScope interface {
 	IsGateScope(GateScopeMarker)
 }
 
+// RequestedEnv distinguishes the optional validated destination.env field on
+// PromoteScope from the final domain.Environment resolved by promoteEnvModule.
+type RequestedEnv domain.Environment
+
 // DryRunScope wraps the raw inbound HTTP request for POST /v1/dry-run.
 type DryRunScope struct {
 	Req wire.InboundRequest

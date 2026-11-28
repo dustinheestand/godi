@@ -2,6 +2,7 @@ package gatekeeper
 
 import (
 	"fmt"
+	"strings"
 
 	"go.uber.org/fx"
 
@@ -21,7 +22,7 @@ func promoteWireModule() fx.Option {
 		fxscope.From(extractPromoteTicket, scope.WithName("promoteTicket")),
 		fxscope.Case[AuthorScope](fxscope.Map[PromoteScope](parsePromoteAuthor, scope.WithName("promoteAuthor"))),
 		fxscope.Case[GateScope](fxscope.Map[PromoteScope](parsePromoteArtifacts, scope.WithName("promoteArtifacts"))),
-		fxscope.Case[GateScope](fxscope.Map[PromoteScope](parsePromoteExplicitEnv, scope.WithName("promoteEnv"))),
+		fxscope.Map[PromoteScope](parsePromoteRequestedEnv, scope.WithName("promoteRequestedEnv")),
 	)
 }
 
@@ -67,11 +68,15 @@ func parsePromoteArtifacts(p promotePayload) ([]domain.ArtifactID, error) {
 	return parseArtifacts("release.bundle.refs", p.Release.Bundle.Refs)
 }
 
-func parsePromoteExplicitEnv(p promotePayload) (domain.Environment, error) {
-	if p.Destination == nil {
-		return "", fmt.Errorf("%w: missing required field destination", domain.ErrInvalidRequest)
+func parsePromoteRequestedEnv(p promotePayload) (RequestedEnv, error) {
+	if p.Destination == nil || strings.TrimSpace(p.Destination.Env) == "" {
+		return "", nil
 	}
-	return domain.ParseEnvironment(p.Destination.Env)
+	env, err := domain.ParseEnvironment(p.Destination.Env)
+	if err != nil {
+		return "", err
+	}
+	return RequestedEnv(env), nil
 }
 
 func extractPromoteTicket(s PromoteScope) (domain.TicketID, error) {

@@ -101,6 +101,7 @@ func ServiceModule() fx.Option {
 		provideArtifactAssessment(),
 		provideArtifactAssessments(),
 		provideGateDecision(),
+		providePromoteEnv(),
 		provideFreezeWindow(),
 		providePromotionWriter(),
 		provideDryRunHandler(),

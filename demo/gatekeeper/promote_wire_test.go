@@ -15,10 +15,10 @@ import (
 
 type promoteWireSources struct {
 	fx.In
-	Author    source.Source[AuthorScope, domain.AuthorHandle]
-	Artifacts source.Source[GateScope, []domain.ArtifactID]
-	Env       source.Source[GateScope, domain.Environment]
-	Ticket    source.Source[PromoteScope, domain.TicketID]
+	Author       source.Source[AuthorScope, domain.AuthorHandle]
+	Artifacts    source.Source[GateScope, []domain.ArtifactID]
+	RequestedEnv source.Source[PromoteScope, RequestedEnv]
+	Ticket       source.Source[PromoteScope, domain.TicketID]
 }
 
 func setUpPromoteWire(t *testing.T) promoteWireSources {
@@ -42,9 +42,9 @@ func TestPromoteWire_decodesFieldsAndPathTicket(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Artifacts: %v", err)
 	}
-	env, err := suts.Env(ctx, s)
+	reqEnv, err := suts.RequestedEnv(ctx, s)
 	if err != nil {
-		t.Fatalf("Env: %v", err)
+		t.Fatalf("RequestedEnv: %v", err)
 	}
 	ticket, err := suts.Ticket(ctx, s)
 	if err != nil {
@@ -57,11 +57,36 @@ func TestPromoteWire_decodesFieldsAndPathTicket(t *testing.T) {
 	if diff := cmp.Diff([]domain.ArtifactID{"api@v1"}, artifacts); diff != "" {
 		t.Fatalf("ArtifactIDs mismatch (-want +got):\n%s", diff)
 	}
-	if diff := cmp.Diff(domain.EnvStaging, env); diff != "" {
-		t.Fatalf("Environment mismatch (-want +got):\n%s", diff)
+	if diff := cmp.Diff(RequestedEnv(domain.EnvStaging), reqEnv); diff != "" {
+		t.Fatalf("RequestedEnv mismatch (-want +got):\n%s", diff)
 	}
 	if diff := cmp.Diff(domain.TicketID("REL-9001"), ticket); diff != "" {
 		t.Fatalf("TicketID mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestPromoteWire_handlesOptionalDestinationEnv(t *testing.T) {
+	suts := setUpPromoteWire(t)
+	cases := []struct {
+		name string
+		body string
+		want RequestedEnv
+	}{
+		{name: "omitted destination", body: `{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}}}`, want: ""},
+		{name: "empty destination env", body: `{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"  "}}`, want: ""},
+		{name: "explicit prod", body: `{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"prod"}}`, want: RequestedEnv(domain.EnvProd)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := PromoteScope{Req: wire.InboundRequest{Body: []byte(tc.body)}}
+			got, err := suts.RequestedEnv(scope.Enter(t.Context(), s), s)
+			if err != nil {
+				t.Fatalf("RequestedEnv: %v", err)
+			}
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Fatalf("RequestedEnv mismatch (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
@@ -108,13 +133,12 @@ func TestPromoteWire_rejectsInvalidPayloadsAndTickets(t *testing.T) {
 		body string
 	}{
 		{name: "malformed JSON", body: `{`},
-		{name: "missing destination", body: `{}`},
 		{name: "invalid env", body: `{"destination":{"env":"canary"}}`},
 	}
 	for _, tc := range envCases {
 		t.Run("env/"+tc.name, func(t *testing.T) {
 			s := PromoteScope{Req: wire.InboundRequest{Body: []byte(tc.body)}}
-			if _, err := suts.Env(scope.Enter(t.Context(), s), s); !errors.Is(err, domain.ErrInvalidRequest) {
+			if _, err := suts.RequestedEnv(scope.Enter(t.Context(), s), s); !errors.Is(err, domain.ErrInvalidRequest) {
 				t.Fatalf("got err %v, want ErrInvalidRequest", err)
 			}
 		})
