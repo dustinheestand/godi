@@ -1,6 +1,7 @@
 package conventional
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -75,9 +76,9 @@ func (s *Service) handleDryRun(w http.ResponseWriter, r *http.Request) {
 	}
 
 	decision, err := s.evaluateGate(r.Context(), evaluateInput{
-		artifacts: artifacts,
-		author:    domain.AuthorHandle(author),
-		env:       env,
+		artifacts:  artifacts,
+		author:     domain.AuthorHandle(author),
+		resolveEnv: func(context.Context) (domain.Environment, error) { return env, nil },
 	})
 	if err != nil {
 		writeHTTPError(w, err)
@@ -118,20 +119,24 @@ func (s *Service) handlePromote(w http.ResponseWriter, r *http.Request) {
 	}
 	ticket := domain.TicketID(ticketStr)
 
-	if payload.Destination == nil {
-		writeHTTPError(w, fmt.Errorf("%w: missing required field destination", domain.ErrInvalidRequest))
-		return
-	}
-	env, err := domain.ParseEnvironment(payload.Destination.Env)
-	if err != nil {
-		writeHTTPError(w, err)
-		return
+	var explicitEnv domain.Environment
+	if payload.Destination != nil && strings.TrimSpace(payload.Destination.Env) != "" {
+		explicitEnv, err = domain.ParseEnvironment(payload.Destination.Env)
+		if err != nil {
+			writeHTTPError(w, err)
+			return
+		}
 	}
 
 	decision, err := s.evaluateGate(r.Context(), evaluateInput{
 		artifacts: artifacts,
 		author:    domain.AuthorHandle(author),
-		env:       env,
+		resolveEnv: func(ctx context.Context) (domain.Environment, error) {
+			if explicitEnv != "" {
+				return explicitEnv, nil
+			}
+			return s.directory.LookupTicketEnv(ctx, ticket)
+		},
 	})
 	if err != nil {
 		writeHTTPError(w, err)

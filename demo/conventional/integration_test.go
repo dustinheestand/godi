@@ -39,8 +39,10 @@ type integrationEnv struct {
 	artifacts     map[domain.ArtifactID]domain.ArtifactRecord
 	vulns         map[string]domain.VulnReport
 	authors       map[domain.AuthorHandle]domain.AuthorProfile
+	ticketRoutes  map[domain.TicketID]domain.Environment
 	signingPrivs  map[string]ed25519.PrivateKey
 	authorLookups map[domain.AuthorHandle]int
+	ticketLookups map[domain.TicketID]int
 	failVulns     bool
 	failAuthors   bool
 
@@ -78,8 +80,10 @@ func newIntegrationEnv(t *testing.T) *integrationEnv {
 		artifacts:     make(map[domain.ArtifactID]domain.ArtifactRecord),
 		vulns:         make(map[string]domain.VulnReport),
 		authors:       make(map[domain.AuthorHandle]domain.AuthorProfile),
+		ticketRoutes:  make(map[domain.TicketID]domain.Environment),
 		signingPrivs:  make(map[string]ed25519.PrivateKey),
 		authorLookups: make(map[domain.AuthorHandle]int),
+		ticketLookups: make(map[domain.TicketID]int),
 		keystoreStore: &keystore.Store{FS: os.DirFS(keysDir)},
 		policyStore:   &policyfile.Store{FS: os.DirFS(configDir), FreezePath: policyfile.DefaultFreezePath},
 		ledger:        led,
@@ -183,6 +187,18 @@ func (e *integrationEnv) directoryMux() http.Handler {
 			"security_trained": prof.SecurityTrained,
 		})
 	})
+	mux.HandleFunc("GET /v1/tickets/{id}/route", func(w http.ResponseWriter, r *http.Request) {
+		id := domain.TicketID(r.PathValue("id"))
+		e.mu.Lock()
+		e.ticketLookups[id]++
+		env, ok := e.ticketRoutes[id]
+		e.mu.Unlock()
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"env": string(env)})
+	})
 	return mux
 }
 
@@ -214,6 +230,12 @@ func (e *integrationEnv) sign(keyID, digest string) string {
 func (e *integrationEnv) seedAuthor(p domain.AuthorProfile) {
 	e.mu.Lock()
 	e.authors[p.Handle] = p
+	e.mu.Unlock()
+}
+
+func (e *integrationEnv) seedTicketRoute(id domain.TicketID, env domain.Environment) {
+	e.mu.Lock()
+	e.ticketRoutes[id] = env
 	e.mu.Unlock()
 }
 
@@ -395,5 +417,36 @@ func TestIntegration_AuthorRiskDiamond(t *testing.T) {
 	}
 	if got.Decision.Allowed || env.authorLookups["bob"] != 1 {
 		t.Fatalf("allowed=%v lookups=%d", got.Decision.Allowed, env.authorLookups["bob"])
+	}
+}
+
+func TestIntegration_PromoteOptionalEnvRoutesLazily(t *testing.T) {
+	env := newIntegrationEnv(t)
+	env.seedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	env.seedTicketRoute("REL-99", domain.EnvProd)
+	env.seedArtifact(domain.ArtifactRecord{
+		ID: "api@v1", Digest: "sha256:api", CommitSHA: "abc", KeyID: "releng-2026",
+		Signature: env.sign("releng-2026", "sha256:api"), CreatedAt: env.now.Add(-time.Hour),
+	})
+	env.seedVuln("sha256:api", domain.VulnReport{ArtifactID: "api@v1"})
+
+	headers := map[string]string{auth.HeaderCallerSubject: "releng", auth.HeaderCallerTeam: "release"}
+
+	expRec := env.post("/v1/releases/REL-EXP/promote",
+		`{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"staging"}}`, headers)
+	if expRec.Code != http.StatusOK || env.ticketLookups["REL-EXP"] != 0 {
+		t.Fatalf("explicit status=%d lookups=%d", expRec.Code, env.ticketLookups["REL-EXP"])
+	}
+
+	routeRec := env.post("/v1/releases/REL-99/promote",
+		`{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}}}`, headers)
+	if routeRec.Code != http.StatusOK || env.ticketLookups["REL-99"] != 1 {
+		t.Fatalf("routed status=%d lookups=%d", routeRec.Code, env.ticketLookups["REL-99"])
+	}
+
+	missRec := env.post("/v1/releases/REL-MISSING/promote",
+		`{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}}}`, headers)
+	if missRec.Code != http.StatusNotFound {
+		t.Fatalf("missing ticket status = %d, want 404", missRec.Code)
 	}
 }

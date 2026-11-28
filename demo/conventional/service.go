@@ -73,11 +73,12 @@ func NewService(cfg Config) *Service {
 	}
 }
 
-// evaluateInput carries validated endpoint inputs into the shared evaluator.
+// evaluateInput carries endpoint-specific inputs and lazy resolvers into the
+// shared release-gate evaluator.
 type evaluateInput struct {
-	artifacts []domain.ArtifactID
-	author    domain.AuthorHandle
-	env       domain.Environment
+	artifacts  []domain.ArtifactID
+	author     domain.AuthorHandle
+	resolveEnv func(context.Context) (domain.Environment, error)
 }
 
 type fetchedArtifact struct {
@@ -96,6 +97,7 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 	var (
 		risk    domain.AuthorRiskScore
 		trust   domain.TrustLevel
+		env     domain.Environment
 		freeze  domain.FreezeWindow
 		fetched = make([]fetchedArtifact, len(in.artifacts))
 	)
@@ -108,6 +110,14 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 		}
 		risk = computeAuthorRiskScore(profile)
 		trust = deriveTrustLevel(risk)
+		return nil
+	})
+	g.Go(func(ctx context.Context) error {
+		resolved, err := in.resolveEnv(ctx)
+		if err != nil {
+			return err
+		}
+		env = resolved
 		return nil
 	})
 	g.Go(func(ctx context.Context) error {
@@ -136,7 +146,7 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 		Author: in.author,
 		Risk:   risk,
 		Trust:  trust,
-		Env:    in.env,
+		Env:    env,
 		Freeze: freeze,
 		Caller: caller,
 		Now:    now,
@@ -155,7 +165,7 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 			Artifact: fa.record,
 			SigCheck: fa.sigCheck,
 			Vulns:    fa.vulns,
-			Env:      in.env,
+			Env:      env,
 			Trust:    trust,
 			Now:      now,
 		}
@@ -179,7 +189,7 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 
 	decision := domain.GateDecision{
 		Allowed:        true,
-		TargetEnv:      in.env,
+		TargetEnv:      env,
 		Initiator:      in.author,
 		InitiatorTrust: trust,
 		RequestedBy:    caller,

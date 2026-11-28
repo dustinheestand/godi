@@ -104,7 +104,6 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 		{"promote missing bundle", "/v1/releases/REL-1/promote", `{"release":{"initiator":"alice"}}`},
 		{"promote blank initiator", "/v1/releases/REL-1/promote", `{"release":{"initiator":" ","bundle":{"refs":["api@v1"]}},"destination":{"env":"prod"}}`},
 		{"promote empty refs", "/v1/releases/REL-1/promote", `{"release":{"initiator":"alice","bundle":{"refs":[]}},"destination":{"env":"prod"}}`},
-		{"promote missing destination", "/v1/releases/REL-1/promote", `{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}}}`},
 		{"promote invalid env", "/v1/releases/REL-1/promote", `{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"mars"}}`},
 		{"promote blank ticket_id", "/v1/releases/%20/promote", `{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"prod"}}`},
 	}
