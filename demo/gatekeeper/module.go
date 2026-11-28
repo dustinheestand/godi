@@ -48,6 +48,7 @@ func ProvideArtifactPolicy[M any](
 // DefaultGatePolicies registers the built-in request-level gate policies.
 func DefaultGatePolicies() fx.Option {
 	return fx.Options(
+		provideFreezeWindowPolicy(),
 		provideAuthorTrustPolicy(),
 	)
 }
@@ -98,6 +99,7 @@ func ServiceModule() fx.Option {
 		provideArtifactAssessment(),
 		provideArtifactAssessments(),
 		provideGateDecision(),
+		provideFreezeWindow(),
 		providePromotionWriter(),
 		provideDryRunHandler(),
 		providePromoteHandler(),

@@ -19,6 +19,7 @@ import (
 	"github.com/dustinheestand/godi/demo/collab/directory/directorytest"
 	"github.com/dustinheestand/godi/demo/collab/keystore/keystoretest"
 	"github.com/dustinheestand/godi/demo/collab/ledger/ledgertest"
+	"github.com/dustinheestand/godi/demo/collab/policyfile/policyfiletest"
 	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/demo/gatekeeper"
 	"github.com/dustinheestand/godi/demo/wire"
@@ -30,12 +31,13 @@ var ignoreVerdictsJSON = cmp.Options{
 }
 
 type integrationController struct {
-	now       time.Time
-	artifacts *artifactstest.Controller
-	directory *directorytest.Controller
-	keystore  *keystoretest.Controller
-	ledger    *ledgertest.Controller
-	clock     *clocktest.Controller
+	now        time.Time
+	artifacts  *artifactstest.Controller
+	directory  *directorytest.Controller
+	keystore   *keystoretest.Controller
+	policyFile *policyfiletest.Controller
+	ledger     *ledgertest.Controller
+	clock      *clocktest.Controller
 }
 
 // setUpIntegration wires the unmodified production ServiceModule() against the
@@ -46,13 +48,14 @@ func setUpIntegration(t *testing.T) (http.Handler, *integrationController) {
 	artMod, artCtrl := artifactstest.Module(t)
 	dirMod, dirCtrl := directorytest.Module(t)
 	ksMod, ksCtrl := keystoretest.Module(t)
+	pfMod, pfCtrl := policyfiletest.Module(t)
 	ledMod, ledCtrl := ledgertest.Module(t)
 	clkMod, clkCtrl := clocktest.Module(t, now)
 
 	var handler http.Handler
 	app := fxtest.New(t,
 		fx.NopLogger,
-		artMod, dirMod, ksMod, ledMod, clkMod,
+		artMod, dirMod, ksMod, pfMod, ledMod, clkMod,
 		fx.Supply(
 			&http.Client{},
 			gatekeeper.FreshnessConfig{MaxProdAge: 24 * time.Hour},
@@ -66,12 +69,13 @@ func setUpIntegration(t *testing.T) (http.Handler, *integrationController) {
 	t.Cleanup(app.RequireStop)
 
 	return handler, &integrationController{
-		now:       now,
-		artifacts: artCtrl,
-		directory: dirCtrl,
-		keystore:  ksCtrl,
-		ledger:    ledCtrl,
-		clock:     clkCtrl,
+		now:        now,
+		artifacts:  artCtrl,
+		directory:  dirCtrl,
+		keystore:   ksCtrl,
+		policyFile: pfCtrl,
+		ledger:     ledCtrl,
+		clock:      clkCtrl,
 	}
 }
 
@@ -309,5 +313,102 @@ func TestIntegration_InboundIOFailureModesMapToHTTPStatus(t *testing.T) {
 	}
 	if ctrl.ledger.CommitCount() != 0 {
 		t.Fatalf("expected 0 ledger commits across error cases, got %d", ctrl.ledger.CommitCount())
+	}
+}
+
+func TestIntegration_FreezeWindowReadsLivePolicyFileOncePerRequest(t *testing.T) {
+	handler, ctrl := setUpIntegration(t)
+
+	ctrl.policyFile.SetFreezeWindow(domain.FreezeWindow{
+		Start:  ctrl.now.Add(-1 * time.Hour),
+		End:    ctrl.now.Add(4 * time.Hour),
+		Reason: "Black Friday freeze",
+	})
+	ctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	sig := ctrl.keystore.Sign("releng-2026", "sha256:aaa")
+	ctrl.artifacts.SeedArtifact(domain.ArtifactRecord{
+		ID: "api@v2", Digest: "sha256:aaa", CommitSHA: "abc123",
+		KeyID: "releng-2026", Signature: sig, CreatedAt: ctrl.now.Add(-30 * time.Minute),
+	})
+	ctrl.artifacts.SeedVulnReport("sha256:aaa", domain.VulnReport{ArtifactID: "api@v2"})
+
+	platformCaller := domain.Caller{Subject: "ci-bot", Team: "platform"}
+	headers := map[string]string{
+		auth.HeaderCallerSubject: "ci-bot",
+		auth.HeaderCallerTeam:    "platform",
+	}
+	body := `{"release":{"initiator":"alice","bundle":{"refs":["api@v2"]}},"destination":{"env":"prod"}}`
+
+	blockedRec := doJSONRequest(t, handler, "/v1/releases/REL-701/promote", body, headers)
+	if blockedRec.Code != http.StatusOK {
+		t.Fatalf("blocked status = %d, body = %s", blockedRec.Code, blockedRec.Body.String())
+	}
+	var blockedGot wire.PromoteResponse
+	if err := json.Unmarshal(blockedRec.Body.Bytes(), &blockedGot); err != nil {
+		t.Fatalf("unmarshal blocked: %v", err)
+	}
+	wantBlocked := wire.PromoteResponse{
+		Decision: domain.GateDecision{
+			Allowed:        false,
+			TargetEnv:      domain.EnvProd,
+			Initiator:      "alice",
+			InitiatorTrust: domain.TrustMaintainer,
+			RequestedBy:    platformCaller,
+			Assessments: []domain.ArtifactAssessment{
+				{ArtifactID: "api@v2", Digest: "sha256:aaa", Allowed: true},
+			},
+			BlockingReasons: []string{
+				"[freeze-window]: Black Friday freeze (requires maintainer trust and oncall caller, got maintainer/platform)",
+			},
+		},
+	}
+	if diff := cmp.Diff(wantBlocked, blockedGot, ignoreVerdictsJSON); diff != "" {
+		t.Fatalf("blocked PromoteResponse mismatch (-want +got):\n%s", diff)
+	}
+	if ctrl.ledger.CommitCount() != 0 {
+		t.Fatalf("expected 0 ledger commits on blocked promotion, got %d", ctrl.ledger.CommitCount())
+	}
+
+	// Clearing freeze.json live on disk takes effect on the next request without restarting the server.
+	ctrl.policyFile.Clear()
+	okRec := doJSONRequest(t, handler, "/v1/releases/REL-701/promote", body, headers)
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("allowed status = %d, body = %s", okRec.Code, okRec.Body.String())
+	}
+	var okGot wire.PromoteResponse
+	if err := json.Unmarshal(okRec.Body.Bytes(), &okGot); err != nil {
+		t.Fatalf("unmarshal allowed: %v", err)
+	}
+	wantReceipt := domain.PromotionReceipt{
+		PromotionID:   "promo-0001",
+		Env:           domain.EnvProd,
+		ArtifactIDs:   []domain.ArtifactID{"api@v2"},
+		PromotedBy:    "alice",
+		ApprovedBy:    platformCaller,
+		TicketID:      "REL-701",
+		RecordedAt:    ctrl.now,
+		LedgerVersion: 1,
+	}
+	wantAllowed := wire.PromoteResponse{
+		Decision: domain.GateDecision{
+			Allowed:        true,
+			TargetEnv:      domain.EnvProd,
+			Initiator:      "alice",
+			InitiatorTrust: domain.TrustMaintainer,
+			RequestedBy:    platformCaller,
+			Assessments: []domain.ArtifactAssessment{
+				{ArtifactID: "api@v2", Digest: "sha256:aaa", Allowed: true},
+			},
+		},
+		Receipt: &wantReceipt,
+	}
+	if diff := cmp.Diff(wantAllowed, okGot, ignoreVerdictsJSON); diff != "" {
+		t.Fatalf("allowed PromoteResponse mismatch (-want +got):\n%s", diff)
+	}
+	if ctrl.policyFile.ReadCount() != 2 {
+		t.Fatalf("expected 2 policyfile reads (1 per request), got %d", ctrl.policyFile.ReadCount())
+	}
+	if diff := cmp.Diff([]domain.PromotionReceipt{wantReceipt}, ctrl.ledger.RecordedPromotions()); diff != "" {
+		t.Fatalf("RecordedPromotions mismatch (-want +got):\n%s", diff)
 	}
 }
