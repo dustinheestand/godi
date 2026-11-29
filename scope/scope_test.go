@@ -1,0 +1,323 @@
+package scope_test
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/dustinheestand/godi/scope"
+	"github.com/dustinheestand/godi/source"
+)
+
+type parentScope struct{ id string }
+
+func (parentScope) ThisIsAScope() {}
+
+type childScope struct {
+	parent parentScope
+	item   string
+}
+
+func (childScope) ThisIsAScope() {}
+
+type ifaceScope interface {
+	scope.Scope
+	ID() string
+}
+
+type concreteIfaceScope struct{ id string }
+
+func (concreteIfaceScope) ThisIsAScope() {}
+func (c concreteIfaceScope) ID() string  { return c.id }
+
+func TestSingleflightMemoization(t *testing.T) {
+	var calls atomic.Int32
+	gate := make(chan struct{})
+	started := make(chan struct{}, 1)
+
+	src := scope.Memoize(func(ctx context.Context, s parentScope) (string, error) {
+		calls.Add(1)
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-gate
+		return "val:" + s.id, nil
+	}, scope.WithName("expensive"))
+
+	rec := scope.NewRecorder()
+	ctx := scope.WithTracer(scope.Enter[parentScope](context.Background()), rec)
+	s := parentScope{id: "req-1"}
+
+	const workers = 6
+	results := make([]string, workers)
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func(idx int) {
+			defer wg.Done()
+			results[idx], errs[idx] = src(ctx, s)
+		}(i)
+	}
+
+	<-started
+	time.Sleep(15 * time.Millisecond)
+	close(gate)
+	wg.Wait()
+
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 compute under concurrency, got %d", got)
+	}
+	for i := 0; i < workers; i++ {
+		if errs[i] != nil {
+			t.Fatalf("worker %d err: %v", i, errs[i])
+		}
+		if results[i] != "val:req-1" {
+			t.Fatalf("worker %d got %q, want %q", i, results[i], "val:req-1")
+		}
+	}
+
+	got, err := src(ctx, s)
+	if err != nil || got != "val:req-1" {
+		t.Fatalf("cached call got (%q, %v)", got, err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected cache hit on subsequent call, got %d computes", calls.Load())
+	}
+
+	stats := rec.Stats()
+	if len(stats) != 1 || stats[0].Computes != 1 || stats[0].CacheHits != workers {
+		t.Fatalf("unexpected trace stats: %+v", stats)
+	}
+}
+
+func TestDefaultErrorCachePolicy(t *testing.T) {
+	t.Run("caches domain errors", func(t *testing.T) {
+		var calls atomic.Int32
+		sentinel := errors.New("boom")
+		src := scope.Memoize(func(ctx context.Context, s parentScope) (int, error) {
+			calls.Add(1)
+			return 0, sentinel
+		})
+		ctx := scope.Enter[parentScope](context.Background())
+
+		_, err1 := src(ctx, parentScope{})
+		_, err2 := src(ctx, parentScope{})
+		if !errors.Is(err1, sentinel) || !errors.Is(err2, sentinel) {
+			t.Fatalf("got errors (%v, %v), want %v", err1, err2, sentinel)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("expected domain error to be cached (1 call), got %d", calls.Load())
+		}
+	})
+
+	t.Run("does not cache context.Canceled or DeadlineExceeded", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			err  error
+		}{
+			{"canceled", context.Canceled},
+			{"deadline_exceeded", context.DeadlineExceeded},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var calls atomic.Int32
+				src := scope.Memoize(func(ctx context.Context, s parentScope) (string, error) {
+					if calls.Add(1) == 1 {
+						return "", tc.err
+					}
+					return "recovered", nil
+				})
+				ctx := scope.Enter[parentScope](context.Background())
+
+				if _, err := src(ctx, parentScope{}); !errors.Is(err, tc.err) {
+					t.Fatalf("first call err = %v, want %v", err, tc.err)
+				}
+				got, err := src(ctx, parentScope{})
+				if err != nil || got != "recovered" {
+					t.Fatalf("second call got (%q, %v), want (recovered, nil)", got, err)
+				}
+				if calls.Load() != 2 {
+					t.Fatalf("expected retry after %v, got %d calls", tc.err, calls.Load())
+				}
+			})
+		}
+	})
+
+	t.Run("custom policy CacheNoErrors retries domain errors", func(t *testing.T) {
+		var calls atomic.Int32
+		src := scope.Memoize(func(ctx context.Context, s parentScope) (string, error) {
+			if calls.Add(1) == 1 {
+				return "", errors.New("transient")
+			}
+			return "ok", nil
+		}, scope.CacheNoErrors())
+		ctx := scope.Enter[parentScope](context.Background())
+
+		if _, err := src(ctx, parentScope{}); err == nil {
+			t.Fatal("expected first call to fail")
+		}
+		got, err := src(ctx, parentScope{})
+		if err != nil || got != "ok" {
+			t.Fatalf("second call got (%q, %v), want (ok, nil)", got, err)
+		}
+	})
+}
+
+func TestSingleflightCallerTimeoutDoesNotPoisonSibling(t *testing.T) {
+	var calls atomic.Int32
+	gate := make(chan struct{})
+	started := make(chan struct{}, 1)
+
+	src := scope.Memoize(func(ctx context.Context, s parentScope) (string, error) {
+		calls.Add(1)
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		select {
+		case <-gate:
+			return "shared-ok", nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	})
+
+	ctx := scope.Enter[parentScope](context.Background())
+	shortCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+
+	errCh := make(chan error, 1)
+	resCh := make(chan string, 1)
+
+	go func() {
+		_, err := src(shortCtx, parentScope{})
+		errCh <- err
+	}()
+	<-started
+	go func() {
+		v, err := src(ctx, parentScope{})
+		if err != nil {
+			resCh <- "ERR:" + err.Error()
+			return
+		}
+		resCh <- v
+	}()
+
+	if err := <-errCh; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("caller 1 err = %v, want DeadlineExceeded", err)
+	}
+	close(gate)
+	if got := <-resCh; got != "shared-ok" {
+		t.Fatalf("caller 2 got %q, want shared-ok", got)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected 1 singleflight compute, got %d", calls.Load())
+	}
+}
+
+func TestNestedScopeCacheIsolationAndParentSharing(t *testing.T) {
+	var parentCalls atomic.Int32
+	var childCalls atomic.Int32
+
+	parentSrc := scope.Memoize(func(ctx context.Context, p parentScope) (string, error) {
+		parentCalls.Add(1)
+		return "parent:" + p.id, nil
+	})
+	childSrc := scope.Memoize(func(ctx context.Context, c childScope) (string, error) {
+		childCalls.Add(1)
+		pv, err := parentSrc(ctx, c.parent)
+		if err != nil {
+			return "", err
+		}
+		return pv + "/" + c.item, nil
+	})
+
+	parentCtx := scope.Enter[parentScope](context.Background())
+	p := parentScope{id: "bundle-1"}
+
+	for _, item := range []string{"art-a", "art-b"} {
+		childCtx := scope.Enter[childScope](parentCtx)
+		cs := childScope{parent: p, item: item}
+
+		v1, err := childSrc(childCtx, cs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v2, err := childSrc(childCtx, cs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "parent:bundle-1/" + item
+		if v1 != want || v2 != want {
+			t.Fatalf("got (%q, %q), want %q", v1, v2, want)
+		}
+	}
+
+	if parentCalls.Load() != 1 {
+		t.Fatalf("expected parent source to compute once across children, got %d", parentCalls.Load())
+	}
+	if childCalls.Load() != 2 {
+		t.Fatalf("expected child source to compute once per child scope, got %d", childCalls.Load())
+	}
+}
+
+func TestInterfaceScopeEnterDoesNotPanic(t *testing.T) {
+	src := scope.Memoize(func(ctx context.Context, s ifaceScope) (string, error) {
+		return "iface:" + s.ID(), nil
+	})
+	ctx := scope.Enter[ifaceScope](context.Background())
+	got, err := src(ctx, concreteIfaceScope{id: "42"})
+	if err != nil || got != "iface:42" {
+		t.Fatalf("got (%q, %v), want (iface:42, nil)", got, err)
+	}
+}
+
+func TestScopeNotEnteredFailsFast(t *testing.T) {
+	src := scope.Memoize(func(ctx context.Context, s parentScope) (int, error) {
+		return 1, nil
+	})
+	_, err := src(context.Background(), parentScope{})
+	if !errors.Is(err, scope.ErrScopeNotEntered) {
+		t.Fatalf("err = %v, want ErrScopeNotEntered", err)
+	}
+}
+
+type addModule struct {
+	Base  source.Source[parentScope, int]
+	Calls *atomic.Int32
+}
+
+func (m addModule) produce(ctx context.Context, s parentScope) (int, error) {
+	m.Calls.Add(1)
+	v, err := m.Base(ctx, s)
+	if err != nil {
+		return 0, err
+	}
+	return v + 10, nil
+}
+
+func TestScopedBindsModuleProduceMethod(t *testing.T) {
+	var calls atomic.Int32
+	ctor := scope.Scoped(addModule.produce)
+	src := ctor(addModule{
+		Base:  source.Const[parentScope](5),
+		Calls: &calls,
+	})
+
+	ctx := scope.Enter[parentScope](context.Background())
+	v1, err := src(ctx, parentScope{})
+	if err != nil || v1 != 15 {
+		t.Fatalf("first call got (%d, %v), want (15, nil)", v1, err)
+	}
+	v2, err := src(ctx, parentScope{})
+	if err != nil || v2 != 15 {
+		t.Fatalf("second call got (%d, %v), want (15, nil)", v2, err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected 1 compute via Scoped memoization, got %d", calls.Load())
+	}
+}

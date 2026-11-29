@@ -1,0 +1,233 @@
+package scope
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"sync"
+	"time"
+
+	"github.com/dustinheestand/godi/source"
+)
+
+// ErrScopeNotEntered is returned when a memoized source.Source[S, T] is
+// invoked without first entering scope S on context.Context via Enter[S].
+var ErrScopeNotEntered = errors.New("scope not entered on context")
+
+// scopeCacheKey is a zero-sized unique context key per Scope type S.
+// Entering a nested child scope attaches its own cache without clobbering any
+// parent scope's cache on the same context.
+type scopeCacheKey[S Scope] struct{}
+
+// Enter attaches a fresh memoization cache for scope S to ctx.
+// Any nested Enter[Child] call on the returned context gets an isolated cache
+// for Child while still sharing S's cache.
+func Enter[S Scope](ctx context.Context) context.Context {
+	c := &scopeCache{
+		scopeName: reflect.TypeFor[S]().String(),
+		rootCtx:   ctx,
+		flights:   make(map[*int]*flight),
+	}
+	return context.WithValue(ctx, scopeCacheKey[S]{}, c)
+}
+
+type scopeCache struct {
+	scopeName string
+	rootCtx   context.Context
+
+	mu      sync.Mutex
+	flights map[*int]*flight
+}
+
+type flight struct {
+	done     chan struct{}
+	cancel   context.CancelFunc
+	waiters  int
+	finished bool
+
+	val      any
+	err      error
+	panicked bool
+	panicVal any
+}
+
+func memoizeSource[S Scope, T any](raw source.Source[S, T], cfg config) source.Source[S, T] {
+	// Unique closure-allocated key guarantees zero collisions across nodes,
+	// even if multiple nodes produce the same Go type (e.g. plugin groups).
+	key := new(int)
+	return func(ctx context.Context, s S) (T, error) {
+		var zero T
+		c, ok := ctx.Value(scopeCacheKey[S]{}).(*scopeCache)
+		if !ok || c == nil {
+			return zero, fmt.Errorf("%w: %T", ErrScopeNotEntered, s)
+		}
+		return doSingleflight(ctx, c, key, cfg, func(runCtx context.Context) (T, error) {
+			return raw(runCtx, s)
+		})
+	}
+}
+
+func doSingleflight[T any](
+	callerCtx context.Context,
+	c *scopeCache,
+	key *int,
+	cfg config,
+	fn func(context.Context) (T, error),
+) (T, error) {
+	var zero T
+	start := time.Now()
+	tracer := tracerFromContext(callerCtx)
+
+	if err := callerCtx.Err(); err != nil {
+		return zero, err
+	}
+
+	c.mu.Lock()
+	if f, exists := c.flights[key]; exists {
+		if f.finished {
+			c.mu.Unlock()
+			if tracer != nil {
+				tracer.Record(Event{
+					Node:     cfg.name,
+					Scope:    c.scopeName,
+					Hit:      true,
+					Duration: time.Since(start),
+					Err:      f.err,
+				})
+			}
+			if f.panicked {
+				panic(f.panicVal)
+			}
+			if f.err != nil {
+				return zero, f.err
+			}
+			return f.val.(T), nil
+		}
+
+		// Join an in-flight computation.
+		f.waiters++
+		c.mu.Unlock()
+		return waitOnFlight[T](callerCtx, c, key, f, cfg, tracer, start, true)
+	}
+
+	// Start a new singleflight computation.
+	flightCtx, flightCancel := context.WithCancel(scopeRunContext{
+		rootCtx:   c.rootCtx,
+		callerCtx: callerCtx,
+	})
+	f := &flight{
+		done:    make(chan struct{}),
+		cancel:  flightCancel,
+		waiters: 1,
+	}
+	c.flights[key] = f
+	c.mu.Unlock()
+
+	go func() {
+		defer flightCancel()
+		var (
+			val      T
+			err      error
+			panicked bool
+			panicVal any
+		)
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					panicked = true
+					panicVal = r
+				}
+			}()
+			val, err = fn(flightCtx)
+		}()
+
+		c.mu.Lock()
+		f.val = val
+		f.err = err
+		f.panicked = panicked
+		f.panicVal = panicVal
+		f.finished = true
+		if panicked || (err != nil && !cfg.errorCachePolicy(err)) {
+			// Only evict if this flight is still the active entry for key.
+			if c.flights[key] == f {
+				delete(c.flights, key)
+			}
+		}
+		close(f.done)
+		c.mu.Unlock()
+	}()
+
+	return waitOnFlight[T](callerCtx, c, key, f, cfg, tracer, start, false)
+}
+
+func waitOnFlight[T any](
+	callerCtx context.Context,
+	c *scopeCache,
+	key *int,
+	f *flight,
+	cfg config,
+	tracer Tracer,
+	start time.Time,
+	coalesced bool,
+) (T, error) {
+	var zero T
+	select {
+	case <-f.done:
+		if tracer != nil {
+			tracer.Record(Event{
+				Node:      cfg.name,
+				Scope:     c.scopeName,
+				Hit:       coalesced,
+				Coalesced: coalesced,
+				Duration:  time.Since(start),
+				Err:       f.err,
+			})
+		}
+		if f.panicked {
+			panic(f.panicVal)
+		}
+		if f.err != nil {
+			return zero, f.err
+		}
+		return f.val.(T), nil
+
+	case <-callerCtx.Done():
+		err := callerCtx.Err()
+		c.mu.Lock()
+		f.waiters--
+		if f.waiters == 0 && !f.finished {
+			if c.flights[key] == f {
+				delete(c.flights, key)
+			}
+			f.cancel()
+		}
+		c.mu.Unlock()
+
+		if tracer != nil {
+			tracer.Record(Event{
+				Node:      cfg.name,
+				Scope:     c.scopeName,
+				Hit:       coalesced,
+				Coalesced: coalesced,
+				Duration:  time.Since(start),
+				Err:       err,
+			})
+		}
+		return zero, err
+	}
+}
+
+// scopeRunContext combines the lifetime (Deadline/Done/Err) of the scope's root
+// context with the Value chain of callerCtx. Individual callers can still abort
+// via their own context without prematurely cancelling a shared singleflight
+// computation unless all active waiters cancel.
+type scopeRunContext struct {
+	rootCtx   context.Context
+	callerCtx context.Context
+}
+
+func (c scopeRunContext) Deadline() (time.Time, bool) { return c.rootCtx.Deadline() }
+func (c scopeRunContext) Done() <-chan struct{}       { return c.rootCtx.Done() }
+func (c scopeRunContext) Err() error                  { return c.rootCtx.Err() }
+func (c scopeRunContext) Value(key any) any           { return c.callerCtx.Value(key) }
