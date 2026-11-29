@@ -56,12 +56,10 @@ func TestSingleflightMemoization(t *testing.T) {
 	results := make([]string, workers)
 	errs := make([]error, workers)
 	var wg sync.WaitGroup
-	wg.Add(workers)
-	for i := 0; i < workers; i++ {
-		go func(idx int) {
-			defer wg.Done()
-			results[idx], errs[idx] = src(ctx, s)
-		}(i)
+	for i := range workers {
+		wg.Go(func() {
+			results[i], errs[i] = src(ctx, s)
+		})
 	}
 
 	<-started

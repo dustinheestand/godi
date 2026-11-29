@@ -59,16 +59,14 @@ func (g *Group) Wait() error {
 // g.Wait() returns nil.
 func Go[S Scope, T any](g *Group, s S, src Source[S, T]) *T {
 	var out T
-	g.wg.Add(1)
-	go func() {
-		defer g.wg.Done()
+	g.wg.Go(func() {
 		v, err := src(g.ctx, s)
 		if err != nil {
 			g.recordErr(err)
 			return
 		}
 		out = v
-	}()
+	})
 	return &out
 }
 
@@ -77,16 +75,14 @@ func Go[S Scope, T any](g *Group, s S, src Source[S, T]) *T {
 // g.Wait() returns nil.
 func GoFunc[T any, F ~func(context.Context) (T, error)](g *Group, fn F) *T {
 	var out T
-	g.wg.Add(1)
-	go func() {
-		defer g.wg.Done()
+	g.wg.Go(func() {
 		v, err := fn(g.ctx)
 		if err != nil {
 			g.recordErr(err)
 			return
 		}
 		out = v
-	}()
+	})
 	return &out
 }
 
