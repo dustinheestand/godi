@@ -319,3 +319,54 @@ func TestScopedBindsModuleProduceMethod(t *testing.T) {
 		t.Fatalf("expected 1 compute via Scoped memoization, got %d", calls.Load())
 	}
 }
+
+func TestMapEntersIsolatedChildScopesAndSharesParent(t *testing.T) {
+	var parentCalls atomic.Int32
+	var childCalls atomic.Int32
+
+	parentSrc := scope.Memoize(func(_ context.Context, p parentScope) (string, error) {
+		parentCalls.Add(1)
+		time.Sleep(10 * time.Millisecond)
+		return "parent:" + p.id, nil
+	})
+	childSrc := scope.Memoize(func(ctx context.Context, c childScope) (string, error) {
+		childCalls.Add(1)
+		pv, err := parentSrc(ctx, c.parent)
+		if err != nil {
+			return "", err
+		}
+		return pv + "/" + c.item, nil
+	})
+
+	parentCtx := scope.Enter[parentScope](context.Background())
+	p := parentScope{id: "rel-1"}
+	items := []string{"a", "b", "c"}
+
+	got, err := scope.Map(parentCtx, items, func(item string) childScope {
+		return childScope{parent: p, item: item}
+	}, childSrc)
+	if err != nil {
+		t.Fatalf("Map: %v", err)
+	}
+	want := []string{"parent:rel-1/a", "parent:rel-1/b", "parent:rel-1/c"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+	if parentCalls.Load() != 1 {
+		t.Fatalf("expected 1 parent compute across all children, got %d", parentCalls.Load())
+	}
+	if childCalls.Load() != 3 {
+		t.Fatalf("expected 3 child computes, got %d", childCalls.Load())
+	}
+}
+
+func TestMapEmptySliceReturnsNil(t *testing.T) {
+	got, err := scope.Map(context.Background(), []string(nil), func(s string) childScope {
+		return childScope{item: s}
+	}, source.Const[childScope]("x"))
+	if err != nil || got != nil {
+		t.Fatalf("got (%v, %v), want (nil, nil)", got, err)
+	}
+}

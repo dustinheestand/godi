@@ -6,23 +6,30 @@ import (
 )
 
 // Group runs any number of independent sources concurrently—including across
-// different scopes (such as parent and child scopes) and Ambient sources—and
-// cancels sibling goroutines on the first non-nil error.
+// different scopes (such as parent and child scopes), homogeneous plugin
+// slices (via FetchAll), and Ambient sources (via FetchFunc)—and cancels
+// sibling goroutines on the first non-nil error.
 //
 // A Group is single-use: callers must not schedule additional work on g after
 // calling Wait.
 //
 // Typical usage inside a module's produce method:
 //
+//	var (
+//	    art   ArtifactRecord
+//	    env   Environment
+//	    trust TrustLevel
+//	    now   time.Time
+//	)
 //	g := source.NewGroup(ctx)
-//	art   := source.Go(g, s, m.Artifact)
-//	env   := source.Go(g, s.Parent, m.Env)
-//	trust := source.Go(g, s.Parent, m.Trust)
-//	now   := source.GoFunc(g, m.Now)
+//	source.Fetch(g, s, m.Artifact, &art)
+//	source.Fetch(g, s.Parent, m.Env, &env)
+//	source.Fetch[AuthorScope](g, s.Parent, m.Trust, &trust)
+//	source.FetchFunc(g, m.Now, &now)
 //	if err := g.Wait(); err != nil {
 //	    return PolicyVerdict{}, err
 //	}
-//	// Read *art, *env, *trust, *now safely only after Wait returns nil.
+//	// Read art, env, trust, now directly—zero pointer dereferences.
 type Group struct {
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -60,41 +67,52 @@ func (g *Group) Wait() error {
 	return g.firstErr
 }
 
-// Go schedules src(g.ctx, s) on g and returns a pointer to its result.
+// Fetch schedules src(g.ctx, s) on g and stores its result in *dst.
 //
-// The returned pointer must not be dereferenced until g.Wait returns; reading
-// it concurrently is a data race. If g.Wait returns a non-nil error, the value
-// pointed to is unspecified.
-func Go[S Scope, T any](g *Group, s S, src Source[S, T]) *T {
-	var out T
+// Callers must not read or write *dst concurrently until g.Wait returns. If
+// g.Wait returns a non-nil error, the contents of *dst are unspecified.
+func Fetch[S Scope, T any](g *Group, s S, src Source[S, T], dst *T) {
 	g.wg.Go(func() {
 		v, err := src(g.ctx, s)
 		if err != nil {
 			g.recordErr(err)
 			return
 		}
-		out = v
+		*dst = v
 	})
-	return &out
 }
 
-// GoFunc schedules any context-taking producer function—including an
-// Ambient[T] or an ad-hoc closure—on g and returns a pointer to its result.
+// FetchFunc schedules any context-taking producer function—including an
+// Ambient[T] or an ad-hoc closure—on g and stores its result in *dst.
 //
-// The returned pointer must not be dereferenced until g.Wait returns; reading
-// it concurrently is a data race. If g.Wait returns a non-nil error, the value
-// pointed to is unspecified.
-func GoFunc[T any, F ~func(context.Context) (T, error)](g *Group, fn F) *T {
-	var out T
+// Callers must not read or write *dst concurrently until g.Wait returns. If
+// g.Wait returns a non-nil error, the contents of *dst are unspecified.
+func FetchFunc[T any, F ~func(context.Context) (T, error)](g *Group, fn F, dst *T) {
 	g.wg.Go(func() {
 		v, err := fn(g.ctx)
 		if err != nil {
 			g.recordErr(err)
 			return
 		}
-		out = v
+		*dst = v
 	})
-	return &out
+}
+
+// FetchAll schedules every source in sources concurrently on g within scope S
+// and stores their results in input order into *dst.
+//
+// Callers must not read or write *dst concurrently until g.Wait returns. If
+// g.Wait returns a non-nil error, the contents of *dst are unspecified.
+func FetchAll[S Scope, T any](g *Group, s S, sources []Source[S, T], dst *[]T) {
+	if len(sources) == 0 {
+		*dst = nil
+		return
+	}
+	out := make([]T, len(sources))
+	*dst = out
+	for i, src := range sources {
+		Fetch(g, s, src, &out[i])
+	}
 }
 
 // FanOut evaluates a homogeneous slice of sources (such as a MultiBinder
@@ -108,17 +126,11 @@ func FanOut[S Scope, T any](
 	if len(sources) == 0 {
 		return nil, nil
 	}
+	var out []T
 	g := NewGroup(ctx)
-	ptrs := make([]*T, len(sources))
-	for i, src := range sources {
-		ptrs[i] = Go(g, s, src)
-	}
+	FetchAll(g, s, sources, &out)
 	if err := g.Wait(); err != nil {
 		return nil, err
 	}
-	results := make([]T, len(sources))
-	for i, p := range ptrs {
-		results[i] = *p
-	}
-	return results, nil
+	return out, nil
 }

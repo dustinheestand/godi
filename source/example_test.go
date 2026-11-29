@@ -28,23 +28,34 @@ func ExampleGroup() {
 	var caller source.Ambient[string] = func(context.Context) (string, error) {
 		return "release-bot", nil
 	}
+	policies := []source.Source[itemScope, string]{
+		source.Const[itemScope]("sig:ok"),
+		source.Const[itemScope]("vuln:ok"),
+	}
 
 	s := itemScope{
 		Parent: requestScope{Env: "prod"},
 		Item:   "api@v1.2.0",
 	}
 
+	var (
+		env      string
+		item     string
+		by       string
+		verdicts []string
+	)
 	g := source.NewGroup(context.Background())
-	env := source.Go(g, s.Parent, envSrc)
-	item := source.Go(g, s, itemSrc)
-	by := source.GoFunc(g, caller)
+	source.Fetch(g, s.Parent, envSrc, &env)
+	source.Fetch(g, s, itemSrc, &item)
+	source.FetchFunc(g, caller, &by)
+	source.FetchAll(g, s, policies, &verdicts)
 	if err := g.Wait(); err != nil {
 		panic(err)
 	}
 
-	fmt.Printf("env=%s item=%s by=%s\n", *env, *item, *by)
+	fmt.Printf("env=%s item=%s by=%s verdicts=%v\n", env, item, by, verdicts)
 	// Output:
-	// env=prod item=api@v1.2.0 by=release-bot
+	// env=prod item=api@v1.2.0 by=release-bot verdicts=[sig:ok vuln:ok]
 }
 
 func ExampleFanOut() {

@@ -20,7 +20,7 @@ type childScope struct {
 
 func (childScope) ThisIsAScope() {}
 
-func TestGroupMixedScopesAndAmbient(t *testing.T) {
+func TestGroupMixedScopesAmbientAndFetchAll(t *testing.T) {
 	parentSrc := source.Const[parentScope]("prod")
 	childSrc := func(_ context.Context, c childScope) (string, error) {
 		return c.item, nil
@@ -28,18 +28,32 @@ func TestGroupMixedScopesAndAmbient(t *testing.T) {
 	var amb source.Ambient[int] = func(context.Context) (int, error) {
 		return 42, nil
 	}
+	plugins := []source.Source[childScope, string]{
+		source.Const[childScope]("p1"),
+		source.Const[childScope]("p2"),
+	}
 
 	cs := childScope{parent: parentScope{id: "req-1"}, item: "api@v1"}
+	var (
+		env      string
+		item     string
+		num      int
+		verdicts []string
+	)
 	g := source.NewGroup(context.Background())
-	env := source.Go(g, cs.parent, parentSrc)
-	item := source.Go(g, cs, childSrc)
-	num := source.GoFunc(g, amb)
+	source.Fetch(g, cs.parent, parentSrc, &env)
+	source.Fetch(g, cs, childSrc, &item)
+	source.FetchFunc(g, amb, &num)
+	source.FetchAll(g, cs, plugins, &verdicts)
 
 	if err := g.Wait(); err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
-	if *env != "prod" || *item != "api@v1" || *num != 42 {
-		t.Fatalf("got (%q, %q, %d), want (prod, api@v1, 42)", *env, *item, *num)
+	if env != "prod" || item != "api@v1" || num != 42 {
+		t.Fatalf("got (%q, %q, %d), want (prod, api@v1, 42)", env, item, num)
+	}
+	if len(verdicts) != 2 || verdicts[0] != "p1" || verdicts[1] != "p2" {
+		t.Fatalf("verdicts = %v, want [p1 p2]", verdicts)
 	}
 }
 
@@ -54,9 +68,10 @@ func TestGroupCancelsSiblingsOnError(t *testing.T) {
 	}
 	failing := source.ConstErr[parentScope, string](sentinel)
 
+	var a, b string
 	g := source.NewGroup(context.Background())
-	_ = source.Go(g, parentScope{}, slow)
-	_ = source.Go(g, parentScope{}, failing)
+	source.Fetch(g, parentScope{}, slow, &a)
+	source.Fetch(g, parentScope{}, failing, &b)
 
 	err := g.Wait()
 	if !errors.Is(err, sentinel) {

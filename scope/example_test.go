@@ -94,3 +94,38 @@ func ExampleRecorder() {
 	// Output:
 	// node=userID computes=1 hits=2
 }
+
+type childItemScope struct {
+	Parent reqScope
+	Item   string
+}
+
+func (childItemScope) ThisIsAScope() {}
+
+func ExampleMap() {
+	var parentCalls atomic.Int32
+	user := scope.Memoize(func(_ context.Context, s reqScope) (string, error) {
+		parentCalls.Add(1)
+		return s.UserID, nil
+	})
+	label := scope.Memoize(func(ctx context.Context, s childItemScope) (string, error) {
+		u, err := user(ctx, s.Parent)
+		if err != nil {
+			return "", err
+		}
+		return u + ":" + s.Item, nil
+	})
+
+	parent := reqScope{UserID: "alice"}
+	ctx := scope.Enter[reqScope](context.Background())
+
+	out, err := scope.Map(ctx, []string{"api", "web"}, func(item string) childItemScope {
+		return childItemScope{Parent: parent, Item: item}
+	}, label)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("out=%v parentComputes=%d\n", out, parentCalls.Load())
+	// Output:
+	// out=[alice:api alice:web] parentComputes=1
+}

@@ -36,8 +36,8 @@ Before long you are defining nominal `*Getter` interfaces everywhere and mocking
 
 | Package | Responsibility |
 |---|---|
-| [`source`](https://pkg.go.dev/github.com/dustinheestand/godi/source) | Core types (`Scope`, `Source[S, T]`, `Ambient[T]`, `Const`, `ConstErr`) and concurrent execution helpers (`Group`, `NewGroup`, `Go`, `GoFunc`, `FanOut`). |
-| [`scope`](https://pkg.go.dev/github.com/dustinheestand/godi/scope) | Scoped singleflight memoization (`Enter[S]`, `Scoped`, `Memoize`), configurable `ErrorCachePolicy`, and optional DAG tracing (`Tracer`, `Recorder`). |
+| [`source`](https://pkg.go.dev/github.com/dustinheestand/godi/source) | Core types (`Scope`, `Source[S, T]`, `Ambient[T]`, `Const`, `ConstErr`) and concurrent fetch helpers (`Group`, `NewGroup`, `Fetch`, `FetchFunc`, `FetchAll`, `FanOut`). |
+| [`scope`](https://pkg.go.dev/github.com/dustinheestand/godi/scope) | Scoped singleflight memoization (`Enter[S]`, `Scoped`, `Memoize`, `Map`), configurable `ErrorCachePolicy`, and optional DAG tracing (`Tracer`, `Recorder`). |
 | [`fakesource`](https://pkg.go.dev/github.com/dustinheestand/godi/fakesource) | Late-bound unit-test helpers (`Producing`, `Ambient`) with opaque scope-token mutation detection. |
 
 ---
@@ -99,58 +99,73 @@ trust, err := h.trust(ctx, RequestScope{Req: req})
 
 ## Patterns
 
-### Sharing derived data across multiple RPCs
+### Sharing derived data across multiple RPCs (Polymorphic Scope Interfaces)
 
-When two RPCs compute the same derived data from different request fields (`reqA.Foo.Baz` vs. `reqB.Bar.Quux.Grault`), two wiring styles work well with `fx`:
+When multiple RPCs compute the same derived data from differently-shaped requests (`reqA.Foo.Baz` vs. `reqB.Bar.Quux.Grault`), define narrow **polymorphic scope interfaces** with accessor methods:
 
-1. **Shared scope interface + `fx.Private` per RPC** *(zero generics on domain modules)*:
-   Define a shared interface scope (e.g. `type GateScope interface { source.Scope; ... }`), wrap each RPC inside its own `fx.Module("rpcA", ...)` with `fx.Private` bindings for `GateScope` sources, and export only the RPC handler. Domain modules and plugins stay non-generic and pass around as plain `fx.Option` values.
-2. **Generic `S source.Scope` modules** *(100% static scope types)*:
-   Parameterize shared modules over `[S source.Scope]` and instantiate a reusable `GraphModule[ScopeA]()` and `GraphModule[ScopeB]()`. Because `source.Source[ScopeA, T]` and `source.Source[ScopeB, T]` are distinct Go types, they never collide in `fx` and support flat top-level `fx.Replace` overrides in tests.
+```go
+// Narrow scope: authorProfileModule and authorTrustModule depend ONLY on AuthorScope.
+type AuthorScope interface {
+	source.Scope
+	AuthorHandle() AuthorHandle
+}
 
-### Nested scopes & concurrent evaluation
+// Composed scope: embeds AuthorScope and adds gatekeeper-specific inputs.
+type GateScope interface {
+	AuthorScope
+	ArtifactIDs() []ArtifactID
+	Environment() Environment
+}
+```
 
-A child scope is just a struct holding its parent scope as a field—no adapter or lifting abstraction needed:
+Each RPC wraps its request in a concrete scope struct (`DryRunScope`, `PromoteScope`) that implements `GateScope`'s methods. Only the boundary `Source` providers call methods on `AuthorScope`/`GateScope`—every downstream module still consumes `source.Source[AuthorScope, ...]`, so:
+
+- The entire shared data graph is wired **once** in `fx` (no generics, no `fx.Private`, no type assertions).
+- Adding a new RPC scope requires **zero rewiring** and is checked at compile time.
+- Plugins are plain `fx.Option` values, and top-level `fx.Replace(source.Const[AuthorScope](...))` works flatly in tests.
+
+### Nested scopes, `source.Group`, and `scope.Map`
+
+A child scope is a plain struct holding its parent scope as a field—no lifting adapter needed:
 
 ```go
 type ArtifactScope struct {
-	Parent     RequestScope
+	Parent     GateScope
 	ArtifactID ArtifactID
 }
 
 func (ArtifactScope) ThisIsAScope() {}
 ```
 
-Child modules declare per-artifact and per-request dependencies directly and evaluate them concurrently with `source.Group` (which handles any arity, mixed scopes, and `source.Ambient[T]`):
+Child modules declare per-artifact and parent-scope dependencies directly and fetch them concurrently into plain local values with `source.Group` (`Fetch`, `FetchFunc`, `FetchAll`):
 
 ```go
-type freshnessPluginModule struct {
-	fx.In
-
-	Artifact source.Source[ArtifactScope, ArtifactRecord]
-	Env      source.Source[RequestScope, Environment]
-	Now      source.Ambient[time.Time]
-	Config   FreshnessConfig
-}
-
-func (m freshnessPluginModule) produce(ctx context.Context, s ArtifactScope) (PolicyVerdict, error) {
+func (m artifactAssessmentModule) produce(ctx context.Context, s ArtifactScope) (ArtifactAssessment, error) {
+	var (
+		art      ArtifactRecord
+		verdicts []PolicyVerdict
+	)
 	g := source.NewGroup(ctx)
-	art := source.Go(g, s, m.Artifact)
-	env := source.Go(g, s.Parent, m.Env)
-	now := source.GoFunc(g, m.Now)
+	source.Fetch(g, s, m.Artifact, &art)
+	source.FetchAll(g, s, m.Policies, &verdicts)
 	if err := g.Wait(); err != nil {
-		return PolicyVerdict{}, err
+		return ArtifactAssessment{}, err
 	}
-	// *art, *env, *now are safe to read after g.Wait() returns nil.
-	...
+	return buildArtifactAssessment(art, verdicts), nil
 }
 ```
 
-Because `scope.Enter[ArtifactScope](ctx)` keys its cache by scope type `ArtifactScope`, each item in a batch gets an isolated cache while `m.Env(ctx, s.Parent)` still hits `RequestScope`'s single shared cache across all items.
+To fan out a child-scope `Source` across a slice (automatically calling `scope.Enter[ArtifactScope]` per item while sharing parent scope caches), use `scope.Map`:
+
+```go
+assessments, err := scope.Map(ctx, artifacts, func(id ArtifactID) ArtifactScope {
+	return ArtifactScope{Parent: s, ArtifactID: id}
+}, m.Assess)
+```
 
 ### Plugin architectures (MultiBinder / `fx.Group`)
 
-Plugins register `source.Source` nodes into an `fx.Group`:
+Plugins register `source.Source` nodes into an `fx` value group:
 
 ```go
 fx.Provide(
@@ -161,11 +176,11 @@ fx.Provide(
 )
 ```
 
-The orchestrator consumes `[]source.Source[ArtifactScope, PolicyVerdict]` via `group:"artifact_policies"` and evaluates them concurrently with `source.FanOut(ctx, s, m.Policies)`. It never needs to know what data any plugin requires, and diamond dependencies across plugins automatically coalesce onto a single in-flight call.
+The orchestrator consumes `[]source.Source[ArtifactScope, PolicyVerdict]` via `group:"artifact_policies"` and evaluates them concurrently with `source.FetchAll` or `source.FanOut`. It never needs to know what data any plugin requires, and diamond dependencies across plugins automatically coalesce onto a single in-flight call.
 
 ### Writes and receipts
 
-Read-only derivation lives in the `source.Source` graph. Writes are owned explicitly by the RPC handler via injected write functions returning a receipt (`func(ctx, ...) (Receipt, error)`). Post-write state flows directly from the `Receipt` rather than re-querying memoized read sources.
+Read-only derivation lives in the `source.Source` graph. Writes are owned explicitly by the RPC handler via injected write functions accepting a request struct and returning a receipt (`func(ctx, RecordRequest) (Receipt, error)`). Post-write state flows directly from the `Receipt` rather than re-querying memoized read sources.
 
 ### Memoization semantics, error caching & tracing
 

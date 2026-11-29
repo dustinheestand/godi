@@ -1,0 +1,36 @@
+package scope
+
+import (
+	"context"
+
+	"github.com/dustinheestand/godi/source"
+)
+
+// Map fans out src concurrently across items, entering a fresh Child scope on
+// ctx for each item via Enter[Child], and returns results in input order.
+//
+// Any parent scope caches already entered on ctx remain intact and shared
+// across all items, while each item gets an isolated Child cache. The first
+// non-nil error cancels sibling items and is returned.
+func Map[In any, Child Scope, Out any](
+	ctx context.Context,
+	items []In,
+	buildScope func(In) Child,
+	src source.Source[Child, Out],
+) ([]Out, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	out := make([]Out, len(items))
+	g := source.NewGroup(ctx)
+	for i, item := range items {
+		child := buildScope(item)
+		source.FetchFunc(g, func(gctx context.Context) (Out, error) {
+			return src(Enter[Child](gctx), child)
+		}, &out[i])
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
