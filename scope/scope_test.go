@@ -263,14 +263,108 @@ func TestNestedScopeCacheIsolationAndParentSharing(t *testing.T) {
 	}
 }
 
-func TestInterfaceScopeEnterDoesNotPanic(t *testing.T) {
-	src := scope.Memoize(func(ctx context.Context, s ifaceScope) (string, error) {
+type otherIfaceScope interface {
+	scope.Scope
+	OtherID() string
+}
+
+func (c concreteIfaceScope) OtherID() string { return "other:" + c.id }
+
+func TestPolymorphicInterfaceScopesShareConcreteCache(t *testing.T) {
+	var ifaceCalls, otherCalls, concreteCalls atomic.Int32
+
+	ifaceSrc := scope.Memoize(func(ctx context.Context, s ifaceScope) (string, error) {
+		ifaceCalls.Add(1)
 		return "iface:" + s.ID(), nil
 	})
-	ctx := scope.Enter[ifaceScope](context.Background())
-	got, err := src(ctx, concreteIfaceScope{id: "42"})
-	if err != nil || got != "iface:42" {
-		t.Fatalf("got (%q, %v), want (iface:42, nil)", got, err)
+	otherSrc := scope.Memoize(func(ctx context.Context, s otherIfaceScope) (string, error) {
+		otherCalls.Add(1)
+		return s.OtherID(), nil
+	})
+	concreteSrc := scope.Memoize(func(ctx context.Context, s concreteIfaceScope) (string, error) {
+		concreteCalls.Add(1)
+		return "concrete:" + s.id, nil
+	})
+
+	// Enter ONLY the concrete scope once—all polymorphic interfaces it satisfies
+	// automatically share this cache!
+	ctx := scope.Enter[concreteIfaceScope](context.Background())
+	s := concreteIfaceScope{id: "42"}
+
+	for range 3 {
+		if got, err := ifaceSrc(ctx, s); err != nil || got != "iface:42" {
+			t.Fatalf("ifaceSrc got (%q, %v)", got, err)
+		}
+		if got, err := otherSrc(ctx, s); err != nil || got != "other:42" {
+			t.Fatalf("otherSrc got (%q, %v)", got, err)
+		}
+		if got, err := concreteSrc(ctx, s); err != nil || got != "concrete:42" {
+			t.Fatalf("concreteSrc got (%q, %v)", got, err)
+		}
+	}
+
+	if ifaceCalls.Load() != 1 || otherCalls.Load() != 1 || concreteCalls.Load() != 1 {
+		t.Fatalf("expected 1 compute each, got iface=%d other=%d concrete=%d",
+			ifaceCalls.Load(), otherCalls.Load(), concreteCalls.Load())
+	}
+}
+
+func TestEnterInterfaceTypePanics(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil {
+			t.Fatal("expected scope.Enter[ifaceScope] to panic")
+		}
+	}()
+	_ = scope.Enter[ifaceScope](context.Background())
+}
+
+type asyncScope struct{ raw string }
+
+func (asyncScope) ThisIsAScope() {}
+func (a asyncScope) ID() string  { return "" }
+
+func TestDispatchRoutesToAsyncCaseAndFallback(t *testing.T) {
+	var asyncCalls atomic.Int32
+	asyncAdapter := scope.Memoize(func(_ context.Context, s asyncScope) (string, error) {
+		asyncCalls.Add(1)
+		return "async:" + s.raw, nil
+	})
+
+	dispatched := scope.Dispatch(
+		[]scope.Case[ifaceScope, string]{
+			scope.For[ifaceScope](asyncAdapter),
+		},
+		func(_ context.Context, s ifaceScope) (string, error) {
+			return "sync:" + s.ID(), nil
+		},
+	)
+
+	// Sync concrete scope hits fallback without touching asyncAdapter.
+	syncCtx := scope.Enter[concreteIfaceScope](context.Background())
+	if got, err := dispatched(syncCtx, concreteIfaceScope{id: "7"}); err != nil || got != "sync:7" {
+		t.Fatalf("sync got (%q, %v), want (sync:7, nil)", got, err)
+	}
+	if asyncCalls.Load() != 0 {
+		t.Fatalf("expected asyncAdapter not called for sync scope, got %d", asyncCalls.Load())
+	}
+
+	// Async concrete scope routes lazily to asyncAdapter and memoizes on asyncScope's cache.
+	asyncCtx := scope.Enter[asyncScope](context.Background())
+	for range 2 {
+		if got, err := dispatched(asyncCtx, asyncScope{raw: "sha99"}); err != nil || got != "async:sha99" {
+			t.Fatalf("async got (%q, %v), want (async:sha99, nil)", got, err)
+		}
+	}
+	if asyncCalls.Load() != 1 {
+		t.Fatalf("expected 1 memoized async compute, got %d", asyncCalls.Load())
+	}
+}
+
+func TestDispatchReturnsErrUnhandledScopeWithoutFallback(t *testing.T) {
+	dispatched := scope.Dispatch[ifaceScope, string](nil, nil)
+	_, err := dispatched(context.Background(), concreteIfaceScope{id: "1"})
+	if !errors.Is(err, scope.ErrUnhandledScope) {
+		t.Fatalf("got err %v, want ErrUnhandledScope", err)
 	}
 }
 

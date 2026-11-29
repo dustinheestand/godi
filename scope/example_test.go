@@ -129,3 +129,43 @@ func ExampleMap() {
 	// Output:
 	// out=[alice:api alice:web] parentComputes=1
 }
+
+type polyScope interface {
+	scope.Scope
+	isPolyScope()
+}
+
+type syncPolyScope struct{ user string }
+
+func (syncPolyScope) ThisIsAScope() {}
+func (syncPolyScope) isPolyScope()  {}
+
+type asyncPolyScope struct{ token string }
+
+func (asyncPolyScope) ThisIsAScope() {}
+func (asyncPolyScope) isPolyScope()  {}
+
+func ExampleDispatch() {
+	resolveToken := scope.Memoize(func(_ context.Context, s asyncPolyScope) (string, error) {
+		return "resolved:" + s.token, nil
+	})
+
+	userSrc := scope.Dispatch(
+		[]scope.Case[polyScope, string]{
+			scope.For[polyScope](resolveToken),
+		},
+		func(_ context.Context, s polyScope) (string, error) {
+			return s.(syncPolyScope).user, nil
+		},
+	)
+
+	syncCtx := scope.Enter[syncPolyScope](context.Background())
+	u1, _ := userSrc(syncCtx, syncPolyScope{user: "alice"})
+
+	asyncCtx := scope.Enter[asyncPolyScope](context.Background())
+	u2, _ := userSrc(asyncCtx, asyncPolyScope{token: "tok-42"})
+
+	fmt.Printf("%s | %s\n", u1, u2)
+	// Output:
+	// alice | resolved:tok-42
+}

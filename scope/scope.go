@@ -3,9 +3,14 @@
 //
 // Each bound source allocates a unique pointer key inside its closure, so
 // multiple nodes producing the same Go type (such as MultiBinder plugin
-// groups) never collide. Caches are keyed on context.Context by scope type S:
-// entering a nested child scope via Enter[Child] gives the child an isolated
-// cache while leaving parent scope caches intact.
+// groups) never collide. Caches are keyed on context.Context by the concrete
+// runtime type of the scope value: entering a concrete request scope once via
+// Enter[MyRequestScope](ctx) automatically serves all sources defined over any
+// polymorphic scope interface it implements, while entering a nested child
+// scope via Enter[Child] gives the child an isolated cache.
+//
+// For polymorphic scope interfaces where some concrete scopes require a lazy
+// async tree of modules to derive a boundary input, see For and Dispatch.
 //
 // Singleflight cancellation semantics:
 //   - Concurrent callers of the same memoized source within the same scope

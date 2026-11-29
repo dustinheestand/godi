@@ -12,31 +12,49 @@ import (
 )
 
 // ErrScopeNotEntered is returned when a memoized source.Source[S, T] is
-// invoked without first entering scope S on context.Context via Enter[S].
+// invoked without first entering the scope's concrete type on context.Context
+// via Enter.
 var ErrScopeNotEntered = errors.New("scope not entered on context")
 
-// scopeCacheKey is a zero-sized unique context key per Scope type S.
-// Entering a nested child scope attaches its own cache without clobbering any
-// parent scope's cache on the same context.
-type scopeCacheKey[S Scope] struct{}
+// scopeCacheKey keys a scope cache by the concrete reflect.Type of a scope
+// value. Because memoized sources look up reflect.TypeOf(s) at call time,
+// entering a concrete scope via Enter[PromoteScope](ctx) automatically serves
+// all sources defined over any polymorphic scope interface PromoteScope
+// implements (such as GateScope or AuthorScope).
+type scopeCacheKey struct {
+	typ reflect.Type
+}
 
-// Enter attaches a fresh memoization cache for scope S to ctx.
+// Enter attaches a fresh memoization cache for concrete scope type S to ctx.
 //
-// Caches are keyed by scope type S:
+// Caches are keyed by concrete scope type:
+//   - Any source defined over a polymorphic interface that S implements
+//     automatically shares S's cache—you only call Enter once for the concrete
+//     request scope.
 //   - Calling Enter[Child] on a context that already has Parent entered gives
 //     Child an isolated cache while preserving Parent's cache.
 //   - Calling Enter[S] again on a derived context shadows the outer S cache
 //     with a fresh empty cache.
 //
-// Enter captures ctx as the scope's root lifetime context: cancelling ctx
-// cancels all in-flight singleflight computations owned by this scope.
+// Enter panics if S is an interface type, since runtime scope values always
+// have concrete types. Enter captures ctx as the scope's root lifetime
+// context: cancelling ctx cancels all in-flight singleflight computations
+// owned by this scope.
 func Enter[S Scope](ctx context.Context) context.Context {
+	t := reflect.TypeFor[S]()
+	if t.Kind() == reflect.Interface {
+		panic(fmt.Sprintf("scope.Enter: %s is an interface type; enter the concrete scope type instead", t))
+	}
+	return enterType(ctx, t)
+}
+
+func enterType(ctx context.Context, t reflect.Type) context.Context {
 	c := &scopeCache{
-		scopeName: reflect.TypeFor[S]().String(),
+		scopeName: t.String(),
 		rootCtx:   ctx,
 		flights:   make(map[*int]*flight),
 	}
-	return context.WithValue(ctx, scopeCacheKey[S]{}, c)
+	return context.WithValue(ctx, scopeCacheKey{typ: t}, c)
 }
 
 type scopeCache struct {
@@ -61,13 +79,18 @@ type flight struct {
 
 func memoizeSource[S Scope, T any](raw source.Source[S, T], cfg config) source.Source[S, T] {
 	// Unique closure-allocated key guarantees zero collisions across nodes,
-	// even if multiple nodes produce the same Go type (e.g. plugin groups).
+	// even if multiple nodes produce the same Go type (e.g. plugin groups) or
+	// share the same concrete scope cache through different interfaces.
 	key := new(int)
 	return func(ctx context.Context, s S) (T, error) {
 		var zero T
-		c, ok := ctx.Value(scopeCacheKey[S]{}).(*scopeCache)
+		t := reflect.TypeOf(s)
+		if t == nil {
+			return zero, fmt.Errorf("%w: <nil> %s", ErrScopeNotEntered, reflect.TypeFor[S]())
+		}
+		c, ok := ctx.Value(scopeCacheKey{typ: t}).(*scopeCache)
 		if !ok || c == nil {
-			return zero, fmt.Errorf("%w: %T", ErrScopeNotEntered, s)
+			return zero, fmt.Errorf("%w: %s", ErrScopeNotEntered, t)
 		}
 		return doSingleflight(ctx, c, key, cfg, func(runCtx context.Context) (T, error) {
 			return raw(runCtx, s)

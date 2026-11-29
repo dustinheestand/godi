@@ -37,7 +37,7 @@ Before long you are defining nominal `*Getter` interfaces everywhere and mocking
 | Package | Responsibility |
 |---|---|
 | [`source`](https://pkg.go.dev/github.com/dustinheestand/godi/source) | Core types (`Scope`, `Source[S, T]`, `Ambient[T]`, `Const`, `ConstErr`) and concurrent fetch helpers (`Group`, `NewGroup`, `Fetch`, `FetchFunc`, `FetchAll`, `FanOut`). |
-| [`scope`](https://pkg.go.dev/github.com/dustinheestand/godi/scope) | Scoped singleflight memoization (`Enter[S]`, `Scoped`, `Memoize`, `Map`), configurable `ErrorCachePolicy`, and optional DAG tracing (`Tracer`, `Recorder`). |
+| [`scope`](https://pkg.go.dev/github.com/dustinheestand/godi/scope) | Concrete-type singleflight memoization (`Enter[S]`, `Scoped`, `Memoize`, `Map`), extensible polymorphic dispatch (`For`, `Dispatch`), configurable `ErrorCachePolicy`, and optional DAG tracing (`Tracer`, `Recorder`). |
 | [`fakesource`](https://pkg.go.dev/github.com/dustinheestand/godi/fakesource) | Late-bound unit-test helpers (`Producing`, `Ambient`) with opaque scope-token mutation detection. |
 
 ---
@@ -121,8 +121,9 @@ type GateScope interface {
 Each RPC wraps its request in a concrete scope struct (`DryRunScope`, `PromoteScope`) that implements `GateScope`'s methods. Only the boundary `Source` providers call methods on `AuthorScope`/`GateScope`—every downstream module still consumes `source.Source[AuthorScope, ...]`, so:
 
 - The entire shared data graph is wired **once** in `fx` (no generics, no `fx.Private`, no type assertions).
-- Adding a new RPC scope requires **zero rewiring** and is checked at compile time.
-- Plugins are plain `fx.Option` values, and top-level `fx.Replace(source.Const[AuthorScope](...))` works flatly in tests.
+- **Concrete-type cache sharing:** `scope.Enter[PromoteScope](ctx)` attaches a single cache keyed by concrete type `PromoteScope`. Every source defined over `AuthorScope`, `GateScope`, or `PromoteScope` automatically shares that cache—no `EnterGateScope` chains needed.
+- **Lazy async boundary derivation (`scope.For` / `scope.Dispatch`):** When an RPC doesn't carry an input synchronously (e.g. it only has a `CommitSHA` and must run an async tree of modules to derive `AuthorHandle`), it registers a concrete-scope adapter via `scope.For[AuthorScope](commitAuthorSrc)` into a MultiBinder group and `scope.Dispatch` routes lazily—sync scopes hit the fallback with zero adapter wiring, and async scopes never evaluate eagerly.
+- Adding a new RPC scope requires **zero rewiring**, plugins are plain `fx.Option` values, and top-level `fx.Replace(source.Const[AuthorScope](...))` works flatly in tests.
 
 ### Nested scopes, `source.Group`, and `scope.Map`
 
