@@ -21,8 +21,15 @@ var ErrScopeNotEntered = errors.New("scope not entered on context")
 type scopeCacheKey[S Scope] struct{}
 
 // Enter attaches a fresh memoization cache for scope S to ctx.
-// Any nested Enter[Child] call on the returned context gets an isolated cache
-// for Child while still sharing S's cache.
+//
+// Caches are keyed by scope type S:
+//   - Calling Enter[Child] on a context that already has Parent entered gives
+//     Child an isolated cache while preserving Parent's cache.
+//   - Calling Enter[S] again on a derived context shadows the outer S cache
+//     with a fresh empty cache.
+//
+// Enter captures ctx as the scope's root lifetime context: cancelling ctx
+// cancels all in-flight singleflight computations owned by this scope.
 func Enter[S Scope](ctx context.Context) context.Context {
 	c := &scopeCache{
 		scopeName: reflect.TypeFor[S]().String(),

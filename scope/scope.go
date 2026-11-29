@@ -1,9 +1,28 @@
 // Package scope provides scoped singleflight memoization on context.Context
 // for source.Source[S, T] data graphs.
 //
-// The package intentionally has no dependency on any DI framework; Scoped
-// returns a plain Go constructor that plugs directly into fx.Provide (pairing
-// cleanly with bare fx.In *Module structs and unexported produce methods).
+// Each bound source allocates a unique pointer key inside its closure, so
+// multiple nodes producing the same Go type (such as MultiBinder plugin
+// groups) never collide. Caches are keyed on context.Context by scope type S:
+// entering a nested child scope via Enter[Child] gives the child an isolated
+// cache while leaving parent scope caches intact.
+//
+// Singleflight cancellation semantics:
+//   - Concurrent callers of the same memoized source within the same scope
+//     coalesce onto a single in-flight computation.
+//   - A caller whose local context cancels or times out stops waiting
+//     immediately and receives its context error, without aborting the shared
+//     computation for remaining healthy waiters.
+//   - If all active waiters cancel—or the root context passed to Enter[S]
+//     cancels—the in-flight computation is cancelled and evicted so future
+//     calls may retry.
+//   - By default, domain errors are cached for the lifetime of the scope while
+//     context.Canceled and context.DeadlineExceeded are evicted for retry (see
+//     WithErrorCachePolicy). Panics are caught, evicted, and re-panicked in
+//     waiters so concurrent callers never deadlock.
+//
+// This package uses only the Go standard library and has no dependency on any
+// DI framework; Scoped returns a plain constructor compatible with fx.Provide.
 package scope
 
 import (
@@ -15,23 +34,23 @@ import (
 	"github.com/dustinheestand/godi/source"
 )
 
-// Scope aliases source.Scope for convenience when referring to scopes in
-// wiring code.
+// Scope aliases source.Scope for convenience in wiring code.
 type Scope = source.Scope
 
-// Scoped binds a configure-time module struct's unexported value-receiver
+// Scoped binds a configure-time *Module struct's unexported value-receiver
 // produce method into a constructor returning a singleflight-memoized
 // source.Source[S, T].
 //
-// Typical usage with a concrete scope and an fx.In module struct:
+// Each invocation of the returned constructor allocates a distinct cache key
+// for the resulting source. Typical usage with a concrete scope and fx.In:
 //
 //	type authorTrustModule struct {
 //	    fx.In
-//	    Author   source.Source[RequestScope, domain.AuthorHandle]
+//	    Author   source.Source[RequestScope, AuthorHandle]
 //	    Registry *registry.Registry
 //	}
 //
-//	func (m authorTrustModule) produce(ctx context.Context, s RequestScope) (domain.TrustLevel, error) { ... }
+//	func (m authorTrustModule) produce(ctx context.Context, s RequestScope) (TrustLevel, error) { ... }
 //
 //	fx.Provide(scope.Scoped(authorTrustModule.produce))
 func Scoped[M any, S Scope, T any](
@@ -52,7 +71,11 @@ func Scoped[M any, S Scope, T any](
 }
 
 // Memoize wraps an existing source.Source[S, T] with singleflight memoization
-// on the scope S cache attached to context.Context.
+// on the scope S cache attached to context.Context via Enter[S].
+//
+// Each call to Memoize allocates a unique cache key in its closure. Invoking
+// the returned source on a context where Enter[S] was not called returns an
+// error wrapping ErrScopeNotEntered.
 func Memoize[S Scope, T any](src source.Source[S, T], opts ...Option) source.Source[S, T] {
 	cfg := applyOptions(funcName(src), opts)
 	if cfg.uncached {

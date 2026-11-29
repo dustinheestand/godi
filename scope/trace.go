@@ -10,25 +10,25 @@ import (
 )
 
 // Event describes a single evaluation (compute, coalesced singleflight join,
-// or memoized cache hit) of a scoped or ambient data node.
+// or memoized cache hit) of a memoized source.Source node.
 type Event struct {
 	Node      string
 	Scope     string
-	Hit       bool
-	Coalesced bool
+	Hit       bool // true for both finished cache hits and coalesced singleflight joins
+	Coalesced bool // true specifically when this caller joined an in-flight computation
 	Duration  time.Duration
 	Err       error
 }
 
-// Tracer observes data-graph node evaluations.
+// Tracer observes memoized data-graph node evaluations.
 type Tracer interface {
 	Record(Event)
 }
 
 type tracerKey struct{}
 
-// WithTracer attaches a Tracer to ctx so all memoized Source and Ambient nodes
-// report execution counts, cache hits, and timings automatically.
+// WithTracer attaches a Tracer to ctx so all memoized source.Source nodes
+// report execution counts, cache hits, coalescing, and timings automatically.
 func WithTracer(ctx context.Context, t Tracer) context.Context {
 	return context.WithValue(ctx, tracerKey{}, t)
 }
