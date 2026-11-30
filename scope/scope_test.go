@@ -3,6 +3,9 @@ package scope_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -462,5 +465,132 @@ func TestMapEmptySliceReturnsNil(t *testing.T) {
 	}, source.Const[childScope]("x"))
 	if err != nil || got != nil {
 		t.Fatalf("got (%v, %v), want (nil, nil)", got, err)
+	}
+}
+
+func TestSyncFastPathRunsOnCallerGoroutine(t *testing.T) {
+	var sawTestFrame bool
+	src := scope.Memoize(func(_ context.Context, s parentScope) (string, error) {
+		pcs := make([]uintptr, 32)
+		n := runtime.Callers(1, pcs)
+		frames := runtime.CallersFrames(pcs[:n])
+		for {
+			f, more := frames.Next()
+			if strings.Contains(f.Function, "TestSyncFastPathRunsOnCallerGoroutine") {
+				sawTestFrame = true
+				break
+			}
+			if !more {
+				break
+			}
+		}
+		return "sync:" + s.id, nil
+	})
+
+	ctx := scope.Enter[parentScope](t.Context())
+	got, err := src(ctx, parentScope{id: "1"})
+	if err != nil || got != "sync:1" {
+		t.Fatalf("got (%q, %v), want (sync:1, nil)", got, err)
+	}
+	if !sawTestFrame {
+		t.Fatal("expected memoized source to run synchronously on caller goroutine when callerCtx shares rootCtx.Done()")
+	}
+}
+
+func TestSyncFastPathPanicUnwindsDirectlyAndUnblocksWaiters(t *testing.T) {
+	gate := make(chan struct{})
+	started := make(chan struct{}, 1)
+	var calls atomic.Int32
+
+	src := scope.Memoize(func(_ context.Context, _ parentScope) (string, error) {
+		if calls.Add(1) == 1 {
+			started <- struct{}{}
+			<-gate
+			panic("sync-boom")
+		}
+		return "recovered-after-evict", nil
+	})
+
+	ctx := scope.Enter[parentScope](t.Context())
+	leaderPanic := make(chan any, 1)
+	waiterPanic := make(chan any, 1)
+
+	go func() {
+		defer func() { leaderPanic <- recover() }()
+		_, _ = src(ctx, parentScope{})
+	}()
+	<-started
+	go func() {
+		defer func() { waiterPanic <- recover() }()
+		_, _ = src(ctx, parentScope{})
+	}()
+	time.Sleep(10 * time.Millisecond)
+	close(gate)
+
+	if r := <-leaderPanic; r != "sync-boom" {
+		t.Fatalf("leader panic = %v, want sync-boom", r)
+	}
+	if r := <-waiterPanic; r == nil || !strings.Contains(fmt.Sprint(r), "TestSyncFastPathPanicUnwindsDirectlyAndUnblocksWaiters") {
+		t.Fatalf("waiter panic = %v, want captured stack trace", r)
+	}
+
+	// Evicted after panic so a subsequent call retries cleanly.
+	got, err := src(ctx, parentScope{})
+	if err != nil || got != "recovered-after-evict" {
+		t.Fatalf("retry got (%q, %v), want (recovered-after-evict, nil)", got, err)
+	}
+}
+
+func TestDetachedPathPanicPreservesOriginalStack(t *testing.T) {
+	src := scope.Memoize(func(_ context.Context, _ parentScope) (string, error) {
+		panic("detached-boom")
+	})
+
+	rootCtx := scope.Enter[parentScope](t.Context())
+	childCtx, cancel := context.WithCancel(rootCtx)
+	defer cancel()
+
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		_, _ = src(childCtx, parentScope{})
+	}()
+
+	msg := fmt.Sprint(recovered)
+	if !strings.Contains(msg, "detached-boom") || !strings.Contains(msg, "original goroutine stack:") {
+		t.Fatalf("expected panic with original goroutine stack, got %q", msg)
+	}
+}
+
+func TestEnteredCache(t *testing.T) {
+	if _, err := scope.EnteredCache(t.Context(), parentScope{}); !errors.Is(err, scope.ErrScopeNotEntered) {
+		t.Fatalf("got err %v, want ErrScopeNotEntered", err)
+	}
+
+	ctx1 := scope.Enter[parentScope](t.Context())
+	h1a, err := scope.EnteredCache(ctx1, parentScope{id: "a"})
+	if err != nil {
+		t.Fatalf("EnteredCache ctx1: %v", err)
+	}
+	h1b, err := scope.EnteredCache(ctx1, parentScope{id: "b"})
+	if err != nil {
+		t.Fatalf("EnteredCache ctx1 second call: %v", err)
+	}
+	if h1a != h1b {
+		t.Fatalf("expected same cache handle within one Enter, got %v != %v", h1a, h1b)
+	}
+
+	ctx2 := scope.Enter[parentScope](t.Context())
+	h2, err := scope.EnteredCache(ctx2, parentScope{id: "a"})
+	if err != nil {
+		t.Fatalf("EnteredCache ctx2: %v", err)
+	}
+	if h1a == h2 {
+		t.Fatal("expected distinct cache handles across separate Enter calls")
+	}
+
+	var nilIface ifaceScope
+	if _, err := scope.EnteredCache(ctx1, nilIface); !errors.Is(err, scope.ErrScopeNotEntered) {
+		t.Fatalf("nil interface scope got err %v, want ErrScopeNotEntered", err)
 	}
 }

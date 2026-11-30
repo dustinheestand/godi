@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/dustinheestand/godi/fakesource"
+	"github.com/dustinheestand/godi/scope"
 )
 
 type sampleReq struct {
@@ -110,4 +111,124 @@ func TestProducingDetectsDifferentScopeToken(t *testing.T) {
 	if len(spy.errors) == 0 {
 		t.Fatal("expected fakesource.Producing to flag different unexported scope field")
 	}
+}
+
+type childScope struct {
+	Parent sampleScope
+	Item   string
+}
+
+func (childScope) ThisIsAScope() {}
+
+func TestProducingEntries_matchesPerChildScopeAndWorksWithScopeMap(t *testing.T) {
+	parent := sampleScope{Req: &sampleReq{Name: "rel", Tags: []string{"prod"}}, token: "p"}
+	var entries []fakesource.Entry[childScope, string]
+	src := fakesource.ProducingEntries(t, &entries)
+
+	entries = []fakesource.Entry[childScope, string]{
+		{Scope: childScope{Parent: parent, Item: "a"}, Value: "ok-a"},
+		{Scope: childScope{Parent: parent, Item: "b"}, Value: "ok-b"},
+	}
+
+	got, err := scope.Map(t.Context(), []string{"a", "b"}, func(item string) childScope {
+		return childScope{Parent: parent, Item: item}
+	}, src)
+	if err != nil {
+		t.Fatalf("scope.Map: %v", err)
+	}
+	if len(got) != 2 || got[0] != "ok-a" || got[1] != "ok-b" {
+		t.Fatalf("got %v, want [ok-a ok-b]", got)
+	}
+}
+
+func TestProducingEntries_returnsMatchingEntryError(t *testing.T) {
+	boom := errors.New("child failed")
+	s := childScope{Item: "bad"}
+	entries := []fakesource.Entry[childScope, string]{
+		{Scope: s, Err: boom},
+	}
+	src := fakesource.ProducingEntries(t, &entries)
+
+	ctx := scope.Enter[childScope](t.Context())
+	if _, err := src(ctx, s); !errors.Is(err, boom) {
+		t.Fatalf("got err %v, want %v", err, boom)
+	}
+}
+
+func TestProducingEntries_requiresEnteredScope(t *testing.T) {
+	entries := []fakesource.Entry[childScope, string]{
+		{Scope: childScope{Item: "a"}, Value: "ok"},
+	}
+	src := fakesource.ProducingEntries(t, &entries)
+
+	if _, err := src(t.Context(), childScope{Item: "a"}); !errors.Is(err, scope.ErrScopeNotEntered) {
+		t.Fatalf("got err %v, want ErrScopeNotEntered", err)
+	}
+}
+
+func TestProducingEntries_detectsDistinctScopesSharingOneEnteredCache(t *testing.T) {
+	spy := &spyTB{TB: t}
+	entries := []fakesource.Entry[childScope, string]{
+		{Scope: childScope{Item: "a"}, Value: "ok-a"},
+		{Scope: childScope{Item: "b"}, Value: "ok-b"},
+	}
+	src := fakesource.ProducingEntries(spy, &entries)
+
+	// Buggy caller enters childScope once outside the loop and reuses ctx for both items.
+	sharedCtx := scope.Enter[childScope](t.Context())
+	if _, err := src(sharedCtx, childScope{Item: "a"}); err != nil {
+		t.Fatalf("first call err: %v", err)
+	}
+	if _, err := src(sharedCtx, childScope{Item: "b"}); err != nil {
+		t.Fatalf("second call err: %v", err)
+	}
+	if len(spy.errors) != 1 || !strings.Contains(spy.errors[0], "shared one entered scope cache") {
+		t.Fatalf("expected shared-cache error, got %v", spy.errors)
+	}
+}
+
+func TestProducingEntries_allowsRepeatedCallsForSameScopeInSameCache(t *testing.T) {
+	entries := []fakesource.Entry[childScope, string]{
+		{Scope: childScope{Item: "a"}, Value: "ok-a"},
+	}
+	src := fakesource.ProducingEntries(t, &entries)
+
+	ctx := scope.Enter[childScope](t.Context())
+	for range 2 {
+		got, err := src(ctx, childScope{Item: "a"})
+		if err != nil || got != "ok-a" {
+			t.Fatalf("got (%q, %v), want (ok-a, nil)", got, err)
+		}
+	}
+}
+
+func TestProducingEntries_flagsUnexpectedAndDuplicateScopes(t *testing.T) {
+	t.Run("unexpected scope", func(t *testing.T) {
+		spy := &spyTB{TB: t}
+		entries := []fakesource.Entry[childScope, string]{
+			{Scope: childScope{Item: "a"}, Value: "ok-a"},
+		}
+		src := fakesource.ProducingEntries(spy, &entries)
+
+		ctx := scope.Enter[childScope](t.Context())
+		_, _ = src(ctx, childScope{Item: "unexpected"})
+		if len(spy.errors) != 1 || !strings.Contains(spy.errors[0], "unexpected scope") {
+			t.Fatalf("expected unexpected-scope error, got %v", spy.errors)
+		}
+	})
+
+	t.Run("duplicate entries", func(t *testing.T) {
+		spy := &spyTB{TB: t}
+		entries := []fakesource.Entry[childScope, string]{
+			{Scope: childScope{Item: "a"}, Value: "first"},
+			{Scope: childScope{Item: "a"}, Value: "second"},
+		}
+		src := fakesource.ProducingEntries(spy, &entries)
+
+		ctx := scope.Enter[childScope](t.Context())
+		_, _ = src(ctx, childScope{Item: "a"})
+		if len(spy.errors) != 1 || !strings.Contains(spy.errors[0], "duplicate entries") {
+			t.Fatalf("expected duplicate-entries error, got %v", spy.errors)
+		}
+	})
 }

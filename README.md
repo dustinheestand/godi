@@ -37,8 +37,8 @@ Before long you are defining nominal `*Getter` interfaces everywhere and mocking
 | Package | Responsibility |
 |---|---|
 | [`source`](https://pkg.go.dev/github.com/dustinheestand/godi/source) | Core types (`Scope`, `Source[S, T]`, `Ambient[T]`, `Const`, `ConstErr`) and concurrent fetch helpers (`Group`, `NewGroup`, `Fetch`, `FetchFunc`, `FetchAll`, `FanOut`). |
-| [`scope`](https://pkg.go.dev/github.com/dustinheestand/godi/scope) | Concrete-type singleflight memoization (`Enter[S]`, `Scoped`, `Memoize`, `Map`), extensible polymorphic dispatch (`For`, `Dispatch`), configurable `ErrorCachePolicy`, and optional DAG tracing (`Tracer`, `Recorder`). |
-| [`fakesource`](https://pkg.go.dev/github.com/dustinheestand/godi/fakesource) | Late-bound unit-test helpers (`Producing`, `Ambient`) with opaque scope-token mutation detection. |
+| [`scope`](https://pkg.go.dev/github.com/dustinheestand/godi/scope) | Concrete-type singleflight memoization (`Enter[S]`, `EnteredCache`, `Scoped`, `Memoize`, `Map`), extensible polymorphic dispatch (`For`, `Dispatch`), configurable `ErrorCachePolicy`, and optional DAG tracing (`Tracer`, `Recorder`). |
+| [`fakesource`](https://pkg.go.dev/github.com/dustinheestand/godi/fakesource) | Late-bound unit-test helpers (`Producing`, `Entry`, `ProducingEntries`, `Ambient`) with opaque scope-token mutation detection and entered-subscope verification. |
 
 ---
 
@@ -227,7 +227,8 @@ func TestAuthorTrust(t *testing.T) {
 ```
 
 - **Late binding:** Each test sets only the controller fields relevant to that scenario.
-- **Opaque scope enforcement:** `fakesource.Producing` snapshots `req` at setup time and fails the test if the module under test mutates or swaps the scope token.
+- **Opaque scope enforcement:** `fakesource.Producing` snapshots `req` at setup time and fails the test if the module under test mutates or swaps the scope token (without requiring tests to enter ancestor scopes back to the root).
+- **Subscope entry & fan-out verification:** For code that actually constructs and enters a scope (RPC handlers calling `scope.Enter` or parent modules fanning out via `scope.Map`), `fakesource.ProducingEntries(t, &ctrl.entries)` matches each constructed scope against a late-bound `[]fakesource.Entry[S, T]`, verifies `scope.Enter` was called on `ctx`, and fails if two distinct child scopes accidentally share one entered cache.
 - **Stateful collaborators:** Collaborator packages provide `New(t) (*Thing, *Controller)` returning a *real* test-configured instance alongside a behavioral controller (`SeedAuthor`, `FailAuthorLookups`, etc.) embedded in the local `testController`—so tests express how a collaborator should behave without ever knowing about its internals or its dependencies' dependencies.
 
 ## License

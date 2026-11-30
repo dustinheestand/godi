@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/dustinheestand/godi/fakesource"
+	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
 )
 
@@ -62,4 +63,29 @@ func ExampleAmbient() {
 	fmt.Printf("caller=%s err=%v\n", got, err)
 	// Output:
 	// caller=release-bot err=<nil>
+}
+
+type itemScope struct {
+	Parent exampleScope
+	Item   string
+}
+
+func (itemScope) ThisIsAScope() {}
+
+func ExampleProducingEntries() {
+	parent := exampleScope{id: "req-1"}
+	var entries []fakesource.Entry[itemScope, string]
+	childSrc := fakesource.ProducingEntries(&testing.T{}, &entries)
+
+	entries = []fakesource.Entry[itemScope, string]{
+		{Scope: itemScope{Parent: parent, Item: "a"}, Value: "pass-a"},
+		{Scope: itemScope{Parent: parent, Item: "b"}, Value: "pass-b"},
+	}
+
+	got, err := scope.Map(context.Background(), []string{"a", "b"}, func(item string) itemScope {
+		return itemScope{Parent: parent, Item: item}
+	}, childSrc)
+	fmt.Printf("got=%v err=%v\n", got, err)
+	// Output:
+	// got=[pass-a pass-b] err=<nil>
 }

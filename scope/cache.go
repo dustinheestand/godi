@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -57,6 +58,33 @@ func enterType(ctx context.Context, t reflect.Type) context.Context {
 	return context.WithValue(ctx, scopeCacheKey{typ: t}, c)
 }
 
+// EnteredCache returns an opaque comparable handle identifying the active scope
+// cache entered on ctx for s's concrete runtime type, or an error wrapping
+// ErrScopeNotEntered if Enter was not called for that concrete type.
+//
+// Each call to Enter allocates a distinct handle, allowing test helpers such as
+// fakesource.ProducingEntries to verify both scope entry and per-child cache
+// isolation without wrapping fakes in Memoize.
+func EnteredCache[S Scope](ctx context.Context, s S) (any, error) {
+	c, err := lookupCache(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func lookupCache[S Scope](ctx context.Context, s S) (*scopeCache, error) {
+	t := reflect.TypeOf(s)
+	if t == nil {
+		return nil, fmt.Errorf("%w: <nil> %s", ErrScopeNotEntered, reflect.TypeFor[S]())
+	}
+	c, ok := ctx.Value(scopeCacheKey{typ: t}).(*scopeCache)
+	if !ok || c == nil {
+		return nil, fmt.Errorf("%w: %s", ErrScopeNotEntered, t)
+	}
+	return c, nil
+}
+
 type scopeCache struct {
 	scopeName string
 	rootCtx   context.Context
@@ -77,6 +105,15 @@ type flight struct {
 	panicVal any
 }
 
+type panicWithStack struct {
+	val   any
+	stack []byte
+}
+
+func (p panicWithStack) String() string {
+	return fmt.Sprintf("%v\n\noriginal goroutine stack:\n%s", p.val, p.stack)
+}
+
 func memoizeSource[S Scope, T any](raw source.Source[S, T], cfg config) source.Source[S, T] {
 	// Unique closure-allocated key guarantees zero collisions across nodes,
 	// even if multiple nodes produce the same Go type (e.g. plugin groups) or
@@ -84,13 +121,9 @@ func memoizeSource[S Scope, T any](raw source.Source[S, T], cfg config) source.S
 	key := new(int)
 	return func(ctx context.Context, s S) (T, error) {
 		var zero T
-		t := reflect.TypeOf(s)
-		if t == nil {
-			return zero, fmt.Errorf("%w: <nil> %s", ErrScopeNotEntered, reflect.TypeFor[S]())
-		}
-		c, ok := ctx.Value(scopeCacheKey{typ: t}).(*scopeCache)
-		if !ok || c == nil {
-			return zero, fmt.Errorf("%w: %s", ErrScopeNotEntered, t)
+		c, err := lookupCache(ctx, s)
+		if err != nil {
+			return zero, err
 		}
 		return doSingleflight(ctx, c, key, cfg, func(runCtx context.Context) (T, error) {
 			return raw(runCtx, s)
@@ -141,7 +174,25 @@ func doSingleflight[T any](
 		return waitOnFlight[T](callerCtx, c, key, f, cfg, tracer, start, true)
 	}
 
-	// Start a new singleflight computation.
+	// Fast path: when callerCtx shares the exact same cancellation channel as
+	// c.rootCtx, this caller cannot cancel independently of the scope, so we run
+	// fn synchronously on the caller's own goroutine—avoiding an extra goroutine
+	// hop and preserving direct stack traces for debugging. Concurrent callers
+	// that arrive mid-flight still coalesce on f.done.
+	if callerCtx.Done() == c.rootCtx.Done() {
+		f := &flight{
+			done:    make(chan struct{}),
+			waiters: 1,
+		}
+		c.flights[key] = f
+		c.mu.Unlock()
+		return runSyncFlight(callerCtx, c, key, f, cfg, tracer, start, fn)
+	}
+
+	// Detached singleflight path: callerCtx has its own independent cancellation
+	// (e.g. a source.Group child context or caller-specific timeout), so run fn
+	// on a detached goroutine rooted in c.rootCtx so this caller can unblock
+	// early without poisoning other waiters.
 	flightCtx, flightCancel := context.WithCancel(scopeRunContext{
 		rootCtx:   c.rootCtx,
 		callerCtx: callerCtx,
@@ -166,7 +217,7 @@ func doSingleflight[T any](
 			defer func() {
 				if r := recover(); r != nil {
 					panicked = true
-					panicVal = r
+					panicVal = panicWithStack{val: r, stack: debug.Stack()}
 				}
 			}()
 			val, err = fn(flightCtx)
@@ -189,6 +240,62 @@ func doSingleflight[T any](
 	}()
 
 	return waitOnFlight[T](callerCtx, c, key, f, cfg, tracer, start, false)
+}
+
+func runSyncFlight[T any](
+	callerCtx context.Context,
+	c *scopeCache,
+	key *int,
+	f *flight,
+	cfg config,
+	tracer Tracer,
+	start time.Time,
+	fn func(context.Context) (T, error),
+) (T, error) {
+	completed := false
+	defer func() {
+		if !completed {
+			// Let the leader's original panic unwind untouched with its full
+			// stack trace, while unblocking any coalesced waiters and evicting
+			// the cache entry for retry.
+			stack := debug.Stack()
+			c.mu.Lock()
+			f.panicked = true
+			f.panicVal = panicWithStack{val: "singleflight computation panicked", stack: stack}
+			f.finished = true
+			if c.flights[key] == f {
+				delete(c.flights, key)
+			}
+			close(f.done)
+			c.mu.Unlock()
+		}
+	}()
+
+	val, err := fn(callerCtx)
+	completed = true
+
+	c.mu.Lock()
+	f.val = val
+	f.err = err
+	f.finished = true
+	if err != nil && !cfg.errorCachePolicy(err) {
+		if c.flights[key] == f {
+			delete(c.flights, key)
+		}
+	}
+	close(f.done)
+	c.mu.Unlock()
+
+	if tracer != nil {
+		tracer.Record(Event{
+			Node:     cfg.name,
+			Scope:    c.scopeName,
+			Hit:      false,
+			Duration: time.Since(start),
+			Err:      err,
+		})
+	}
+	return val, err
 }
 
 func waitOnFlight[T any](
@@ -230,7 +337,9 @@ func waitOnFlight[T any](
 			if c.flights[key] == f {
 				delete(c.flights, key)
 			}
-			f.cancel()
+			if f.cancel != nil {
+				f.cancel()
+			}
 		}
 		c.mu.Unlock()
 
