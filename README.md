@@ -3,13 +3,13 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/dustinheestand/godi.svg)](https://pkg.go.dev/github.com/dustinheestand/godi)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Zero-dependency Go primitives for building programs as **scoped, one-way data graphs**, designed to pair naturally with [Uber `fx`](https://github.com/uber-go/fx) (or manual wiring).
+Go primitives for building programs as **scoped, one-way data graphs**, designed to pair naturally with [Uber `fx`](https://github.com/uber-go/fx) (or manual wiring).
 
 ```bash
 go get github.com/dustinheestand/godi
 ```
 
-Requires Go 1.25+. Uses only the Go standard library.
+Requires Go 1.25+. Core packages (`source`, `scope`, `fakesource`) use only the Go standard library; `fxscope` adds optional Uber `fx` integration.
 
 ---
 
@@ -38,6 +38,7 @@ Before long you are defining nominal `*Getter` interfaces everywhere and mocking
 |---|---|
 | [`source`](https://pkg.go.dev/github.com/dustinheestand/godi/source) | Core types (`Scope`, `Source[S, T]`, `Sources[S, T]`, `Ambient[T]`, `Const`, `ConstErr`) and concurrent fetch helpers (`Group`, `NewGroup`, `Source.Fetch`, `Sources.Fetch`, `Sources.FanOut`, `Ambient.Fetch`, `FetchFunc`). |
 | [`scope`](https://pkg.go.dev/github.com/dustinheestand/godi/scope) | Concrete-type singleflight memoization (`Enter[S]`, `EnteredCache`, `Scoped`, `Memoize`, `Map`), extensible polymorphic dispatch (`For`, `Dispatch`), configurable `ErrorCachePolicy`, and optional DAG tracing (`Tracer`, `Recorder`). |
+| [`fxscope`](https://pkg.go.dev/github.com/dustinheestand/godi/fxscope) | Optional Uber `fx` wiring helpers for polymorphic dispatch tables (`Dispatch`, `DispatchOnly`, `ProvideCase`). |
 | [`fakesource`](https://pkg.go.dev/github.com/dustinheestand/godi/fakesource) | Late-bound unit-test helpers (`Producing`, `Entry`, `ProducingEntries`, `Ambient`) with opaque scope-token mutation detection and entered-subscope verification. |
 
 ---
@@ -122,7 +123,7 @@ Each RPC wraps its request in a concrete scope struct (`DryRunScope`, `PromoteSc
 
 - The entire shared data graph is wired **once** in `fx` (no generics, no `fx.Private`, no type assertions).
 - **Concrete-type cache sharing:** `scope.Enter[PromoteScope](ctx)` attaches a single cache keyed by concrete type `PromoteScope`. Every source defined over `AuthorScope`, `GateScope`, or `PromoteScope` automatically shares that cache—no `EnterGateScope` chains needed.
-- **Lazy async boundary derivation (`scope.For` / `scope.Dispatch`):** When an RPC doesn't carry an input synchronously (e.g. it only has a `CommitSHA` and must run an async tree of modules to derive `AuthorHandle`), it registers a concrete-scope adapter via `scope.For[AuthorScope](commitAuthorSrc)` into a MultiBinder group and `scope.Dispatch` routes lazily—sync scopes hit the fallback with zero adapter wiring, and async scopes never evaluate eagerly.
+- **Lazy async boundary derivation (`fxscope.Dispatch` / `fxscope.ProvideCase`):** When an RPC doesn't carry an input synchronously (e.g. it only has a `CommitSHA` and must run an async tree of modules to derive `AuthorHandle`), declare the boundary once with `fxscope.Dispatch[AuthorScope](SyncAuthorScope.AuthorHandle)` and register async concrete scopes with `fxscope.ProvideCase[AuthorScope](authorByEmailModule.produce)`—sync scopes hit the fallback with zero adapter wiring, and async scopes never evaluate eagerly.
 - Adding a new RPC scope requires **zero rewiring**, plugins are plain `fx.Option` values, and top-level `fx.Replace(source.Const[AuthorScope](...))` works flatly in tests.
 
 ### Nested scopes, `source.Group`, and `scope.Map`
