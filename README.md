@@ -36,7 +36,7 @@ Before long you are defining nominal `*Getter` interfaces everywhere and mocking
 
 | Package | Responsibility |
 |---|---|
-| [`source`](https://pkg.go.dev/github.com/dustinheestand/godi/source) | Core types (`Scope`, `Source[S, T]`, `Ambient[T]`, `Const`, `ConstErr`) and concurrent fetch helpers (`Group`, `NewGroup`, `Source.Fetch`, `Ambient.Fetch`, `FetchFunc`, `FetchAll`, `FanOut`). |
+| [`source`](https://pkg.go.dev/github.com/dustinheestand/godi/source) | Core types (`Scope`, `Source[S, T]`, `Sources[S, T]`, `Ambient[T]`, `Const`, `ConstErr`) and concurrent fetch helpers (`Group`, `NewGroup`, `Source.Fetch`, `Sources.Fetch`, `Sources.FanOut`, `Ambient.Fetch`, `FetchFunc`). |
 | [`scope`](https://pkg.go.dev/github.com/dustinheestand/godi/scope) | Concrete-type singleflight memoization (`Enter[S]`, `EnteredCache`, `Scoped`, `Memoize`, `Map`), extensible polymorphic dispatch (`For`, `Dispatch`), configurable `ErrorCachePolicy`, and optional DAG tracing (`Tracer`, `Recorder`). |
 | [`fakesource`](https://pkg.go.dev/github.com/dustinheestand/godi/fakesource) | Late-bound unit-test helpers (`Producing`, `Entry`, `ProducingEntries`, `Ambient`) with opaque scope-token mutation detection and entered-subscope verification. |
 
@@ -138,7 +138,7 @@ type ArtifactScope struct {
 func (ArtifactScope) ThisIsAScope() {}
 ```
 
-Child modules declare per-artifact and parent-scope dependencies directly and fetch them concurrently into plain local values with `source.Group` (`Source.Fetch`, `Ambient.Fetch`, `FetchAll`):
+Child modules declare per-artifact and parent-scope dependencies directly and fetch them concurrently into plain local values with `source.Group` (`Source.Fetch`, `Sources.Fetch`, `Ambient.Fetch`):
 
 ```go
 func (m artifactAssessmentModule) produce(ctx context.Context, s ArtifactScope) (ArtifactAssessment, error) {
@@ -148,7 +148,7 @@ func (m artifactAssessmentModule) produce(ctx context.Context, s ArtifactScope) 
 	)
 	g := source.NewGroup(ctx)
 	m.Artifact.Fetch(g, s, &art)
-	source.FetchAll(g, s, m.Policies, &verdicts)
+	m.Policies.Fetch(g, s, &verdicts)
 	if err := g.Wait(); err != nil {
 		return ArtifactAssessment{}, err
 	}
@@ -177,7 +177,7 @@ fx.Provide(
 )
 ```
 
-The orchestrator consumes `[]source.Source[ArtifactScope, PolicyVerdict]` via `group:"artifact_policies"` and evaluates them concurrently with `source.FetchAll` or `source.FanOut`. It never needs to know what data any plugin requires, and diamond dependencies across plugins automatically coalesce onto a single in-flight call.
+The orchestrator consumes `source.Sources[ArtifactScope, PolicyVerdict]` via `group:"artifact_policies"` and evaluates them concurrently with `m.Policies.Fetch(g, s, &verdicts)` or `m.Policies.FanOut(ctx, s)`. It never needs to know what data any plugin requires, and diamond dependencies across plugins automatically coalesce onto a single in-flight call.
 
 ### Writes and receipts
 

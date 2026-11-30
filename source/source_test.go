@@ -32,10 +32,18 @@ type childScope struct {
 
 func (childScope) ThisIsAScope() {}
 
-func TestGroupMixedScopesAmbientAndFetchAll(t *testing.T) {
+func TestGroupMixedScopesAmbientAndSources(t *testing.T) {
 	baseSrc := source.Source[baseScope, string](func(_ context.Context, s baseScope) (string, error) {
 		return "base:" + s.baseID(), nil
 	})
+	basePlugins := source.Sources[baseScope, string]{
+		source.Source[baseScope, string](func(_ context.Context, s baseScope) (string, error) {
+			return "b1:" + s.baseID(), nil
+		}),
+		source.Source[baseScope, string](func(_ context.Context, s baseScope) (string, error) {
+			return "b2:" + s.baseID(), nil
+		}),
+	}
 	parentSrc := source.Const[subScope]("prod")
 	var childSrc source.Source[childScope, string] = func(_ context.Context, c childScope) (string, error) {
 		return c.item, nil
@@ -43,32 +51,38 @@ func TestGroupMixedScopesAmbientAndFetchAll(t *testing.T) {
 	var amb source.Ambient[int] = func(context.Context) (int, error) {
 		return 42, nil
 	}
-	plugins := []source.Source[childScope, string]{
+	plugins := source.Sources[childScope, string]{
 		source.Const[childScope]("p1"),
 		source.Const[childScope]("p2"),
 	}
 
 	cs := childScope{parent: parentScope{id: "req-1"}, item: "api@v1"}
 	var (
-		base     string
-		env      string
-		item     string
-		num      int
-		verdicts []string
+		base         string
+		baseVerdicts []string
+		env          string
+		item         string
+		num          int
+		verdicts     []string
 	)
 	g := source.NewGroup(t.Context())
-	// subScope is assignable to baseScope without explicit type arguments.
+	// subScope is assignable to baseScope without explicit type arguments
+	// for both Source.Fetch and Sources.Fetch.
 	baseSrc.Fetch(g, cs.parent, &base)
+	basePlugins.Fetch(g, cs.parent, &baseVerdicts)
 	parentSrc.Fetch(g, cs.parent, &env)
 	childSrc.Fetch(g, cs, &item)
 	amb.Fetch(g, &num)
-	source.FetchAll(g, cs, plugins, &verdicts)
+	plugins.Fetch(g, cs, &verdicts)
 
 	if err := g.Wait(); err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
 	if base != "base:req-1" || env != "prod" || item != "api@v1" || num != 42 {
 		t.Fatalf("got (%q, %q, %q, %d), want (base:req-1, prod, api@v1, 42)", base, env, item, num)
+	}
+	if len(baseVerdicts) != 2 || baseVerdicts[0] != "b1:req-1" || baseVerdicts[1] != "b2:req-1" {
+		t.Fatalf("baseVerdicts = %v, want [b1:req-1 b2:req-1]", baseVerdicts)
 	}
 	if len(verdicts) != 2 || verdicts[0] != "p1" || verdicts[1] != "p2" {
 		t.Fatalf("verdicts = %v, want [p1 p2]", verdicts)
@@ -123,17 +137,38 @@ func TestGroupFetchFuncAndError(t *testing.T) {
 	}
 }
 
-func TestFanOutPreservesOrder(t *testing.T) {
-	sources := []source.Source[parentScope, int]{
+func TestSourcesFanOutPreservesOrderAndHandlesEmptyAndError(t *testing.T) {
+	sources := source.Sources[parentScope, int]{
 		source.Const[parentScope](10),
 		source.Const[parentScope](20),
 		source.Const[parentScope](30),
 	}
-	got, err := source.FanOut(t.Context(), parentScope{}, sources)
+	got, err := sources.FanOut(t.Context(), parentScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 3 || got[0] != 10 || got[1] != 20 || got[2] != 30 {
 		t.Fatalf("got %v, want [10 20 30]", got)
+	}
+
+	var empty source.Sources[parentScope, int]
+	emptyGot, err := empty.FanOut(t.Context(), parentScope{})
+	if err != nil || emptyGot != nil {
+		t.Fatalf("empty FanOut = (%v, %v), want (nil, nil)", emptyGot, err)
+	}
+	out := []int{1}
+	g := source.NewGroup(t.Context())
+	empty.Fetch(g, parentScope{}, &out)
+	if err := g.Wait(); err != nil || out != nil {
+		t.Fatalf("empty Fetch = (%v, %v), want (nil, nil)", out, err)
+	}
+
+	sentinel := errors.New("fanout failed")
+	failing := source.Sources[parentScope, int]{
+		source.Const[parentScope](1),
+		source.ConstErr[parentScope, int](sentinel),
+	}
+	if _, err := failing.FanOut(t.Context(), parentScope{}); !errors.Is(err, sentinel) {
+		t.Fatalf("failing FanOut err = %v, want %v", err, sentinel)
 	}
 }

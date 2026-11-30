@@ -6,9 +6,9 @@ import (
 )
 
 // Group runs any number of independent sources concurrently—including across
-// different scopes (via Source.Fetch), Ambient sources (via Ambient.Fetch),
-// homogeneous plugin slices (via FetchAll), and ad-hoc closures (via
-// FetchFunc)—and cancels sibling goroutines on the first non-nil error.
+// different scopes (via Source.Fetch and Sources.Fetch), Ambient sources (via
+// Ambient.Fetch), and ad-hoc closures (via FetchFunc)—and cancels sibling
+// goroutines on the first non-nil error.
 //
 // A Group is single-use: callers must not schedule additional work on g after
 // calling Wait.
@@ -16,20 +16,22 @@ import (
 // Typical usage inside a module's produce method:
 //
 //	var (
-//	    art   ArtifactRecord
-//	    env   Environment
-//	    trust TrustLevel
-//	    now   time.Time
+//	    art      ArtifactRecord
+//	    env      Environment
+//	    trust    TrustLevel
+//	    now      time.Time
+//	    verdicts []PolicyVerdict
 //	)
 //	g := source.NewGroup(ctx)
 //	m.Artifact.Fetch(g, s, &art)
 //	m.Env.Fetch(g, s.Parent, &env)
 //	m.Trust.Fetch(g, s.Parent, &trust)
 //	m.Now.Fetch(g, &now)
+//	m.Policies.Fetch(g, s, &verdicts)
 //	if err := g.Wait(); err != nil {
 //	    return PolicyVerdict{}, err
 //	}
-//	// Read art, env, trust, now directly—zero pointer dereferences.
+//	// Read art, env, trust, now, verdicts directly—zero pointer dereferences.
 type Group struct {
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -117,37 +119,36 @@ func FetchFunc[T any, F ~func(context.Context) (T, error)](g *Group, fn F, dst *
 	})
 }
 
-// FetchAll schedules every source in sources concurrently on g within scope S
-// and stores their results in input order into *dst.
+// Fetch schedules every source in srcs concurrently on g within scope S and
+// stores their results in input order into *dst.
+//
+// Because S and T are bound by the receiver type, callers can pass any scope
+// value assignable to S without explicit generic type arguments.
 //
 // Callers must not read or write *dst concurrently until g.Wait returns. If
 // g.Wait returns a non-nil error, the contents of *dst are unspecified.
-func FetchAll[S Scope, T any](g *Group, s S, sources []Source[S, T], dst *[]T) {
-	if len(sources) == 0 {
+func (srcs Sources[S, T]) Fetch(g *Group, s S, dst *[]T) {
+	if len(srcs) == 0 {
 		*dst = nil
 		return
 	}
-	out := make([]T, len(sources))
+	out := make([]T, len(srcs))
 	*dst = out
-	for i, src := range sources {
+	for i, src := range srcs {
 		src.Fetch(g, s, &out[i])
 	}
 }
 
-// FanOut evaluates a homogeneous slice of sources (such as a MultiBinder
-// plugin group) concurrently within scope S, returning results in input order.
-// The first non-nil error cancels sibling evaluations and is returned.
-func FanOut[S Scope, T any](
-	ctx context.Context,
-	s S,
-	sources []Source[S, T],
-) ([]T, error) {
-	if len(sources) == 0 {
+// FanOut evaluates every source in srcs concurrently within scope S, returning
+// results in input order. The first non-nil error cancels sibling evaluations
+// and is returned.
+func (srcs Sources[S, T]) FanOut(ctx context.Context, s S) ([]T, error) {
+	if len(srcs) == 0 {
 		return nil, nil
 	}
 	var out []T
 	g := NewGroup(ctx)
-	FetchAll(g, s, sources, &out)
+	srcs.Fetch(g, s, &out)
 	if err := g.Wait(); err != nil {
 		return nil, err
 	}

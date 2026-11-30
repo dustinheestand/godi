@@ -28,7 +28,7 @@ func ExampleGroup() {
 	var caller source.Ambient[string] = func(context.Context) (string, error) {
 		return "release-bot", nil
 	}
-	policies := []source.Source[itemScope, string]{
+	policies := source.Sources[itemScope, string]{
 		source.Const[itemScope]("sig:ok"),
 		source.Const[itemScope]("vuln:ok"),
 	}
@@ -48,7 +48,7 @@ func ExampleGroup() {
 	envSrc.Fetch(g, s.Parent, &env)
 	itemSrc.Fetch(g, s, &item)
 	caller.Fetch(g, &by)
-	source.FetchAll(g, s, policies, &verdicts)
+	policies.Fetch(g, s, &verdicts)
 	if err := g.Wait(); err != nil {
 		panic(err)
 	}
@@ -58,14 +58,14 @@ func ExampleGroup() {
 	// env=prod item=api@v1.2.0 by=release-bot verdicts=[sig:ok vuln:ok]
 }
 
-func ExampleFanOut() {
-	policies := []source.Source[requestScope, string]{
+func ExampleSources_FanOut() {
+	policies := source.Sources[requestScope, string]{
 		source.Const[requestScope]("signature:ok"),
 		source.Const[requestScope]("vulns:ok"),
 		source.Const[requestScope]("freshness:ok"),
 	}
 
-	verdicts, err := source.FanOut(context.Background(), requestScope{Env: "prod"}, policies)
+	verdicts, err := policies.FanOut(context.Background(), requestScope{Env: "prod"})
 	if err != nil {
 		panic(err)
 	}

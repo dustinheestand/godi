@@ -24,6 +24,12 @@ type Scope interface {
 // Source represents a data node within scope S that produces a value of type T.
 type Source[S Scope, T any] func(context.Context, S) (T, error)
 
+// Sources is a slice of homogeneous Source[S, T] nodes (such as a MultiBinder
+// plugin group injected via fx's `group:"..."` tag). Defining a named slice
+// type allows concurrent evaluation via srcs.Fetch(g, s, &dst) and
+// srcs.FanOut(ctx, s) with the same scope assignability as Source.Fetch.
+type Sources[S Scope, T any] []Source[S, T]
+
 // Ambient represents an unscoped data source that depends only on
 // context.Context (for example, caller identity attached by transport
 // middleware or the current time from a clock).
