@@ -19,10 +19,10 @@ type itemScope struct {
 func (itemScope) ThisIsAScope() {}
 
 func ExampleGroup() {
-	envSrc := func(_ context.Context, s requestScope) (string, error) {
+	var envSrc source.Source[requestScope, string] = func(_ context.Context, s requestScope) (string, error) {
 		return s.Env, nil
 	}
-	itemSrc := func(_ context.Context, s itemScope) (string, error) {
+	var itemSrc source.Source[itemScope, string] = func(_ context.Context, s itemScope) (string, error) {
 		return s.Item, nil
 	}
 	var caller source.Ambient[string] = func(context.Context) (string, error) {
@@ -45,9 +45,9 @@ func ExampleGroup() {
 		verdicts []string
 	)
 	g := source.NewGroup(context.Background())
-	source.Fetch(g, s.Parent, envSrc, &env)
-	source.Fetch(g, s, itemSrc, &item)
-	source.FetchFunc(g, caller, &by)
+	envSrc.Fetch(g, s.Parent, &env)
+	itemSrc.Fetch(g, s, &item)
+	caller.Fetch(g, &by)
 	source.FetchAll(g, s, policies, &verdicts)
 	if err := g.Wait(); err != nil {
 		panic(err)

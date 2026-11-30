@@ -36,7 +36,7 @@ Before long you are defining nominal `*Getter` interfaces everywhere and mocking
 
 | Package | Responsibility |
 |---|---|
-| [`source`](https://pkg.go.dev/github.com/dustinheestand/godi/source) | Core types (`Scope`, `Source[S, T]`, `Ambient[T]`, `Const`, `ConstErr`) and concurrent fetch helpers (`Group`, `NewGroup`, `Fetch`, `FetchFunc`, `FetchAll`, `FanOut`). |
+| [`source`](https://pkg.go.dev/github.com/dustinheestand/godi/source) | Core types (`Scope`, `Source[S, T]`, `Ambient[T]`, `Const`, `ConstErr`) and concurrent fetch helpers (`Group`, `NewGroup`, `Source.Fetch`, `Ambient.Fetch`, `FetchFunc`, `FetchAll`, `FanOut`). |
 | [`scope`](https://pkg.go.dev/github.com/dustinheestand/godi/scope) | Concrete-type singleflight memoization (`Enter[S]`, `EnteredCache`, `Scoped`, `Memoize`, `Map`), extensible polymorphic dispatch (`For`, `Dispatch`), configurable `ErrorCachePolicy`, and optional DAG tracing (`Tracer`, `Recorder`). |
 | [`fakesource`](https://pkg.go.dev/github.com/dustinheestand/godi/fakesource) | Late-bound unit-test helpers (`Producing`, `Entry`, `ProducingEntries`, `Ambient`) with opaque scope-token mutation detection and entered-subscope verification. |
 
@@ -138,7 +138,7 @@ type ArtifactScope struct {
 func (ArtifactScope) ThisIsAScope() {}
 ```
 
-Child modules declare per-artifact and parent-scope dependencies directly and fetch them concurrently into plain local values with `source.Group` (`Fetch`, `FetchFunc`, `FetchAll`):
+Child modules declare per-artifact and parent-scope dependencies directly and fetch them concurrently into plain local values with `source.Group` (`Source.Fetch`, `Ambient.Fetch`, `FetchAll`):
 
 ```go
 func (m artifactAssessmentModule) produce(ctx context.Context, s ArtifactScope) (ArtifactAssessment, error) {
@@ -147,7 +147,7 @@ func (m artifactAssessmentModule) produce(ctx context.Context, s ArtifactScope) 
 		verdicts []PolicyVerdict
 	)
 	g := source.NewGroup(ctx)
-	source.Fetch(g, s, m.Artifact, &art)
+	m.Artifact.Fetch(g, s, &art)
 	source.FetchAll(g, s, m.Policies, &verdicts)
 	if err := g.Wait(); err != nil {
 		return ArtifactAssessment{}, err

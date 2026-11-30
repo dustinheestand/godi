@@ -6,9 +6,9 @@ import (
 )
 
 // Group runs any number of independent sources concurrently—including across
-// different scopes (such as parent and child scopes), homogeneous plugin
-// slices (via FetchAll), and Ambient sources (via FetchFunc)—and cancels
-// sibling goroutines on the first non-nil error.
+// different scopes (via Source.Fetch), Ambient sources (via Ambient.Fetch),
+// homogeneous plugin slices (via FetchAll), and ad-hoc closures (via
+// FetchFunc)—and cancels sibling goroutines on the first non-nil error.
 //
 // A Group is single-use: callers must not schedule additional work on g after
 // calling Wait.
@@ -22,10 +22,10 @@ import (
 //	    now   time.Time
 //	)
 //	g := source.NewGroup(ctx)
-//	source.Fetch(g, s, m.Artifact, &art)
-//	source.Fetch(g, s.Parent, m.Env, &env)
-//	source.Fetch[AuthorScope](g, s.Parent, m.Trust, &trust)
-//	source.FetchFunc(g, m.Now, &now)
+//	m.Artifact.Fetch(g, s, &art)
+//	m.Env.Fetch(g, s.Parent, &env)
+//	m.Trust.Fetch(g, s.Parent, &trust)
+//	m.Now.Fetch(g, &now)
 //	if err := g.Wait(); err != nil {
 //	    return PolicyVerdict{}, err
 //	}
@@ -69,9 +69,13 @@ func (g *Group) Wait() error {
 
 // Fetch schedules src(g.ctx, s) on g and stores its result in *dst.
 //
+// Because S and T are bound by the receiver type, callers can pass any scope
+// value assignable to S (such as a concrete scope or a composed interface
+// embedding S) without explicit generic type arguments.
+//
 // Callers must not read or write *dst concurrently until g.Wait returns. If
 // g.Wait returns a non-nil error, the contents of *dst are unspecified.
-func Fetch[S Scope, T any](g *Group, s S, src Source[S, T], dst *T) {
+func (src Source[S, T]) Fetch(g *Group, s S, dst *T) {
 	g.wg.Go(func() {
 		v, err := src(g.ctx, s)
 		if err != nil {
@@ -82,8 +86,23 @@ func Fetch[S Scope, T any](g *Group, s S, src Source[S, T], dst *T) {
 	})
 }
 
-// FetchFunc schedules any context-taking producer function—including an
-// Ambient[T] or an ad-hoc closure—on g and stores its result in *dst.
+// Fetch schedules a(g.ctx) on g and stores its result in *dst.
+//
+// Callers must not read or write *dst concurrently until g.Wait returns. If
+// g.Wait returns a non-nil error, the contents of *dst are unspecified.
+func (a Ambient[T]) Fetch(g *Group, dst *T) {
+	g.wg.Go(func() {
+		v, err := a(g.ctx)
+		if err != nil {
+			g.recordErr(err)
+			return
+		}
+		*dst = v
+	})
+}
+
+// FetchFunc schedules an arbitrary context-taking producer function on g and
+// stores its result in *dst. For Ambient[T] values, prefer a.Fetch(g, &dst).
 //
 // Callers must not read or write *dst concurrently until g.Wait returns. If
 // g.Wait returns a non-nil error, the contents of *dst are unspecified.
@@ -111,7 +130,7 @@ func FetchAll[S Scope, T any](g *Group, s S, sources []Source[S, T], dst *[]T) {
 	out := make([]T, len(sources))
 	*dst = out
 	for i, src := range sources {
-		Fetch(g, s, src, &out[i])
+		src.Fetch(g, s, &out[i])
 	}
 }
 
