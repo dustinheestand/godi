@@ -27,7 +27,7 @@ Before long you are defining nominal `*Getter` interfaces everywhere and mocking
 `godi` keeps data flowing **one way** along a typed DAG:
 
 - **Derived data** is modeled as `source.Source[S, T]` (`func(context.Context, S) (T, error)`) over an explicit scope token `S`.
-- **Memoization** uses singleflight semantics stored per scope type on `context.Context` (`scope.Enter[S]`, `scope.Scoped`).
+- **Memoization** uses singleflight semantics stored per scope type on `context.Context` (`scope.Enter`, `scope.Scoped`).
 - **Stateful collaborators** remain real objects with deliberate behavioral APIs—never mocked, and configured for tests via a dedicated `(*Thing, *Controller)` test package.
 
 ---
@@ -37,7 +37,7 @@ Before long you are defining nominal `*Getter` interfaces everywhere and mocking
 | Package | Responsibility |
 |---|---|
 | [`source`](https://pkg.go.dev/github.com/dustinheestand/godi/source) | Core types (`Scope`, `Source[S, T]`, `Sources[S, T]`, `Ambient[T]`, `Const`, `ConstErr`) and concurrent fetch helpers (`Group`, `NewGroup`, `Source.Fetch`, `Sources.Fetch`, `Sources.FanOut`, `Ambient.Fetch`, `FetchFunc`). |
-| [`scope`](https://pkg.go.dev/github.com/dustinheestand/godi/scope) | Concrete-type singleflight memoization (`Enter[S]`, `EnteredCache`, `Scoped`, `Memoize`, `Map`), extensible polymorphic dispatch (`For`, `Dispatch`), configurable `ErrorCachePolicy`, and optional DAG tracing (`Tracer`, `Recorder`). |
+| [`scope`](https://pkg.go.dev/github.com/dustinheestand/godi/scope) | Concrete-type singleflight memoization (`Enter`, `EnteredCache`, `Scoped`, `Memoize`, `Map`), extensible polymorphic dispatch (`For`, `Dispatch`), configurable `ErrorCachePolicy`, and optional DAG tracing (`Tracer`, `Recorder`). |
 | [`fxscope`](https://pkg.go.dev/github.com/dustinheestand/godi/fxscope) | Optional Uber `fx` wiring helpers for polymorphic dispatch tables (`Dispatch`, `DispatchOnly`, `ProvideCase`). |
 | [`fakesource`](https://pkg.go.dev/github.com/dustinheestand/godi/fakesource) | Late-bound unit-test helpers (`Producing`, `Entry`, `ProducingEntries`, `Ambient`) with opaque scope-token mutation detection and entered-subscope verification. |
 
@@ -92,8 +92,9 @@ fx.Provide(
 At the RPC entry point, enter the scope on `ctx`:
 
 ```go
-ctx = scope.Enter[RequestScope](ctx)
-trust, err := h.trust(ctx, RequestScope{Req: req})
+s := RequestScope{Req: req}
+ctx = scope.Enter(ctx, s)
+trust, err := h.trust(ctx, s)
 ```
 
 ---
@@ -122,7 +123,7 @@ type GateScope interface {
 Each RPC wraps its request in a concrete scope struct (`DryRunScope`, `PromoteScope`) that implements `GateScope`'s methods. Only the boundary `Source` providers call methods on `AuthorScope`/`GateScope`—every downstream module still consumes `source.Source[AuthorScope, ...]`, so:
 
 - The entire shared data graph is wired **once** in `fx` (no generics, no `fx.Private`, no type assertions).
-- **Concrete-type cache sharing:** `scope.Enter[PromoteScope](ctx)` attaches a single cache keyed by concrete type `PromoteScope`. Every source defined over `AuthorScope`, `GateScope`, or `PromoteScope` automatically shares that cache—no `EnterGateScope` chains needed.
+- **Concrete-type cache sharing:** `scope.Enter(ctx, PromoteScope{Req: req})` attaches a single cache keyed by concrete type `PromoteScope`. Every source defined over `AuthorScope`, `GateScope`, or `PromoteScope` automatically shares that cache—no `EnterGateScope` chains needed.
 - **Lazy async boundary derivation (`fxscope.Dispatch` / `fxscope.ProvideCase`):** When an RPC doesn't carry an input synchronously (e.g. it only has a `CommitSHA` and must run an async tree of modules to derive `AuthorHandle`), declare the boundary once with `fxscope.Dispatch[AuthorScope](SyncAuthorScope.AuthorHandle)` and register async concrete scopes with `fxscope.ProvideCase[AuthorScope](authorByEmailModule.produce)`—sync scopes hit the fallback with zero adapter wiring, and async scopes never evaluate eagerly.
 - Adding a new RPC scope requires **zero rewiring**, plugins are plain `fx.Option` values, and top-level `fx.Replace(source.Const[AuthorScope](...))` works flatly in tests.
 
@@ -157,7 +158,7 @@ func (m artifactAssessmentModule) produce(ctx context.Context, s ArtifactScope) 
 }
 ```
 
-To fan out a child-scope `Source` across a slice (automatically calling `scope.Enter[ArtifactScope]` per item while sharing parent scope caches), use `scope.Map`:
+To fan out a child-scope `Source` across a slice (automatically calling `scope.Enter` per item while sharing parent scope caches), use `scope.Map`:
 
 ```go
 assessments, err := scope.Map(ctx, artifacts, func(id ArtifactID) ArtifactScope {

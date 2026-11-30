@@ -5,9 +5,9 @@
 // multiple nodes producing the same Go type (such as MultiBinder plugin
 // groups) never collide. Caches are keyed on context.Context by the concrete
 // runtime type of the scope value: entering a concrete request scope once via
-// Enter[MyRequestScope](ctx) automatically serves all sources defined over any
-// polymorphic scope interface it implements, while entering a nested child
-// scope via Enter[Child] gives the child an isolated cache.
+// Enter(ctx, s) automatically serves all sources defined over any polymorphic
+// scope interface it implements, while entering a nested child scope via
+// Enter(ctx, child) gives the child an isolated cache.
 //
 // For polymorphic scope interfaces where some concrete scopes require a lazy
 // async tree of modules to derive a boundary input, see For and Dispatch.
@@ -18,7 +18,7 @@
 //   - A caller whose local context cancels or times out stops waiting
 //     immediately and receives its context error, without aborting the shared
 //     computation for remaining healthy waiters.
-//   - If all active waiters cancel—or the root context passed to Enter[S]
+//   - If all active waiters cancel—or the root context passed to Enter
 //     cancels—the in-flight computation is cancelled and evicted so future
 //     calls may retry.
 //   - By default, domain errors are cached for the lifetime of the scope while
@@ -76,11 +76,11 @@ func Scoped[M any, S Scope, T any](
 }
 
 // Memoize wraps an existing source.Source[S, T] with singleflight memoization
-// on the scope S cache attached to context.Context via Enter[S].
+// on the scope cache attached to context.Context via Enter(ctx, s).
 //
 // Each call to Memoize allocates a unique cache key in its closure. Invoking
-// the returned source on a context where Enter[S] was not called returns an
-// error wrapping ErrScopeNotEntered.
+// the returned source on a context where Enter was not called for s's concrete
+// type returns an error wrapping ErrScopeNotEntered.
 func Memoize[S Scope, T any](src source.Source[S, T], opts ...Option) source.Source[S, T] {
 	cfg := applyOptions(funcName(src), opts)
 	if cfg.uncached {

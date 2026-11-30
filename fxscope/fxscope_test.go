@@ -3,6 +3,7 @@ package fxscope_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"go.uber.org/fx"
@@ -113,12 +114,13 @@ func TestDispatchAndProvideCase(t *testing.T) {
 	}
 
 	// Async cases route independently and run inside the entered concrete scope.
-	ctx := scope.Enter[asyncScope](t.Context())
-	gotAsyncAuthor, err := authorSrc(ctx, asyncScope{sha: "abc", ticket: "T-1"})
+	s := asyncScope{sha: "abc", ticket: "T-1"}
+	ctx := scope.Enter(t.Context(), s)
+	gotAsyncAuthor, err := authorSrc(ctx, s)
 	if err != nil || gotAsyncAuthor != "author:abc" {
 		t.Fatalf("async author = (%q, %v), want (author:abc, nil)", gotAsyncAuthor, err)
 	}
-	gotAsyncEnv, err := envSrc(ctx, asyncScope{sha: "abc", ticket: "T-1"})
+	gotAsyncEnv, err := envSrc(ctx, s)
 	if err != nil || gotAsyncEnv != "env:T-1" {
 		t.Fatalf("async env = (%q, %v), want (env:T-1, nil)", gotAsyncEnv, err)
 	}
@@ -143,8 +145,9 @@ func TestDispatchOnly(t *testing.T) {
 	app.RequireStart()
 	defer app.RequireStop()
 
-	ctx := scope.Enter[asyncScope](t.Context())
-	got, err := envSrc(ctx, asyncScope{ticket: "REL-7"})
+	s := asyncScope{ticket: "REL-7"}
+	ctx := scope.Enter(t.Context(), s)
+	got, err := envSrc(ctx, s)
 	if err != nil || got != "env:REL-7" {
 		t.Fatalf("got (%q, %v), want (env:REL-7, nil)", got, err)
 	}
@@ -172,66 +175,76 @@ func TestProvideCaseSupportsFxReplace(t *testing.T) {
 	}
 }
 
-func TestValidationPanics(t *testing.T) {
+func TestValidationReturnsFxError(t *testing.T) {
 	cases := []struct {
-		name string
-		fn   func()
+		name    string
+		opt     fx.Option
+		wantSub string
 	}{
 		{
-			name: "Dispatch nil syncFn",
-			fn:   func() { fxscope.Dispatch[authorScope, syncAuthorScope, authorHandle](nil) },
+			name:    "Dispatch nil syncFn",
+			opt:     fxscope.Dispatch[authorScope, syncAuthorScope, authorHandle](nil),
+			wantSub: "nil syncFn",
 		},
 		{
-			name: "Dispatch non-interface Iface",
-			fn:   func() { fxscope.Dispatch[simpleScope](syncAuthorScope.Author) },
+			name:    "Dispatch non-interface Iface",
+			opt:     fxscope.Dispatch[simpleScope](syncAuthorScope.Author),
+			wantSub: "must be an interface scope type",
 		},
 		{
-			name: "Dispatch non-interface Sync",
-			fn:   func() { fxscope.Dispatch[authorScope](func(s simpleScope) authorHandle { return s.author }) },
+			name:    "Dispatch non-interface Sync",
+			opt:     fxscope.Dispatch[authorScope](func(s simpleScope) authorHandle { return s.author }),
+			wantSub: "must be an interface scope type",
 		},
 		{
-			name: "Dispatch Sync does not implement Iface",
-			fn:   func() { fxscope.Dispatch[authorScope](unrelatedScope.Other) },
+			name:    "Dispatch Sync does not implement Iface",
+			opt:     fxscope.Dispatch[authorScope](unrelatedScope.Other),
+			wantSub: "does not implement",
 		},
 		{
-			name: "DispatchOnly non-interface Iface",
-			fn:   func() { fxscope.DispatchOnly[simpleScope, string]() },
+			name:    "DispatchOnly non-interface Iface",
+			opt:     fxscope.DispatchOnly[simpleScope, string](),
+			wantSub: "must be an interface scope type",
 		},
 		{
-			name: "ProvideCase nil fn",
-			fn:   func() { fxscope.ProvideCase[authorScope, asyncAuthorModule, asyncScope, authorHandle](nil) },
+			name:    "ProvideCase nil fn",
+			opt:     fxscope.ProvideCase[authorScope, asyncAuthorModule, asyncScope, authorHandle](nil),
+			wantSub: "nil fn",
 		},
 		{
-			name: "ProvideCase non-interface Iface",
-			fn:   func() { fxscope.ProvideCase[simpleScope](asyncAuthorModule.produce) },
+			name:    "ProvideCase non-interface Iface",
+			opt:     fxscope.ProvideCase[simpleScope](asyncAuthorModule.produce),
+			wantSub: "must be an interface scope type",
 		},
 		{
 			name: "ProvideCase interface Concrete",
-			fn: func() {
-				fxscope.ProvideCase[authorScope](func(_ struct{}, _ context.Context, _ syncAuthorScope) (authorHandle, error) {
-					return "", nil
-				})
-			},
+			opt: fxscope.ProvideCase[authorScope](func(_ struct{}, _ context.Context, _ syncAuthorScope) (authorHandle, error) {
+				return "", nil
+			}),
+			wantSub: "must be a concrete scope type",
 		},
 		{
 			name: "ProvideCase Concrete does not implement Iface",
-			fn: func() {
+			opt: func() fx.Option {
 				type nonAuthor struct{ source.Scope }
-				fxscope.ProvideCase[authorScope](func(_ struct{}, _ context.Context, _ nonAuthor) (authorHandle, error) {
+				return fxscope.ProvideCase[authorScope](func(_ struct{}, _ context.Context, _ nonAuthor) (authorHandle, error) {
 					return "", nil
 				})
-			},
+			}(),
+			wantSub: "does not implement",
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			defer func() {
-				if r := recover(); r == nil {
-					t.Fatalf("expected panic for %s", tc.name)
-				}
-			}()
-			tc.fn()
+			app := fx.New(fx.NopLogger, tc.opt)
+			err := app.Err()
+			if err == nil {
+				t.Fatalf("expected fx error containing %q, got nil", tc.wantSub)
+			}
+			if !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("got err %q, want substring %q", err.Error(), tc.wantSub)
+			}
 		})
 	}
 }

@@ -2,7 +2,6 @@ package scope
 
 import (
 	"context"
-	"reflect"
 
 	"github.com/dustinheestand/godi/source"
 )
@@ -26,12 +25,8 @@ func Map[In any, Child Scope, Out any](
 	g := source.NewGroup(ctx)
 	for i, item := range items {
 		child := buildScope(item)
-		childType := reflect.TypeOf(child)
 		source.FetchFunc(g, func(gctx context.Context) (Out, error) {
-			if childType != nil {
-				gctx = enterType(gctx, childType)
-			}
-			return src(gctx, child)
+			return src(Enter(gctx, child), child)
 		}, &out[i])
 	}
 	if err := g.Wait(); err != nil {

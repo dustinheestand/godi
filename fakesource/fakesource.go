@@ -81,7 +81,7 @@ type Entry[S source.Scope, T any] struct {
 
 // ProducingEntries returns a late-bound source.Source[S, T] for testing code
 // that constructs and enters scope S (for example, an RPC handler calling
-// scope.Enter[S] or a parent module fanning out across child scopes via
+// scope.Enter(ctx, s) or a parent module fanning out across child scopes via
 // scope.Map).
 //
 // On every invocation of the returned source:

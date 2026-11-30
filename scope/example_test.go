@@ -36,8 +36,8 @@ func ExampleScoped() {
 		Calls:  &calls,
 	})
 
-	ctx := scope.Enter[reqScope](context.Background())
 	s := reqScope{UserID: "alice"}
+	ctx := scope.Enter(context.Background(), s)
 
 	first, err := greeting(ctx, s)
 	if err != nil {
@@ -68,9 +68,10 @@ func ExampleWithErrorCachePolicy() {
 		}),
 	)
 
-	ctx := scope.Enter[reqScope](context.Background())
-	_, err1 := src(ctx, reqScope{})
-	val2, err2 := src(ctx, reqScope{})
+	s := reqScope{}
+	ctx := scope.Enter(context.Background(), s)
+	_, err1 := src(ctx, s)
+	val2, err2 := src(ctx, s)
 	fmt.Printf("first=%v second=%s err2=%v attempts=%d\n", err1, val2, err2, attempts.Load())
 	// Output:
 	// first=temporary outage second=ok err2=<nil> attempts=2
@@ -83,11 +84,12 @@ func ExampleRecorder() {
 	)
 
 	rec := scope.NewRecorder()
-	ctx := scope.WithTracer(scope.Enter[reqScope](context.Background()), rec)
+	s := reqScope{UserID: "alice"}
+	ctx := scope.WithTracer(scope.Enter(context.Background(), s), rec)
 
-	_, _ = src(ctx, reqScope{UserID: "alice"})
-	_, _ = src(ctx, reqScope{UserID: "alice"})
-	_, _ = src(ctx, reqScope{UserID: "alice"})
+	_, _ = src(ctx, s)
+	_, _ = src(ctx, s)
+	_, _ = src(ctx, s)
 
 	st := rec.Stats()[0]
 	fmt.Printf("node=%s computes=%d hits=%d\n", st.Node, st.Computes, st.CacheHits)
@@ -117,7 +119,7 @@ func ExampleMap() {
 	})
 
 	parent := reqScope{UserID: "alice"}
-	ctx := scope.Enter[reqScope](context.Background())
+	ctx := scope.Enter(context.Background(), parent)
 
 	out, err := scope.Map(ctx, []string{"api", "web"}, func(item string) childItemScope {
 		return childItemScope{Parent: parent, Item: item}
@@ -150,20 +152,25 @@ func ExampleDispatch() {
 		return "resolved:" + s.token, nil
 	})
 
-	userSrc := scope.Dispatch(
-		[]scope.Case[polyScope, string]{
-			scope.For[polyScope](resolveToken),
-		},
+	asyncCase, err := scope.For[polyScope](resolveToken)
+	if err != nil {
+		panic(err)
+	}
+	userSrc, err := scope.Dispatch(
+		[]scope.Case[polyScope, string]{asyncCase},
 		func(_ context.Context, s polyScope) (string, error) {
 			return s.(syncPolyScope).user, nil
 		},
 	)
+	if err != nil {
+		panic(err)
+	}
 
-	syncCtx := scope.Enter[syncPolyScope](context.Background())
-	u1, _ := userSrc(syncCtx, syncPolyScope{user: "alice"})
+	s1 := syncPolyScope{user: "alice"}
+	u1, _ := userSrc(scope.Enter(context.Background(), s1), s1)
 
-	asyncCtx := scope.Enter[asyncPolyScope](context.Background())
-	u2, _ := userSrc(asyncCtx, asyncPolyScope{token: "tok-42"})
+	s2 := asyncPolyScope{token: "tok-42"}
+	u2, _ := userSrc(scope.Enter(context.Background(), s2), s2)
 
 	fmt.Printf("%s | %s\n", u1, u2)
 	// Output:

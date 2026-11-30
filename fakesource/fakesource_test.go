@@ -149,7 +149,7 @@ func TestProducingEntries_returnsMatchingEntryError(t *testing.T) {
 	}
 	src := fakesource.ProducingEntries(t, &entries)
 
-	ctx := scope.Enter[childScope](t.Context())
+	ctx := scope.Enter(t.Context(), s)
 	if _, err := src(ctx, s); !errors.Is(err, boom) {
 		t.Fatalf("got err %v, want %v", err, boom)
 	}
@@ -175,7 +175,7 @@ func TestProducingEntries_detectsDistinctScopesSharingOneEnteredCache(t *testing
 	src := fakesource.ProducingEntries(spy, &entries)
 
 	// Buggy caller enters childScope once outside the loop and reuses ctx for both items.
-	sharedCtx := scope.Enter[childScope](t.Context())
+	sharedCtx := scope.Enter(t.Context(), childScope{})
 	if _, err := src(sharedCtx, childScope{Item: "a"}); err != nil {
 		t.Fatalf("first call err: %v", err)
 	}
@@ -193,9 +193,10 @@ func TestProducingEntries_allowsRepeatedCallsForSameScopeInSameCache(t *testing.
 	}
 	src := fakesource.ProducingEntries(t, &entries)
 
-	ctx := scope.Enter[childScope](t.Context())
+	s := childScope{Item: "a"}
+	ctx := scope.Enter(t.Context(), s)
 	for range 2 {
-		got, err := src(ctx, childScope{Item: "a"})
+		got, err := src(ctx, s)
 		if err != nil || got != "ok-a" {
 			t.Fatalf("got (%q, %v), want (ok-a, nil)", got, err)
 		}
@@ -210,8 +211,9 @@ func TestProducingEntries_flagsUnexpectedAndDuplicateScopes(t *testing.T) {
 		}
 		src := fakesource.ProducingEntries(spy, &entries)
 
-		ctx := scope.Enter[childScope](t.Context())
-		_, _ = src(ctx, childScope{Item: "unexpected"})
+		s := childScope{Item: "unexpected"}
+		ctx := scope.Enter(t.Context(), s)
+		_, _ = src(ctx, s)
 		if len(spy.errors) != 1 || !strings.Contains(spy.errors[0], "unexpected scope") {
 			t.Fatalf("expected unexpected-scope error, got %v", spy.errors)
 		}
@@ -225,8 +227,9 @@ func TestProducingEntries_flagsUnexpectedAndDuplicateScopes(t *testing.T) {
 		}
 		src := fakesource.ProducingEntries(spy, &entries)
 
-		ctx := scope.Enter[childScope](t.Context())
-		_, _ = src(ctx, childScope{Item: "a"})
+		s := childScope{Item: "a"}
+		ctx := scope.Enter(t.Context(), s)
+		_, _ = src(ctx, s)
 		if len(spy.errors) != 1 || !strings.Contains(spy.errors[0], "duplicate entries") {
 			t.Fatalf("expected duplicate-entries error, got %v", spy.errors)
 		}

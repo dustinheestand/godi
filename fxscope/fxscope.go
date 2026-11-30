@@ -17,6 +17,7 @@ package fxscope
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 
@@ -42,28 +43,29 @@ const caseGroupTag = `group:"godi_scope_cases"`
 // Sync and T are inferred from syncFn, allowing concise interface method
 // expressions such as fxscope.Dispatch[AuthorScope](SyncAuthorScope.AuthorHandle).
 //
-// Dispatch panics at wiring time if syncFn is nil, if Iface or Sync is not an
-// interface type, or if Sync does not implement Iface.
+// Misconfiguration (nil syncFn, non-interface Iface or Sync, Sync not
+// implementing Iface, or duplicate cases) is reported via fx.Error / fx startup
+// errors rather than panicking.
 func Dispatch[Iface scope.Scope, Sync scope.Scope, T any](
 	syncFn func(Sync) T,
 ) fx.Option {
 	if syncFn == nil {
-		panic("fxscope.Dispatch: nil syncFn")
+		return fx.Error(errors.New("fxscope.Dispatch: nil syncFn"))
 	}
 	it := reflect.TypeFor[Iface]()
 	st := reflect.TypeFor[Sync]()
 	if it.Kind() != reflect.Interface {
-		panic(fmt.Sprintf("fxscope.Dispatch: %s must be an interface scope type", it))
+		return fx.Error(fmt.Errorf("fxscope.Dispatch: %s must be an interface scope type", it))
 	}
 	if st.Kind() != reflect.Interface {
-		panic(fmt.Sprintf("fxscope.Dispatch: %s must be an interface scope type", st))
+		return fx.Error(fmt.Errorf("fxscope.Dispatch: %s must be an interface scope type", st))
 	}
 	if !st.Implements(it) {
-		panic(fmt.Sprintf("fxscope.Dispatch: %s does not implement %s", st, it))
+		return fx.Error(fmt.Errorf("fxscope.Dispatch: %s does not implement %s", st, it))
 	}
 	return fx.Provide(
 		fx.Annotate(
-			func(cases []scope.Case[Iface, T]) source.Source[Iface, T] {
+			func(cases []scope.Case[Iface, T]) (source.Source[Iface, T], error) {
 				return scope.Dispatch(cases, func(_ context.Context, s Iface) (T, error) {
 					if syncScope, ok := any(s).(Sync); ok {
 						return syncFn(syncScope), nil
@@ -82,15 +84,16 @@ func Dispatch[Iface scope.Scope, Sync scope.Scope, T any](
 // registered via ProvideCase[Iface], returning an error wrapping
 // scope.ErrUnhandledScope for any concrete scope without a registered case.
 //
-// DispatchOnly panics at wiring time if Iface is not an interface type.
+// Misconfiguration (non-interface Iface or duplicate cases) is reported via
+// fx.Error / fx startup errors rather than panicking.
 func DispatchOnly[Iface scope.Scope, T any]() fx.Option {
 	it := reflect.TypeFor[Iface]()
 	if it.Kind() != reflect.Interface {
-		panic(fmt.Sprintf("fxscope.DispatchOnly: %s must be an interface scope type", it))
+		return fx.Error(fmt.Errorf("fxscope.DispatchOnly: %s must be an interface scope type", it))
 	}
 	return fx.Provide(
 		fx.Annotate(
-			func(cases []scope.Case[Iface, T]) source.Source[Iface, T] {
+			func(cases []scope.Case[Iface, T]) (source.Source[Iface, T], error) {
 				return scope.Dispatch(cases, nil)
 			},
 			fx.ParamTags(caseGroupTag),
@@ -106,25 +109,26 @@ func DispatchOnly[Iface scope.Scope, T any]() fx.Option {
 //
 //	fxscope.ProvideCase[AuthorScope](authorByEmailModule.produce, scope.WithName("authorByEmail"))
 //
-// ProvideCase panics at wiring time if fn is nil, if Iface is not an interface
-// type, or if Concrete is not a concrete type implementing Iface.
+// Misconfiguration (nil fn, non-interface Iface, or Concrete not being a
+// concrete type implementing Iface) is reported via fx.Error rather than
+// panicking.
 func ProvideCase[Iface scope.Scope, M any, Concrete scope.Scope, T any](
 	fn func(M, context.Context, Concrete) (T, error),
 	opts ...scope.Option,
 ) fx.Option {
 	if fn == nil {
-		panic("fxscope.ProvideCase: nil fn")
+		return fx.Error(errors.New("fxscope.ProvideCase: nil fn"))
 	}
 	it := reflect.TypeFor[Iface]()
 	ct := reflect.TypeFor[Concrete]()
 	if it.Kind() != reflect.Interface {
-		panic(fmt.Sprintf("fxscope.ProvideCase: %s must be an interface scope type", it))
+		return fx.Error(fmt.Errorf("fxscope.ProvideCase: %s must be an interface scope type", it))
 	}
 	if ct.Kind() == reflect.Interface {
-		panic(fmt.Sprintf("fxscope.ProvideCase: %s must be a concrete scope type, not an interface", ct))
+		return fx.Error(fmt.Errorf("fxscope.ProvideCase: %s must be a concrete scope type, not an interface", ct))
 	}
 	if !ct.Implements(it) {
-		panic(fmt.Sprintf("fxscope.ProvideCase: concrete scope %s does not implement %s", ct, it))
+		return fx.Error(fmt.Errorf("fxscope.ProvideCase: concrete scope %s does not implement %s", ct, it))
 	}
 	return fx.Options(
 		fx.Provide(scope.Scoped(fn, opts...)),

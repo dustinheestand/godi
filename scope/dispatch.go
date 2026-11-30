@@ -28,29 +28,29 @@ type Case[Iface Scope, T any] struct {
 // reading it synchronously from a method on the scope). Contribute Cases into
 // a MultiBinder group and combine them with Dispatch.
 //
-// For panics at wiring time if Concrete is not a concrete type implementing
-// Iface or if src is nil.
-func For[Iface Scope, Concrete Scope, T any](src source.Source[Concrete, T]) Case[Iface, T] {
+// For returns an error if src is nil, if Iface is not an interface type, or if
+// Concrete is not a concrete type implementing Iface.
+func For[Iface Scope, Concrete Scope, T any](src source.Source[Concrete, T]) (Case[Iface, T], error) {
 	if src == nil {
-		panic("scope.For: nil source")
+		return Case[Iface, T]{}, errors.New("scope.For: nil source")
 	}
 	ct := reflect.TypeFor[Concrete]()
 	it := reflect.TypeFor[Iface]()
 	if ct.Kind() == reflect.Interface {
-		panic(fmt.Sprintf("scope.For: %s must be a concrete scope type, not an interface", ct))
+		return Case[Iface, T]{}, fmt.Errorf("scope.For: %s must be a concrete scope type, not an interface", ct)
 	}
 	if it.Kind() != reflect.Interface {
-		panic(fmt.Sprintf("scope.For: %s must be an interface scope type", it))
+		return Case[Iface, T]{}, fmt.Errorf("scope.For: %s must be an interface scope type", it)
 	}
 	if !ct.Implements(it) {
-		panic(fmt.Sprintf("scope.For: concrete scope %s does not implement %s", ct, it))
+		return Case[Iface, T]{}, fmt.Errorf("scope.For: concrete scope %s does not implement %s", ct, it)
 	}
 	return Case[Iface, T]{
 		concreteType: ct,
 		source: func(ctx context.Context, s Iface) (T, error) {
 			return src(ctx, any(s).(Concrete))
 		},
-	}
+	}, nil
 }
 
 // Dispatch builds a source.Source[Iface, T] that lazily routes each call in
@@ -61,19 +61,19 @@ func For[Iface Scope, Concrete Scope, T any](src source.Source[Concrete, T]) Cas
 //     a synchronous accessor interface on simple scopes).
 //   - Otherwise, an error wrapping ErrUnhandledScope is returned.
 //
-// Dispatch panics at wiring time if two Cases register the same concrete scope
-// type.
+// Dispatch returns an error if any Case is zero-valued or if two Cases register
+// the same concrete scope type.
 func Dispatch[Iface Scope, T any](
 	cases []Case[Iface, T],
 	fallback source.Source[Iface, T],
-) source.Source[Iface, T] {
+) (source.Source[Iface, T], error) {
 	table := make(map[reflect.Type]source.Source[Iface, T], len(cases))
 	for _, c := range cases {
 		if c.concreteType == nil || c.source == nil {
-			panic("scope.Dispatch: invalid zero Case (construct via scope.For)")
+			return nil, errors.New("scope.Dispatch: invalid zero Case (construct via scope.For)")
 		}
 		if _, dup := table[c.concreteType]; dup {
-			panic(fmt.Sprintf("scope.Dispatch: duplicate Case for concrete scope %s", c.concreteType))
+			return nil, fmt.Errorf("scope.Dispatch: duplicate Case for concrete scope %s", c.concreteType)
 		}
 		table[c.concreteType] = c.source
 	}
@@ -91,5 +91,5 @@ func Dispatch[Iface Scope, T any](
 			return fallback(ctx, s)
 		}
 		return zero, fmt.Errorf("%w: %s", ErrUnhandledScope, t)
-	}
+	}, nil
 }

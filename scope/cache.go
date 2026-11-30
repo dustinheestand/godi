@@ -26,25 +26,28 @@ type scopeCacheKey struct {
 	typ reflect.Type
 }
 
-// Enter attaches a fresh memoization cache for concrete scope type S to ctx.
+// Enter attaches a fresh memoization cache to ctx keyed by s's concrete
+// runtime type. Only s's dynamic type is inspected; its field values are
+// ignored.
 //
 // Caches are keyed by concrete scope type:
-//   - Any source defined over a polymorphic interface that S implements
-//     automatically shares S's cache—you only call Enter once for the concrete
-//     request scope.
-//   - Calling Enter[Child] on a context that already has Parent entered gives
-//     Child an isolated cache while preserving Parent's cache.
-//   - Calling Enter[S] again on a derived context shadows the outer S cache
-//     with a fresh empty cache.
+//   - Passing a scope value held in a polymorphic interface (such as GateScope
+//     or AuthorScope) extracts its underlying concrete type automatically.
+//   - Any source defined over a polymorphic interface that s's concrete type
+//     implements shares this cache—you only call Enter once per concrete scope.
+//   - Calling Enter(ctx, child) on a context that already has a parent scope
+//     entered gives child an isolated cache while preserving the parent's cache.
+//   - Calling Enter again with the same concrete scope type on a derived
+//     context shadows the outer cache with a fresh empty cache.
+//   - If s is nil, Enter returns ctx unchanged (subsequent memoized lookups
+//     return ErrScopeNotEntered).
 //
-// Enter panics if S is an interface type, since runtime scope values always
-// have concrete types. Enter captures ctx as the scope's root lifetime
-// context: cancelling ctx cancels all in-flight singleflight computations
-// owned by this scope.
-func Enter[S Scope](ctx context.Context) context.Context {
-	t := reflect.TypeFor[S]()
-	if t.Kind() == reflect.Interface {
-		panic(fmt.Sprintf("scope.Enter: %s is an interface type; enter the concrete scope type instead", t))
+// Enter captures ctx as the scope's root lifetime context: cancelling ctx
+// cancels all in-flight singleflight computations owned by this scope.
+func Enter(ctx context.Context, s Scope) context.Context {
+	t := reflect.TypeOf(s)
+	if t == nil {
+		return ctx
 	}
 	return enterType(ctx, t)
 }
