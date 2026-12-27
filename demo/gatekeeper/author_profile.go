@@ -6,10 +6,10 @@ import (
 
 	"go.uber.org/fx"
 
+	"github.com/dustinheestand/godi/demo/collab/directory"
+	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi/demo/collab/registry"
-	"github.com/dustinheestand/godi/demo/domain"
 )
 
 func provideAuthorProfile() fx.Option {
@@ -19,8 +19,8 @@ func provideAuthorProfile() fx.Option {
 type authorProfileModule struct {
 	fx.In
 
-	Author   source.Source[AuthorScope, domain.AuthorHandle]
-	Registry *registry.Registry
+	Author    source.Source[AuthorScope, domain.AuthorHandle]
+	Directory *directory.Client
 }
 
 func (m authorProfileModule) produce(ctx context.Context, s AuthorScope) (domain.AuthorProfile, error) {
@@ -28,7 +28,7 @@ func (m authorProfileModule) produce(ctx context.Context, s AuthorScope) (domain
 	if err != nil {
 		return domain.AuthorProfile{}, fmt.Errorf("producing authorProfile: %w", err)
 	}
-	profile, err := m.Registry.LookupAuthor(ctx, handle)
+	profile, err := m.Directory.LookupAuthor(ctx, handle)
 	if err != nil {
 		return domain.AuthorProfile{}, fmt.Errorf("producing authorProfile for %q: %w", handle, err)
 	}

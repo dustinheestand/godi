@@ -7,18 +7,18 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"go.uber.org/fx"
 
+	"github.com/dustinheestand/godi/demo/collab/directory"
+	"github.com/dustinheestand/godi/demo/collab/directory/directorytest"
+	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/fakesource"
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi/demo/collab/registry"
-	"github.com/dustinheestand/godi/demo/collab/registry/registrytest"
-	"github.com/dustinheestand/godi/demo/domain"
 )
 
 type authorByEmailController struct {
 	commit    domain.CommitRecord
 	commitErr error
-	registry  *registrytest.Controller
+	directory *directorytest.Controller
 }
 
 func setUpAuthorByEmail(t *testing.T, scopeToken CommitPromoteScope) (
@@ -26,11 +26,11 @@ func setUpAuthorByEmail(t *testing.T, scopeToken CommitPromoteScope) (
 	*authorByEmailController,
 ) {
 	t.Helper()
-	reg, regCtrl := registrytest.New(t)
-	ctrl := &authorByEmailController{registry: regCtrl}
+	dir, dirCtrl := directorytest.New(t)
+	ctrl := &authorByEmailController{directory: dirCtrl}
 	sut := buildWithFx[source.Source[CommitPromoteScope, domain.AuthorHandle]](t,
 		provideAuthorByEmail(),
-		fx.Supply(reg, fakesource.Producing(t, scopeToken, &ctrl.commit, &ctrl.commitErr)),
+		fx.Supply(dir, fakesource.Producing(t, scopeToken, &ctrl.commit, &ctrl.commitErr)),
 	)
 	return sut, ctrl
 }
@@ -39,7 +39,7 @@ func TestAuthorByEmailSource_resolvesHandleFromCommitEmail(t *testing.T) {
 	scopeToken := CommitPromoteScope{}
 	sut, ctrl := setUpAuthorByEmail(t, scopeToken)
 	ctrl.commit = domain.CommitRecord{SHA: "abc", AuthorEmail: "alice@example.com"}
-	ctrl.registry.SeedEmail("alice@example.com", "alice")
+	ctrl.directory.SeedEmail("alice@example.com", "alice")
 
 	ctx := scope.Enter(t.Context(), scopeToken)
 	got, err := sut(ctx, scopeToken)
@@ -57,12 +57,12 @@ func TestAuthorByEmailSource_notFoundForUnknownEmail(t *testing.T) {
 	ctrl.commit = domain.CommitRecord{SHA: "abc", AuthorEmail: "unknown@example.com"}
 
 	ctx := scope.Enter(t.Context(), scopeToken)
-	if _, err := sut(ctx, scopeToken); !errors.Is(err, registry.ErrNotFound) {
-		t.Fatalf("got err %v, want registry.ErrNotFound", err)
+	if _, err := sut(ctx, scopeToken); !errors.Is(err, directory.ErrNotFound) {
+		t.Fatalf("got err %v, want directory.ErrNotFound", err)
 	}
 }
 
-func TestAuthorByEmailSource_propagatesCommitErrorWithoutCallingRegistry(t *testing.T) {
+func TestAuthorByEmailSource_propagatesCommitErrorWithoutCallingDirectory(t *testing.T) {
 	scopeToken := CommitPromoteScope{}
 	sut, ctrl := setUpAuthorByEmail(t, scopeToken)
 	boom := errors.New("commit err")
@@ -73,17 +73,17 @@ func TestAuthorByEmailSource_propagatesCommitErrorWithoutCallingRegistry(t *test
 	if _, err := sut(ctx, scopeToken); !errors.Is(err, boom) {
 		t.Fatalf("got err %v, want %v", err, boom)
 	}
-	if ctrl.registry.EmailLookupCount("alice@example.com") != 0 {
-		t.Fatalf("expected 0 lookups, got %d", ctrl.registry.EmailLookupCount("alice@example.com"))
+	if ctrl.directory.EmailLookupCount("alice@example.com") != 0 {
+		t.Fatalf("expected 0 lookups, got %d", ctrl.directory.EmailLookupCount("alice@example.com"))
 	}
 }
 
-func TestAuthorByEmailSource_propagatesRegistryBackendError(t *testing.T) {
+func TestAuthorByEmailSource_propagatesDirectoryBackendError(t *testing.T) {
 	scopeToken := CommitPromoteScope{}
 	sut, ctrl := setUpAuthorByEmail(t, scopeToken)
 	backendErr := errors.New("directory unavailable")
 	ctrl.commit = domain.CommitRecord{AuthorEmail: "alice@example.com"}
-	ctrl.registry.FailEmailLookups(backendErr)
+	ctrl.directory.FailEmailLookups(backendErr)
 
 	ctx := scope.Enter(t.Context(), scopeToken)
 	if _, err := sut(ctx, scopeToken); !errors.Is(err, backendErr) {

@@ -6,10 +6,10 @@ import (
 
 	"go.uber.org/fx"
 
+	"github.com/dustinheestand/godi/demo/collab/gitrepo"
+	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi/demo/collab/registry"
-	"github.com/dustinheestand/godi/demo/domain"
 )
 
 func provideCommitRecord() fx.Option {
@@ -19,8 +19,8 @@ func provideCommitRecord() fx.Option {
 type commitRecordModule struct {
 	fx.In
 
-	SHA      source.Source[CommitPromoteScope, domain.CommitSHA]
-	Registry *registry.Registry
+	SHA     source.Source[CommitPromoteScope, domain.CommitSHA]
+	GitRepo *gitrepo.Client
 }
 
 func (m commitRecordModule) produce(ctx context.Context, s CommitPromoteScope) (domain.CommitRecord, error) {
@@ -28,7 +28,7 @@ func (m commitRecordModule) produce(ctx context.Context, s CommitPromoteScope) (
 	if err != nil {
 		return domain.CommitRecord{}, fmt.Errorf("producing commitRecord: %w", err)
 	}
-	rec, err := m.Registry.LookupCommit(ctx, sha)
+	rec, err := m.GitRepo.LookupCommit(ctx, sha)
 	if err != nil {
 		return domain.CommitRecord{}, fmt.Errorf("producing commitRecord for %q: %w", sha, err)
 	}

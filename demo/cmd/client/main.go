@@ -16,8 +16,12 @@ import (
 	"github.com/dustinheestand/godi/demo/wire"
 )
 
+// defaultCommitSHA matches the deterministic real git commit seeded by `go run .`.
+const defaultCommitSHA = "4bdaa4375bc522a5bd001855cf63b7c764c566d5"
+
 func main() {
 	baseURL := flag.String("url", "http://127.0.0.1:8080", "base URL of a running Release Gatekeeper server")
+	commitSHA := flag.String("commit", defaultCommitSHA, "git commit SHA to send to POST /webhooks/git-tag")
 	flag.Parse()
 
 	client := &http.Client{Timeout: 10 * time.Second}
@@ -30,7 +34,7 @@ func main() {
 		"X-Caller-Bot":     "true",
 	}
 
-	// 1. POST /v1/dry-run (valid JSON, blocked in prod by active freeze window)
+	// 1. POST /v1/dry-run (valid JSON, blocked in prod by live freeze.json on disk)
 	status, body := postJSON(ctx, client, base+"/v1/dry-run",
 		`{"change":{"author":"alice","artifacts":["api@v2.4.0","worker@v2.4.0","web@v2.4.0"]},"target_track":"prod"}`,
 		releaseHeaders,
@@ -50,7 +54,7 @@ func main() {
 	mustDecode(body, &badResp)
 	fmt.Printf("POST /v1/dry-run (bad env)         -> %d error=%q\n", status, badResp.Error)
 
-	// 3. POST /v1/releases/{ticket_id}/promote (path param + omitted destination.env -> lazy ticket route)
+	// 3. POST /v1/releases/{ticket_id}/promote (path param + omitted destination.env -> HTTP+JSON ticket route)
 	status, body = postJSON(ctx, client, base+"/v1/releases/REL-9001/promote",
 		`{"release":{"initiator":"alice","bundle":{"refs":["api@v2.4.0","worker@v2.4.0","web@v2.4.0"]}}}`,
 		releaseHeaders,
@@ -64,13 +68,17 @@ func main() {
 		fmt.Printf("POST /v1/releases/REL-9001/promote -> %d body=%s\n", status, strings.TrimSpace(string(body)))
 	}
 
-	// 4. POST /webhooks/git-tag (third-party webhook JSON + delivery header + oncall override + lazy async author)
+	// 4. POST /webhooks/git-tag (webhook JSON + real `git show` + directory HTTP RPC + Ed25519 + freeze.json + JSONL write)
+	webhookBody := fmt.Sprintf(
+		`{"ref":"refs/tags/prod/v2.4.0","head_commit":{"id":%q},"artifacts":["api@v2.4.0","worker@v2.4.0","web@v2.4.0"],"repository":"acme/payments","pusher":{"name":"ci-bot"}}`,
+		*commitSHA,
+	)
 	status, body = postJSON(ctx, client, base+"/webhooks/git-tag",
-		`{"ref":"refs/tags/prod/v2.4.0","head_commit":{"id":"deadbeef"},"artifacts":["api@v2.4.0","worker@v2.4.0","web@v2.4.0"],"repository":"acme/payments","pusher":{"name":"ci-bot"}}`,
+		webhookBody,
 		map[string]string{
-			"X-Caller-Subject":    "sre-alice",
-			"X-Caller-Team":       "oncall",
-			"X-Webhook-Delivery":  "CI-9002",
+			"X-Caller-Subject":   "sre-alice",
+			"X-Caller-Team":      "oncall",
+			"X-Webhook-Delivery": "CI-9002",
 		},
 	)
 	var ciResp wire.PromoteResponse

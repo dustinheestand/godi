@@ -1,88 +1,157 @@
-package ledger
+package ledger_test
 
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/dustinheestand/godi/demo/collab/ledger"
 	"github.com/dustinheestand/godi/demo/domain"
 )
 
-func TestLedgerRecordAndConflict(t *testing.T) {
+func TestFileStore_persistsJSONLAndReplaysAcrossRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "promotions.jsonl")
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	l := &Ledger{Store: NewMemoryStore()}
 
-	r1, err := l.RecordPromotion(t.Context(), RecordInput{
-		Env:         domain.EnvProd,
+	fs1, err := ledger.OpenFileStore(path)
+	if err != nil {
+		t.Fatalf("OpenFileStore: %v", err)
+	}
+	led1 := &ledger.Ledger{Store: fs1}
+
+	r1, err := led1.RecordPromotion(t.Context(), ledger.RecordInput{
+		Env:         domain.EnvStaging,
 		ArtifactIDs: []domain.ArtifactID{"api@v1", "web@v1"},
 		PromotedBy:  "alice",
-		ApprovedBy:  domain.Caller{Subject: "bot"},
+		ApprovedBy:  domain.Caller{Subject: "bot", Team: "release", IsBot: true},
 		TicketID:    "REL-1",
 		Now:         now,
 	})
 	if err != nil {
-		t.Fatalf("RecordPromotion: %v", err)
+		t.Fatalf("RecordPromotion 1: %v", err)
 	}
-	wantR1 := domain.PromotionReceipt{
+	want1 := domain.PromotionReceipt{
 		PromotionID:   "promo-0001",
-		Env:           domain.EnvProd,
+		Env:           domain.EnvStaging,
 		ArtifactIDs:   []domain.ArtifactID{"api@v1", "web@v1"},
 		PromotedBy:    "alice",
-		ApprovedBy:    domain.Caller{Subject: "bot"},
+		ApprovedBy:    domain.Caller{Subject: "bot", Team: "release", IsBot: true},
 		TicketID:      "REL-1",
 		RecordedAt:    now,
 		LedgerVersion: 1,
 	}
-	if diff := cmp.Diff(wantR1, r1); diff != "" {
+	if diff := cmp.Diff(want1, r1); diff != "" {
 		t.Fatalf("receipt 1 mismatch (-want +got):\n%s", diff)
 	}
 
-	// Duplicate promotion to the same env fails atomically.
-	_, err = l.RecordPromotion(t.Context(), RecordInput{
-		Env:         domain.EnvProd,
-		ArtifactIDs: []domain.ArtifactID{"worker@v1", "api@v1"},
-		PromotedBy:  "alice",
-		TicketID:    "REL-2",
-		Now:         now,
-	})
-	if !errors.Is(err, ErrAlreadyPromoted) {
-		t.Fatalf("got err %v, want ErrAlreadyPromoted", err)
+	// Append a blank line to verify replay skips empty lines cleanly.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if diff := cmp.Diff([]domain.PromotionReceipt{wantR1}, l.ListPromotions()); diff != "" {
-		t.Fatalf("ListPromotions after conflict mismatch (-want +got):\n%s", diff)
-	}
+	_, _ = f.WriteString("\n")
+	_ = f.Close()
 
-	// Same artifact promoted to a different env succeeds.
-	r2, err := l.RecordPromotion(t.Context(), RecordInput{
+	// Re-open from disk as a simulated restart.
+	fs2, err := ledger.OpenFileStore(path)
+	if err != nil {
+		t.Fatalf("re-open FileStore: %v", err)
+	}
+	led2 := &ledger.Ledger{Store: fs2}
+
+	// Duplicate promotion must still conflict after restart.
+	_, err = led2.RecordPromotion(t.Context(), ledger.RecordInput{
 		Env:         domain.EnvStaging,
 		ArtifactIDs: []domain.ArtifactID{"api@v1"},
-		PromotedBy:  "alice",
-		TicketID:    "REL-3",
 		Now:         now,
 	})
-	if err != nil {
-		t.Fatalf("RecordPromotion staging: %v", err)
-	}
-	wantR2 := domain.PromotionReceipt{
-		PromotionID:   "promo-0002",
-		Env:           domain.EnvStaging,
-		ArtifactIDs:   []domain.ArtifactID{"api@v1"},
-		PromotedBy:    "alice",
-		TicketID:      "REL-3",
-		RecordedAt:    now,
-		LedgerVersion: 2,
-	}
-	if diff := cmp.Diff(wantR2, r2); diff != "" {
-		t.Fatalf("receipt 2 mismatch (-want +got):\n%s", diff)
+	if !errors.Is(err, ledger.ErrAlreadyPromoted) {
+		t.Fatalf("duplicate after restart err = %v, want ErrAlreadyPromoted", err)
 	}
 
-	// Cancelled context is rejected before hitting Store.
-	canceledCtx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if _, err := l.RecordPromotion(canceledCtx, RecordInput{}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("got err %v, want context.Canceled", err)
+	// Next promotion to a different env increments version monotonically.
+	r2, err := led2.RecordPromotion(t.Context(), ledger.RecordInput{
+		Env:         domain.EnvProd,
+		ArtifactIDs: []domain.ArtifactID{"api@v1"},
+		PromotedBy:  "alice",
+		TicketID:    "REL-2",
+		Now:         now.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("RecordPromotion 2: %v", err)
 	}
+	if r2.PromotionID != "promo-0002" || r2.LedgerVersion != 2 {
+		t.Fatalf("unexpected receipt 2: %+v", r2)
+	}
+	if diff := cmp.Diff([]domain.PromotionReceipt{r1, r2}, led2.ListPromotions()); diff != "" {
+		t.Fatalf("ListPromotions mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestLedgerAndFileStore_errorPaths(t *testing.T) {
+	t.Run("canceled context", func(t *testing.T) {
+		fs, err := ledger.OpenFileStore(filepath.Join(t.TempDir(), "promotions.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		led := &ledger.Ledger{Store: fs}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := led.RecordPromotion(ctx, ledger.RecordInput{}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("got err %v, want context.Canceled", err)
+		}
+	})
+
+	t.Run("open directory as file fails", func(t *testing.T) {
+		if _, err := ledger.OpenFileStore(t.TempDir()); err == nil {
+			t.Fatal("expected error opening directory as JSONL file")
+		}
+	})
+
+	t.Run("corrupt JSONL line fails open", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "corrupt.jsonl")
+		if err := os.WriteFile(path, []byte("{not-json\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ledger.OpenFileStore(path); err == nil {
+			t.Fatal("expected error for corrupt JSONL")
+		}
+	})
+
+	t.Run("unwritable path fails append without mutating state", func(t *testing.T) {
+		missingDirPath := filepath.Join(t.TempDir(), "missing-subdir", "promotions.jsonl")
+		fs, err := ledger.OpenFileStore(missingDirPath)
+		if err != nil {
+			t.Fatalf("OpenFileStore: %v", err)
+		}
+		if _, err := fs.Append(t.Context(), ledger.RecordInput{
+			Env:         domain.EnvProd,
+			ArtifactIDs: []domain.ArtifactID{"api@v1"},
+			Now:         time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC),
+		}); err == nil {
+			t.Fatal("expected append error for missing parent directory")
+		}
+		if len(fs.List()) != 0 {
+			t.Fatalf("expected 0 committed records after failed append, got %d", len(fs.List()))
+		}
+	})
+
+	t.Run("unencodable timestamp fails marshal cleanly", func(t *testing.T) {
+		fs, err := ledger.OpenFileStore(filepath.Join(t.TempDir(), "promotions.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fs.Append(t.Context(), ledger.RecordInput{
+			Env:         domain.EnvProd,
+			ArtifactIDs: []domain.ArtifactID{"api@v1"},
+			Now:         time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC),
+		}); err == nil {
+			t.Fatal("expected marshal error for year 10000 timestamp")
+		}
+	})
 }

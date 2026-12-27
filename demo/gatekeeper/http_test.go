@@ -14,7 +14,6 @@ import (
 
 	"github.com/dustinheestand/godi/demo/collab/auth"
 	"github.com/dustinheestand/godi/demo/collab/ledger"
-	"github.com/dustinheestand/godi/demo/collab/registry"
 	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/demo/wire"
 	"github.com/dustinheestand/godi/fakesource"
@@ -144,7 +143,7 @@ func TestHTTPHandler_mapsErrorCategoriesToStatusCodes(t *testing.T) {
 	}{
 		{name: "invalid request -> 400", path: "/v1/dry-run", err: domain.ErrInvalidRequest, wantStatus: http.StatusBadRequest},
 		{name: "unauthenticated -> 401", path: "/v1/dry-run", err: auth.ErrUnauthenticated, wantStatus: http.StatusUnauthorized},
-		{name: "not found -> 404", path: "/v1/releases/REL-1/promote", err: registry.ErrNotFound, wantStatus: http.StatusNotFound},
+		{name: "not found -> 404", path: "/v1/releases/REL-1/promote", err: domain.ErrNotFound, wantStatus: http.StatusNotFound},
 		{name: "already promoted -> 409", path: "/webhooks/git-tag", err: ledger.ErrAlreadyPromoted, wantStatus: http.StatusConflict},
 		{name: "unexpected -> 500", path: "/v1/dry-run", err: errors.New("db down"), wantStatus: http.StatusInternalServerError},
 	}

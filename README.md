@@ -239,11 +239,11 @@ func TestAuthorTrust(t *testing.T) {
 
 ## Sample App (`demo/`)
 
-A complete HTTP+JSON Release Gatekeeper reference service lives in [`demo/`](demo/README.md) as a nested Go module (`github.com/dustinheestand/godi/demo`), keeping demo-only dependencies out of the root `go.mod`:
+A working HTTP+JSON Release Gatekeeper service lives in [`demo/`](demo/README.md) as a nested Go module (`github.com/dustinheestand/godi/demo`), keeping demo-only dependencies out of the root `go.mod` and exercising real inbound HTTP+JSON alongside real outbound HTTP+JSON RPCs, `fs.FS` filesystem reads (`freeze.json` + Ed25519 `.pub` keys), `git` subprocess execution, and durable append-only JSONL writes:
 
-- **[`demo/README.md`](demo/README.md)** — three real `net/http` + JSON endpoints (`POST /v1/dry-run`, `POST /v1/releases/{ticket_id}/promote`, `POST /webhooks/git-tag`), package layout, and CLI walkthrough.
-- **[`demo/EVOLUTION.md`](demo/EVOLUTION.md)** — commit-by-commit walkthrough of adding plugins, splitting nodes, converting sync fields to lazy async lookups, and replacing bare Go request structs with real HTTP+JSON inbound I/O without touching downstream business logic.
-- **[`demo/TESTING.md`](demo/TESTING.md)** — `fx`-wired unit testing philosophy, opaque `scopeToken` doubles, and `fakesource` patterns.
+- **[`demo/README.md`](demo/README.md)** — inbound HTTP+JSON endpoints (`POST /v1/dry-run`, `POST /v1/releases/{ticket_id}/promote`, `POST /webhooks/git-tag`), outbound I/O collaborators, and how to run the server & client.
+- **[`demo/EVOLUTION.md`](demo/EVOLUTION.md)** — commit-by-commit walkthrough of adding plugins, splitting nodes, converting sync fields to lazy async lookups, adopting real HTTP+JSON inbound I/O, and replacing in-memory fakes with real domain outbound collaborators.
+- **[`demo/TESTING.md`](demo/TESTING.md)** — `fx`-wired unit testing philosophy, opaque `scopeToken` doubles, and mock-free real collaborator testing.
 
 ```bash
 cd demo

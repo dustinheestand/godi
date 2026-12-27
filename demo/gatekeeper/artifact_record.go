@@ -6,10 +6,10 @@ import (
 
 	"go.uber.org/fx"
 
+	"github.com/dustinheestand/godi/demo/collab/artifacts"
+	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi/demo/collab/registry"
-	"github.com/dustinheestand/godi/demo/domain"
 )
 
 func provideArtifactRecord() fx.Option {
@@ -20,7 +20,7 @@ type artifactRecordModule struct {
 	fx.In
 
 	ArtifactID source.Source[ArtifactScope, domain.ArtifactID]
-	Registry   *registry.Registry
+	Artifacts  *artifacts.Client
 }
 
 func (m artifactRecordModule) produce(ctx context.Context, s ArtifactScope) (domain.ArtifactRecord, error) {
@@ -28,7 +28,7 @@ func (m artifactRecordModule) produce(ctx context.Context, s ArtifactScope) (dom
 	if err != nil {
 		return domain.ArtifactRecord{}, fmt.Errorf("producing artifactRecord: %w", err)
 	}
-	rec, err := m.Registry.LookupArtifact(ctx, id)
+	rec, err := m.Artifacts.LookupArtifact(ctx, id)
 	if err != nil {
 		return domain.ArtifactRecord{}, fmt.Errorf("producing artifactRecord for %q: %w", id, err)
 	}

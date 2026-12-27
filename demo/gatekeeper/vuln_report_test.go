@@ -7,18 +7,18 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"go.uber.org/fx"
 
+	"github.com/dustinheestand/godi/demo/collab/artifacts"
+	"github.com/dustinheestand/godi/demo/collab/artifacts/artifactstest"
+	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/fakesource"
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi/demo/collab/registry"
-	"github.com/dustinheestand/godi/demo/collab/registry/registrytest"
-	"github.com/dustinheestand/godi/demo/domain"
 )
 
 type vulnReportController struct {
 	artifact    domain.ArtifactRecord
 	artifactErr error
-	registry    *registrytest.Controller
+	artifacts   *artifactstest.Controller
 }
 
 func setUpVulnReport(t *testing.T, scopeToken ArtifactScope) (
@@ -26,11 +26,11 @@ func setUpVulnReport(t *testing.T, scopeToken ArtifactScope) (
 	*vulnReportController,
 ) {
 	t.Helper()
-	reg, regCtrl := registrytest.New(t)
-	ctrl := &vulnReportController{registry: regCtrl}
+	artClient, artCtrl := artifactstest.New(t)
+	ctrl := &vulnReportController{artifacts: artCtrl}
 	sut := buildWithFx[source.Source[ArtifactScope, domain.VulnReport]](t,
 		provideVulnReport(),
-		fx.Supply(reg, fakesource.Producing(t, scopeToken, &ctrl.artifact, &ctrl.artifactErr)),
+		fx.Supply(artClient, fakesource.Producing(t, scopeToken, &ctrl.artifact, &ctrl.artifactErr)),
 	)
 	return sut, ctrl
 }
@@ -40,7 +40,7 @@ func TestVulnReportSource_looksUpReportByArtifactDigest(t *testing.T) {
 	sut, ctrl := setUpVulnReport(t, scopeToken)
 	want := domain.VulnReport{ArtifactID: "api@v1", Critical: 0, High: 2, Medium: 5}
 	ctrl.artifact = domain.ArtifactRecord{ID: "api@v1", Digest: "sha256:d1"}
-	ctrl.registry.SeedVulnReport("sha256:d1", want)
+	ctrl.artifacts.SeedVulnReport("sha256:d1", want)
 
 	ctx := scope.Enter(t.Context(), scopeToken)
 	got, err := sut(ctx, scopeToken)
@@ -58,12 +58,12 @@ func TestVulnReportSource_notFoundWhenScanReportMissing(t *testing.T) {
 	ctrl.artifact = domain.ArtifactRecord{ID: "api@v1", Digest: "sha256:unscanned"}
 
 	ctx := scope.Enter(t.Context(), scopeToken)
-	if _, err := sut(ctx, scopeToken); !errors.Is(err, registry.ErrNotFound) {
-		t.Fatalf("got err %v, want registry.ErrNotFound", err)
+	if _, err := sut(ctx, scopeToken); !errors.Is(err, artifacts.ErrNotFound) {
+		t.Fatalf("got err %v, want artifacts.ErrNotFound", err)
 	}
 }
 
-func TestVulnReportSource_propagatesArtifactErrorWithoutCallingRegistry(t *testing.T) {
+func TestVulnReportSource_propagatesArtifactErrorWithoutCallingClient(t *testing.T) {
 	scopeToken := ArtifactScope{}
 	sut, ctrl := setUpVulnReport(t, scopeToken)
 	boom := errors.New("artifact failed")
@@ -74,17 +74,17 @@ func TestVulnReportSource_propagatesArtifactErrorWithoutCallingRegistry(t *testi
 	if _, err := sut(ctx, scopeToken); !errors.Is(err, boom) {
 		t.Fatalf("got err %v, want %v", err, boom)
 	}
-	if ctrl.registry.VulnLookupCount("sha256:d1") != 0 {
-		t.Fatalf("expected 0 vuln lookups, got %d", ctrl.registry.VulnLookupCount("sha256:d1"))
+	if ctrl.artifacts.VulnLookupCount("sha256:d1") != 0 {
+		t.Fatalf("expected 0 vuln lookups, got %d", ctrl.artifacts.VulnLookupCount("sha256:d1"))
 	}
 }
 
-func TestVulnReportSource_propagatesRegistryBackendError(t *testing.T) {
+func TestVulnReportSource_propagatesClientBackendError(t *testing.T) {
 	scopeToken := ArtifactScope{}
 	sut, ctrl := setUpVulnReport(t, scopeToken)
 	backendErr := errors.New("scanner offline")
 	ctrl.artifact = domain.ArtifactRecord{Digest: "sha256:d1"}
-	ctrl.registry.FailVulnLookups(backendErr)
+	ctrl.artifacts.FailVulnLookups(backendErr)
 
 	ctx := scope.Enter(t.Context(), scopeToken)
 	if _, err := sut(ctx, scopeToken); !errors.Is(err, backendErr) {

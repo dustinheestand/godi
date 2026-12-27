@@ -7,21 +7,13 @@ import (
 
 	"go.uber.org/fx"
 
+	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi/demo/domain"
 )
 
 func provideFreezeWindowPolicy() fx.Option {
 	return ProvideArtifactPolicy(freezeWindowPluginModule.produce, scope.WithName("plugin.freeze-window"))
-}
-
-// FreezeWindowConfig optionally defines a production deployment freeze window.
-// When zero-valued (not supplied in fx), no freeze is active.
-type FreezeWindowConfig struct {
-	Start  time.Time
-	End    time.Time
-	Reason string
 }
 
 type freezeWindowPluginModule struct {
@@ -29,27 +21,29 @@ type freezeWindowPluginModule struct {
 
 	Env    source.Source[GateScope, domain.Environment]
 	Trust  source.Source[AuthorScope, domain.TrustLevel]
+	Freeze source.Source[GateScope, domain.FreezeWindow]
 	Caller source.Ambient[domain.Caller]
 	Now    source.Ambient[time.Time]
-	Config FreezeWindowConfig `optional:"true"`
 }
 
 func (m freezeWindowPluginModule) produce(ctx context.Context, s ArtifactScope) (domain.PolicyVerdict, error) {
 	var (
 		env    domain.Environment
 		trust  domain.TrustLevel
+		freeze domain.FreezeWindow
 		caller domain.Caller
 		now    time.Time
 	)
 	g := source.NewGroup(ctx)
 	m.Env.Fetch(g, s.Parent, &env)
 	m.Trust.Fetch(g, s.Parent, &trust)
+	m.Freeze.Fetch(g, s.Parent, &freeze)
 	m.Caller.Fetch(g, &caller)
 	m.Now.Fetch(g, &now)
 	if err := g.Wait(); err != nil {
 		return domain.PolicyVerdict{}, fmt.Errorf("evaluating freeze-window policy: %w", err)
 	}
-	return evaluateFreezeWindow(env, trust, caller, now, m.Config), nil
+	return evaluateFreezeWindow(env, trust, caller, now, freeze), nil
 }
 
 func evaluateFreezeWindow(
@@ -57,9 +51,9 @@ func evaluateFreezeWindow(
 	trust domain.TrustLevel,
 	caller domain.Caller,
 	now time.Time,
-	cfg FreezeWindowConfig,
+	w domain.FreezeWindow,
 ) domain.PolicyVerdict {
-	if env != domain.EnvProd || cfg.Start.IsZero() || now.Before(cfg.Start) || !now.Before(cfg.End) {
+	if env != domain.EnvProd || w.Start.IsZero() || now.Before(w.Start) || !now.Before(w.End) {
 		return domain.PolicyVerdict{Policy: "freeze-window", Passed: true, Reason: "no active prod freeze"}
 	}
 	if trust == domain.TrustMaintainer && caller.Team == "oncall" {
@@ -69,7 +63,7 @@ func evaluateFreezeWindow(
 			Reason: "emergency freeze override granted for oncall maintainer",
 		}
 	}
-	reason := cfg.Reason
+	reason := w.Reason
 	if reason == "" {
 		reason = "production freeze active"
 	}

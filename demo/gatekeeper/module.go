@@ -70,6 +70,7 @@ func ServiceModule() fx.Option {
 		provideCommitRecord(),
 		provideAuthorByEmail(),
 		providePromoteEnv(),
+		provideFreezeWindow(),
 		providePromotionWriter(),
 		provideDryRunHandler(),
 		providePromoteHandler(),

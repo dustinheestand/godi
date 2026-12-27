@@ -8,18 +8,18 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"go.uber.org/fx"
 
+	"github.com/dustinheestand/godi/demo/collab/artifacts"
+	"github.com/dustinheestand/godi/demo/collab/artifacts/artifactstest"
+	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/fakesource"
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi/demo/collab/registry"
-	"github.com/dustinheestand/godi/demo/collab/registry/registrytest"
-	"github.com/dustinheestand/godi/demo/domain"
 )
 
 type artifactRecordController struct {
 	artifactID    domain.ArtifactID
 	artifactIDErr error
-	registry      *registrytest.Controller
+	artifacts     *artifactstest.Controller
 }
 
 func setUpArtifactRecord(t *testing.T, scopeToken ArtifactScope) (
@@ -27,11 +27,11 @@ func setUpArtifactRecord(t *testing.T, scopeToken ArtifactScope) (
 	*artifactRecordController,
 ) {
 	t.Helper()
-	reg, regCtrl := registrytest.New(t)
-	ctrl := &artifactRecordController{registry: regCtrl}
+	artClient, artCtrl := artifactstest.New(t)
+	ctrl := &artifactRecordController{artifacts: artCtrl}
 	sut := buildWithFx[source.Source[ArtifactScope, domain.ArtifactRecord]](t,
 		provideArtifactRecord(),
-		fx.Supply(reg, fakesource.Producing(t, scopeToken, &ctrl.artifactID, &ctrl.artifactIDErr)),
+		fx.Supply(artClient, fakesource.Producing(t, scopeToken, &ctrl.artifactID, &ctrl.artifactIDErr)),
 	)
 	return sut, ctrl
 }
@@ -43,11 +43,12 @@ func TestArtifactRecordSource_looksUpSeededArtifact(t *testing.T) {
 		ID:        "api@v1",
 		Digest:    "sha256:abc",
 		CommitSHA: "deadbeef",
-		Signed:    true,
+		KeyID:     "releng-2026",
+		Signature: "c2ln",
 		CreatedAt: time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC),
 	}
 	ctrl.artifactID = "api@v1"
-	ctrl.registry.SeedArtifact(want)
+	ctrl.artifacts.SeedArtifact(want)
 
 	ctx := scope.Enter(t.Context(), scopeToken)
 	got, err := sut(ctx, scopeToken)
@@ -65,12 +66,12 @@ func TestArtifactRecordSource_notFoundForUnknownArtifact(t *testing.T) {
 	ctrl.artifactID = "missing@v0"
 
 	ctx := scope.Enter(t.Context(), scopeToken)
-	if _, err := sut(ctx, scopeToken); !errors.Is(err, registry.ErrNotFound) {
-		t.Fatalf("got err %v, want registry.ErrNotFound", err)
+	if _, err := sut(ctx, scopeToken); !errors.Is(err, artifacts.ErrNotFound) {
+		t.Fatalf("got err %v, want artifacts.ErrNotFound", err)
 	}
 }
 
-func TestArtifactRecordSource_propagatesArtifactIDErrorWithoutCallingRegistry(t *testing.T) {
+func TestArtifactRecordSource_propagatesArtifactIDErrorWithoutCallingClient(t *testing.T) {
 	scopeToken := ArtifactScope{}
 	sut, ctrl := setUpArtifactRecord(t, scopeToken)
 	boom := errors.New("id source error")
@@ -81,17 +82,17 @@ func TestArtifactRecordSource_propagatesArtifactIDErrorWithoutCallingRegistry(t 
 	if _, err := sut(ctx, scopeToken); !errors.Is(err, boom) {
 		t.Fatalf("got err %v, want %v", err, boom)
 	}
-	if ctrl.registry.ArtifactLookupCount("api@v1") != 0 {
-		t.Fatalf("expected 0 registry calls, got %d", ctrl.registry.ArtifactLookupCount("api@v1"))
+	if ctrl.artifacts.ArtifactLookupCount("api@v1") != 0 {
+		t.Fatalf("expected 0 artifact RPC calls, got %d", ctrl.artifacts.ArtifactLookupCount("api@v1"))
 	}
 }
 
-func TestArtifactRecordSource_propagatesRegistryBackendError(t *testing.T) {
+func TestArtifactRecordSource_propagatesClientBackendError(t *testing.T) {
 	scopeToken := ArtifactScope{}
 	sut, ctrl := setUpArtifactRecord(t, scopeToken)
 	backendErr := errors.New("backend unavailable")
 	ctrl.artifactID = "api@v1"
-	ctrl.registry.FailArtifactLookups(backendErr)
+	ctrl.artifacts.FailArtifactLookups(backendErr)
 
 	ctx := scope.Enter(t.Context(), scopeToken)
 	if _, err := sut(ctx, scopeToken); !errors.Is(err, backendErr) {

@@ -7,18 +7,18 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"go.uber.org/fx"
 
+	"github.com/dustinheestand/godi/demo/collab/directory"
+	"github.com/dustinheestand/godi/demo/collab/directory/directorytest"
+	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/fakesource"
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi/demo/collab/registry"
-	"github.com/dustinheestand/godi/demo/collab/registry/registrytest"
-	"github.com/dustinheestand/godi/demo/domain"
 )
 
 type authorProfileController struct {
 	author    domain.AuthorHandle
 	authorErr error
-	registry  *registrytest.Controller
+	directory *directorytest.Controller
 }
 
 func setUpAuthorProfile(t *testing.T, scopeToken AuthorScope) (
@@ -26,11 +26,11 @@ func setUpAuthorProfile(t *testing.T, scopeToken AuthorScope) (
 	*authorProfileController,
 ) {
 	t.Helper()
-	reg, regCtrl := registrytest.New(t)
-	ctrl := &authorProfileController{registry: regCtrl}
+	dir, dirCtrl := directorytest.New(t)
+	ctrl := &authorProfileController{directory: dirCtrl}
 	sut := buildWithFx[source.Source[AuthorScope, domain.AuthorProfile]](t,
 		provideAuthorProfile(),
-		fx.Supply(reg, fakesource.Producing(t, scopeToken, &ctrl.author, &ctrl.authorErr)),
+		fx.Supply(dir, fakesource.Producing(t, scopeToken, &ctrl.author, &ctrl.authorErr)),
 	)
 	return sut, ctrl
 }
@@ -40,7 +40,7 @@ func TestAuthorProfileSource_looksUpSeededProfile(t *testing.T) {
 	sut, ctrl := setUpAuthorProfile(t, scopeToken)
 	want := domain.AuthorProfile{Handle: "alice", TenureDays: 420, SecurityTrained: true, RecentIncidents: 0}
 	ctrl.author = "alice"
-	ctrl.registry.SeedAuthor(want)
+	ctrl.directory.SeedAuthor(want)
 
 	ctx := scope.Enter(t.Context(), scopeToken)
 	got, err := sut(ctx, scopeToken)
@@ -58,12 +58,12 @@ func TestAuthorProfileSource_notFoundWhenAuthorAbsent(t *testing.T) {
 	ctrl.author = "ghost"
 
 	ctx := scope.Enter(t.Context(), scopeToken)
-	if _, err := sut(ctx, scopeToken); !errors.Is(err, registry.ErrNotFound) {
-		t.Fatalf("got err %v, want registry.ErrNotFound", err)
+	if _, err := sut(ctx, scopeToken); !errors.Is(err, directory.ErrNotFound) {
+		t.Fatalf("got err %v, want directory.ErrNotFound", err)
 	}
 }
 
-func TestAuthorProfileSource_propagatesAuthorSourceErrorWithoutCallingRegistry(t *testing.T) {
+func TestAuthorProfileSource_propagatesAuthorSourceErrorWithoutCallingDirectory(t *testing.T) {
 	scopeToken := opaqueAuthorScope{}
 	sut, ctrl := setUpAuthorProfile(t, scopeToken)
 	boom := errors.New("author source failed")
@@ -74,17 +74,17 @@ func TestAuthorProfileSource_propagatesAuthorSourceErrorWithoutCallingRegistry(t
 	if _, err := sut(ctx, scopeToken); !errors.Is(err, boom) {
 		t.Fatalf("got err %v, want %v", err, boom)
 	}
-	if ctrl.registry.AuthorLookupCount("alice") != 0 {
-		t.Fatalf("expected 0 registry calls on upstream error, got %d", ctrl.registry.AuthorLookupCount("alice"))
+	if ctrl.directory.AuthorLookupCount("alice") != 0 {
+		t.Fatalf("expected 0 directory calls on upstream error, got %d", ctrl.directory.AuthorLookupCount("alice"))
 	}
 }
 
-func TestAuthorProfileSource_propagatesRegistryBackendError(t *testing.T) {
+func TestAuthorProfileSource_propagatesDirectoryBackendError(t *testing.T) {
 	scopeToken := opaqueAuthorScope{}
 	sut, ctrl := setUpAuthorProfile(t, scopeToken)
 	backendErr := errors.New("storage timeout")
 	ctrl.author = "alice"
-	ctrl.registry.FailAuthorLookups(backendErr)
+	ctrl.directory.FailAuthorLookups(backendErr)
 
 	ctx := scope.Enter(t.Context(), scopeToken)
 	if _, err := sut(ctx, scopeToken); !errors.Is(err, backendErr) {

@@ -2,13 +2,15 @@ package gatekeeper
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"go.uber.org/fx"
 
+	"github.com/dustinheestand/godi/demo/collab/keystore"
+	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi/demo/domain"
 )
 
 func provideSignaturePolicy() fx.Option {
@@ -21,6 +23,7 @@ type signaturePluginModule struct {
 	Artifact source.Source[ArtifactScope, domain.ArtifactRecord]
 	Env      source.Source[GateScope, domain.Environment]
 	Trust    source.Source[AuthorScope, domain.TrustLevel]
+	Keystore *keystore.Store
 }
 
 func (m signaturePluginModule) produce(ctx context.Context, s ArtifactScope) (domain.PolicyVerdict, error) {
@@ -36,13 +39,37 @@ func (m signaturePluginModule) produce(ctx context.Context, s ArtifactScope) (do
 	if err := g.Wait(); err != nil {
 		return domain.PolicyVerdict{}, fmt.Errorf("evaluating signature policy: %w", err)
 	}
-	return evaluateSignaturePolicy(art, env, trust), nil
+
+	if art.KeyID != "" && art.Signature != "" {
+		valid, err := m.Keystore.VerifyDigest(ctx, art.KeyID, art.Digest, art.Signature)
+		if err != nil {
+			if errors.Is(err, keystore.ErrUnknownKey) {
+				return domain.PolicyVerdict{
+					Policy: "signature",
+					Passed: false,
+					Reason: fmt.Sprintf("untrusted signing key %q", art.KeyID),
+				}, nil
+			}
+			return domain.PolicyVerdict{}, fmt.Errorf("evaluating signature policy: %w", err)
+		}
+		if !valid {
+			return domain.PolicyVerdict{
+				Policy: "signature",
+				Passed: false,
+				Reason: fmt.Sprintf("invalid ed25519 signature for key %q", art.KeyID),
+			}, nil
+		}
+		return domain.PolicyVerdict{
+			Policy: "signature",
+			Passed: true,
+			Reason: fmt.Sprintf("verified ed25519 signature by key %q", art.KeyID),
+		}, nil
+	}
+
+	return evaluateUnsignedPolicy(env, trust), nil
 }
 
-func evaluateSignaturePolicy(art domain.ArtifactRecord, env domain.Environment, trust domain.TrustLevel) domain.PolicyVerdict {
-	if art.Signed {
-		return domain.PolicyVerdict{Policy: "signature", Passed: true, Reason: "artifact is signed"}
-	}
+func evaluateUnsignedPolicy(env domain.Environment, trust domain.TrustLevel) domain.PolicyVerdict {
 	if env == domain.EnvProd {
 		return domain.PolicyVerdict{Policy: "signature", Passed: false, Reason: "prod requires signed artifacts"}
 	}

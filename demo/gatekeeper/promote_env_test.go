@@ -9,17 +9,20 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/dustinheestand/godi/fakesource"
-	"github.com/dustinheestand/godi/scope"
-	"github.com/dustinheestand/godi/source"
+	"github.com/dustinheestand/godi/demo/collab/artifacts/artifactstest"
 	"github.com/dustinheestand/godi/demo/collab/auth"
 	"github.com/dustinheestand/godi/demo/collab/clock"
 	"github.com/dustinheestand/godi/demo/collab/clock/clocktest"
+	"github.com/dustinheestand/godi/demo/collab/directory"
+	"github.com/dustinheestand/godi/demo/collab/directory/directorytest"
+	"github.com/dustinheestand/godi/demo/collab/gitrepo/gitrepotest"
+	"github.com/dustinheestand/godi/demo/collab/keystore/keystoretest"
 	"github.com/dustinheestand/godi/demo/collab/ledger/ledgertest"
-	"github.com/dustinheestand/godi/demo/collab/registry"
-	"github.com/dustinheestand/godi/demo/collab/registry/registrytest"
 	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/demo/wire"
+	"github.com/dustinheestand/godi/fakesource"
+	"github.com/dustinheestand/godi/scope"
+	"github.com/dustinheestand/godi/source"
 )
 
 type promoteEnvController struct {
@@ -27,7 +30,7 @@ type promoteEnvController struct {
 	requestedEnvErr error
 	ticket          domain.TicketID
 	ticketErr       error
-	registry        *registrytest.Controller
+	directory       *directorytest.Controller
 }
 
 func setUpPromoteEnv(t *testing.T, scopeToken PromoteScope) (
@@ -35,12 +38,12 @@ func setUpPromoteEnv(t *testing.T, scopeToken PromoteScope) (
 	*promoteEnvController,
 ) {
 	t.Helper()
-	reg, regCtrl := registrytest.New(t)
-	ctrl := &promoteEnvController{registry: regCtrl}
+	dir, dirCtrl := directorytest.New(t)
+	ctrl := &promoteEnvController{directory: dirCtrl}
 	sut := buildWithFx[source.Source[PromoteScope, domain.Environment]](t,
 		providePromoteEnv(),
 		fx.Supply(
-			reg,
+			dir,
 			fakesource.Producing(t, scopeToken, &ctrl.requestedEnv, &ctrl.requestedEnvErr),
 			fakesource.Producing(t, scopeToken, &ctrl.ticket, &ctrl.ticketErr),
 		),
@@ -48,7 +51,7 @@ func setUpPromoteEnv(t *testing.T, scopeToken PromoteScope) (
 	return sut, ctrl
 }
 
-func TestPromoteEnvSource_returnsExplicitRequestedEnvWithoutRegistryLookup(t *testing.T) {
+func TestPromoteEnvSource_returnsExplicitRequestedEnvWithoutDirectoryLookup(t *testing.T) {
 	scopeToken := PromoteScope{}
 	sut, ctrl := setUpPromoteEnv(t, scopeToken)
 	ctrl.requestedEnv = RequestedEnv(domain.EnvStaging)
@@ -62,8 +65,8 @@ func TestPromoteEnvSource_returnsExplicitRequestedEnvWithoutRegistryLookup(t *te
 	if diff := cmp.Diff(domain.EnvStaging, got); diff != "" {
 		t.Fatalf("Environment mismatch (-want +got):\n%s", diff)
 	}
-	if ctrl.registry.TicketRouteLookupCount("REL-1") != 0 {
-		t.Fatalf("expected 0 lookups, got %d", ctrl.registry.TicketRouteLookupCount("REL-1"))
+	if ctrl.directory.TicketRouteLookupCount("REL-1") != 0 {
+		t.Fatalf("expected 0 lookups, got %d", ctrl.directory.TicketRouteLookupCount("REL-1"))
 	}
 }
 
@@ -71,7 +74,7 @@ func TestPromoteEnvSource_resolvesEmptyRequestedEnvFromTicketRoute(t *testing.T)
 	scopeToken := PromoteScope{}
 	sut, ctrl := setUpPromoteEnv(t, scopeToken)
 	ctrl.ticket = "REL-99"
-	ctrl.registry.SeedTicketRoute("REL-99", domain.EnvProd)
+	ctrl.directory.SeedTicketRoute("REL-99", domain.EnvProd)
 
 	ctx := scope.Enter(t.Context(), scopeToken)
 	got, err := sut(ctx, scopeToken)
@@ -89,12 +92,12 @@ func TestPromoteEnvSource_notFoundWhenTicketHasNoRoute(t *testing.T) {
 	ctrl.ticket = "REL-MISSING"
 
 	ctx := scope.Enter(t.Context(), scopeToken)
-	if _, err := sut(ctx, scopeToken); !errors.Is(err, registry.ErrNotFound) {
-		t.Fatalf("got err %v, want registry.ErrNotFound", err)
+	if _, err := sut(ctx, scopeToken); !errors.Is(err, directory.ErrNotFound) {
+		t.Fatalf("got err %v, want directory.ErrNotFound", err)
 	}
 }
 
-func TestPromoteEnvSource_propagatesRequestedEnvErrorWithoutCallingRegistry(t *testing.T) {
+func TestPromoteEnvSource_propagatesRequestedEnvErrorWithoutCallingDirectory(t *testing.T) {
 	scopeToken := PromoteScope{}
 	sut, ctrl := setUpPromoteEnv(t, scopeToken)
 	boom := errors.New("requested env err")
@@ -105,12 +108,12 @@ func TestPromoteEnvSource_propagatesRequestedEnvErrorWithoutCallingRegistry(t *t
 	if _, err := sut(ctx, scopeToken); !errors.Is(err, boom) {
 		t.Fatalf("got err %v, want %v", err, boom)
 	}
-	if ctrl.registry.TicketRouteLookupCount("REL-1") != 0 {
-		t.Fatalf("expected 0 lookups on requested env error, got %d", ctrl.registry.TicketRouteLookupCount("REL-1"))
+	if ctrl.directory.TicketRouteLookupCount("REL-1") != 0 {
+		t.Fatalf("expected 0 lookups on requested env error, got %d", ctrl.directory.TicketRouteLookupCount("REL-1"))
 	}
 }
 
-func TestPromoteEnvSource_propagatesTicketSourceErrorWithoutCallingRegistry(t *testing.T) {
+func TestPromoteEnvSource_propagatesTicketSourceErrorWithoutCallingDirectory(t *testing.T) {
 	scopeToken := PromoteScope{}
 	sut, ctrl := setUpPromoteEnv(t, scopeToken)
 	boom := errors.New("ticket err")
@@ -121,17 +124,17 @@ func TestPromoteEnvSource_propagatesTicketSourceErrorWithoutCallingRegistry(t *t
 	if _, err := sut(ctx, scopeToken); !errors.Is(err, boom) {
 		t.Fatalf("got err %v, want %v", err, boom)
 	}
-	if ctrl.registry.TicketRouteLookupCount("REL-1") != 0 {
-		t.Fatalf("expected 0 lookups on ticket error, got %d", ctrl.registry.TicketRouteLookupCount("REL-1"))
+	if ctrl.directory.TicketRouteLookupCount("REL-1") != 0 {
+		t.Fatalf("expected 0 lookups on ticket error, got %d", ctrl.directory.TicketRouteLookupCount("REL-1"))
 	}
 }
 
-func TestPromoteEnvSource_propagatesRegistryBackendError(t *testing.T) {
+func TestPromoteEnvSource_propagatesDirectoryBackendError(t *testing.T) {
 	scopeToken := PromoteScope{}
 	sut, ctrl := setUpPromoteEnv(t, scopeToken)
 	backendErr := errors.New("routing store unavailable")
 	ctrl.ticket = "REL-1"
-	ctrl.registry.FailTicketRouteLookups(backendErr)
+	ctrl.directory.FailTicketRouteLookups(backendErr)
 
 	ctx := scope.Enter(t.Context(), scopeToken)
 	if _, err := sut(ctx, scopeToken); !errors.Is(err, backendErr) {
@@ -141,15 +144,18 @@ func TestPromoteEnvSource_propagatesRegistryBackendError(t *testing.T) {
 
 func TestPromoteEnv_integrationAsyncTicketRoutingAndSingleflight(t *testing.T) {
 	baseTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	reg, regCtrl := registrytest.New(t)
+	artClient, artCtrl := artifactstest.New(t)
+	dirClient, dirCtrl := directorytest.New(t)
+	repoClient, _ := gitrepotest.New(t)
+	ks, ksCtrl := keystoretest.New(t)
 	led, ledCtrl := ledgertest.New(t)
 	clk, _ := clocktest.New(t, baseTime)
-	regCtrl.SetLookupDelay(8 * time.Millisecond)
+	dirCtrl.SetLookupDelay(8 * time.Millisecond)
 
 	var promote *PromoteHandler
 	app := fxtest.New(t,
 		fx.NopLogger,
-		fx.Supply(reg, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
+		fx.Supply(artClient, dirClient, repoClient, ks, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
 		auth.Module(),
 		clock.Module(),
 		ServiceModule(),
@@ -158,15 +164,17 @@ func TestPromoteEnv_integrationAsyncTicketRoutingAndSingleflight(t *testing.T) {
 	app.RequireStart()
 	defer app.RequireStop()
 
-	regCtrl.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
-	regCtrl.SeedTicketRoute("REL-ROUTE-1", domain.EnvProd)
-	artifacts := []domain.ArtifactID{"api@v1", "worker@v1", "web@v1"}
-	for _, id := range artifacts {
+	dirCtrl.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	dirCtrl.SeedTicketRoute("REL-ROUTE-1", domain.EnvProd)
+	artifactsList := []domain.ArtifactID{"api@v1", "worker@v1", "web@v1"}
+	for _, id := range artifactsList {
 		d := "sha256:" + string(id)
-		regCtrl.SeedArtifact(domain.ArtifactRecord{
-			ID: id, Digest: d, CommitSHA: "abc123", Signed: true, CreatedAt: baseTime.Add(-1 * time.Hour),
+		artCtrl.SeedArtifact(domain.ArtifactRecord{
+			ID: id, Digest: d, CommitSHA: "abc123",
+			KeyID: "releng-2026", Signature: ksCtrl.Sign("releng-2026", d),
+			CreatedAt: baseTime.Add(-1 * time.Hour),
 		})
-		regCtrl.SeedVulnReport(d, domain.VulnReport{ArtifactID: id})
+		artCtrl.SeedVulnReport(d, domain.VulnReport{ArtifactID: id})
 	}
 
 	caller := domain.Caller{Subject: "release-bot", Team: "releng"}
@@ -182,7 +190,7 @@ func TestPromoteEnv_integrationAsyncTicketRoutingAndSingleflight(t *testing.T) {
 	wantRoutedReceipt := domain.PromotionReceipt{
 		PromotionID:   "promo-0001",
 		Env:           domain.EnvProd,
-		ArtifactIDs:   artifacts,
+		ArtifactIDs:   artifactsList,
 		PromotedBy:    "alice",
 		ApprovedBy:    caller,
 		TicketID:      "REL-ROUTE-1",
@@ -207,7 +215,7 @@ func TestPromoteEnv_integrationAsyncTicketRoutingAndSingleflight(t *testing.T) {
 	if diff := cmp.Diff(wantRouted, routedGot, ignoreVerdicts); diff != "" {
 		t.Fatalf("routed PromoteResult mismatch (-want +got):\n%s", diff)
 	}
-	if got := regCtrl.TicketRouteLookupCount("REL-ROUTE-1"); got != 1 {
+	if got := dirCtrl.TicketRouteLookupCount("REL-ROUTE-1"); got != 1 {
 		t.Fatalf("expected 1 singleflight ticket-route lookup across all plugins, got %d", got)
 	}
 
@@ -244,7 +252,7 @@ func TestPromoteEnv_integrationAsyncTicketRoutingAndSingleflight(t *testing.T) {
 	if diff := cmp.Diff(wantExplicit, explicitGot, ignoreVerdicts); diff != "" {
 		t.Fatalf("explicit PromoteResult mismatch (-want +got):\n%s", diff)
 	}
-	if got := regCtrl.TicketRouteLookupCount("REL-EXPLICIT"); got != 0 {
+	if got := dirCtrl.TicketRouteLookupCount("REL-EXPLICIT"); got != 0 {
 		t.Fatalf("expected 0 ticket-route lookups when Destination.Env is set, got %d", got)
 	}
 	if diff := cmp.Diff([]domain.PromotionReceipt{wantRoutedReceipt, wantExplicitReceipt}, ledCtrl.RecordedPromotions()); diff != "" {

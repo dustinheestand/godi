@@ -6,10 +6,10 @@ import (
 
 	"go.uber.org/fx"
 
+	"github.com/dustinheestand/godi/demo/collab/artifacts"
+	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi/demo/collab/registry"
-	"github.com/dustinheestand/godi/demo/domain"
 )
 
 func provideVulnReport() fx.Option {
@@ -19,8 +19,8 @@ func provideVulnReport() fx.Option {
 type vulnReportModule struct {
 	fx.In
 
-	Artifact source.Source[ArtifactScope, domain.ArtifactRecord]
-	Registry *registry.Registry
+	Artifact  source.Source[ArtifactScope, domain.ArtifactRecord]
+	Artifacts *artifacts.Client
 }
 
 func (m vulnReportModule) produce(ctx context.Context, s ArtifactScope) (domain.VulnReport, error) {
@@ -28,7 +28,7 @@ func (m vulnReportModule) produce(ctx context.Context, s ArtifactScope) (domain.
 	if err != nil {
 		return domain.VulnReport{}, fmt.Errorf("producing vulnReport: %w", err)
 	}
-	rep, err := m.Registry.LookupVulnReport(ctx, art.Digest)
+	rep, err := m.Artifacts.LookupVulnReport(ctx, art.Digest)
 	if err != nil {
 		return domain.VulnReport{}, fmt.Errorf("producing vulnReport for digest %q: %w", art.Digest, err)
 	}

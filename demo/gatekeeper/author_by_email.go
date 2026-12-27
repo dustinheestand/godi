@@ -6,11 +6,11 @@ import (
 
 	"go.uber.org/fx"
 
+	"github.com/dustinheestand/godi/demo/collab/directory"
+	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/fxscope"
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi/demo/collab/registry"
-	"github.com/dustinheestand/godi/demo/domain"
 )
 
 func provideAuthorByEmail() fx.Option {
@@ -20,8 +20,8 @@ func provideAuthorByEmail() fx.Option {
 type authorByEmailModule struct {
 	fx.In
 
-	Commit   source.Source[CommitPromoteScope, domain.CommitRecord]
-	Registry *registry.Registry
+	Commit    source.Source[CommitPromoteScope, domain.CommitRecord]
+	Directory *directory.Client
 }
 
 func (m authorByEmailModule) produce(ctx context.Context, s CommitPromoteScope) (domain.AuthorHandle, error) {
@@ -29,7 +29,7 @@ func (m authorByEmailModule) produce(ctx context.Context, s CommitPromoteScope) 
 	if err != nil {
 		return "", fmt.Errorf("producing authorByEmail: %w", err)
 	}
-	handle, err := m.Registry.LookupAuthorByEmail(ctx, rec.AuthorEmail)
+	handle, err := m.Directory.LookupAuthorByEmail(ctx, rec.AuthorEmail)
 	if err != nil {
 		return "", fmt.Errorf("producing authorByEmail for %q: %w", rec.AuthorEmail, err)
 	}

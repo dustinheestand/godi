@@ -14,11 +14,15 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
+	"github.com/dustinheestand/godi/demo/collab/artifacts/artifactstest"
 	"github.com/dustinheestand/godi/demo/collab/auth"
 	"github.com/dustinheestand/godi/demo/collab/clock"
 	"github.com/dustinheestand/godi/demo/collab/clock/clocktest"
+	"github.com/dustinheestand/godi/demo/collab/directory/directorytest"
+	"github.com/dustinheestand/godi/demo/collab/gitrepo/gitrepotest"
+	"github.com/dustinheestand/godi/demo/collab/keystore/keystoretest"
 	"github.com/dustinheestand/godi/demo/collab/ledger/ledgertest"
-	"github.com/dustinheestand/godi/demo/collab/registry/registrytest"
+	"github.com/dustinheestand/godi/demo/collab/policyfile/policyfiletest"
 	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/demo/wire"
 	"github.com/dustinheestand/godi/fxscope"
@@ -65,14 +69,18 @@ func doJSONRequest(t *testing.T, h http.Handler, path, body string, headers map[
 
 func TestIntegration_FlatFxReplaceAndMultiInstancePlugins(t *testing.T) {
 	baseTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	reg, regCtrl := registrytest.New(t)
+	artClient, artCtrl := artifactstest.New(t)
+	dirClient, dirCtrl := directorytest.New(t)
+	repoClient, _ := gitrepotest.New(t)
+	ks, ksCtrl := keystoretest.New(t)
+	pf, _ := policyfiletest.New(t)
 	led, ledCtrl := ledgertest.New(t)
 	clk, _ := clocktest.New(t, baseTime)
 
 	var handler http.Handler
 	app := fxtest.New(t,
 		fx.NopLogger,
-		fx.Supply(reg, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
+		fx.Supply(artClient, dirClient, repoClient, ks, pf, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
 		auth.Module(),
 		clock.Module(),
 		ServiceModule(),
@@ -83,14 +91,15 @@ func TestIntegration_FlatFxReplaceAndMultiInstancePlugins(t *testing.T) {
 	app.RequireStart()
 	defer app.RequireStop()
 
-	regCtrl.SeedArtifact(domain.ArtifactRecord{
+	artCtrl.SeedArtifact(domain.ArtifactRecord{
 		ID:        "api@v2",
 		Digest:    "sha256:aaa",
 		CommitSHA: "abc1234",
-		Signed:    true,
+		KeyID:     "releng-2026",
+		Signature: ksCtrl.Sign("releng-2026", "sha256:aaa"),
 		CreatedAt: baseTime.Add(-1 * time.Hour),
 	})
-	regCtrl.SeedVulnReport("sha256:aaa", domain.VulnReport{ArtifactID: "api@v2", High: 1})
+	artCtrl.SeedVulnReport("sha256:aaa", domain.VulnReport{ArtifactID: "api@v2", High: 1})
 
 	headers := map[string]string{
 		auth.HeaderCallerSubject: "release-bot",
@@ -133,22 +142,23 @@ func TestIntegration_FlatFxReplaceAndMultiInstancePlugins(t *testing.T) {
 	if diff := cmp.Diff(want, got, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
 	}
-	if regCtrl.AuthorLookupCount("alice") != 0 {
-		t.Fatalf("expected 0 author lookups when AuthorRiskScore overridden, got %d", regCtrl.AuthorLookupCount("alice"))
+	if dirCtrl.AuthorLookupCount("alice") != 0 {
+		t.Fatalf("expected 0 author lookups when AuthorRiskScore overridden, got %d", dirCtrl.AuthorLookupCount("alice"))
 	}
 	if diff := cmp.Diff([]domain.PromotionReceipt{wantReceipt}, ledCtrl.RecordedPromotions()); diff != "" {
 		t.Fatalf("RecordedPromotions mismatch (-want +got):\n%s", diff)
 	}
 
 	// Verify both instances of multi-instance ProvideRegexPolicy fire independently.
-	regCtrl.SeedArtifact(domain.ArtifactRecord{
+	artCtrl.SeedArtifact(domain.ArtifactRecord{
 		ID:        "api@v3-dev",
 		Digest:    "sha256:wip",
 		CommitSHA: "wip-999",
-		Signed:    true,
+		KeyID:     "releng-2026",
+		Signature: ksCtrl.Sign("releng-2026", "sha256:wip"),
 		CreatedAt: baseTime.Add(-1 * time.Hour),
 	})
-	regCtrl.SeedVulnReport("sha256:wip", domain.VulnReport{ArtifactID: "api@v3-dev"})
+	artCtrl.SeedVulnReport("sha256:wip", domain.VulnReport{ArtifactID: "api@v3-dev"})
 
 	wipRec := doJSONRequest(t, handler, "/v1/releases/REL-502/promote",
 		`{"release":{"initiator":"alice","bundle":{"refs":["api@v3-dev"]}},"destination":{"env":"prod"}}`,
@@ -182,15 +192,21 @@ func TestIntegration_FlatFxReplaceAndMultiInstancePlugins(t *testing.T) {
 
 func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(t *testing.T) {
 	baseTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	reg, regCtrl := registrytest.New(t)
+	artClient, artCtrl := artifactstest.New(t)
+	dirClient, dirCtrl := directorytest.New(t)
+	repoClient, repoCtrl := gitrepotest.New(t)
+	ks, ksCtrl := keystoretest.New(t)
+	pf, pfCtrl := policyfiletest.New(t)
 	led, ledCtrl := ledgertest.New(t)
 	clk, _ := clocktest.New(t, baseTime)
-	regCtrl.SetLookupDelay(8 * time.Millisecond)
+	artCtrl.SetLookupDelay(8 * time.Millisecond)
+	dirCtrl.SetLookupDelay(8 * time.Millisecond)
+	repoCtrl.SetLookupDelay(8 * time.Millisecond)
 
 	var handler http.Handler
 	app := fxtest.New(t,
 		fx.NopLogger,
-		fx.Supply(reg, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
+		fx.Supply(artClient, dirClient, repoClient, ks, pf, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
 		auth.Module(),
 		clock.Module(),
 		ServiceModule(),
@@ -199,20 +215,21 @@ func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(t *testing.T) {
 	app.RequireStart()
 	defer app.RequireStop()
 
-	regCtrl.SeedCommit(domain.CommitRecord{SHA: "cafe123", AuthorEmail: "alice@example.com"})
-	regCtrl.SeedEmail("alice@example.com", "alice")
-	regCtrl.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
-	artifacts := []domain.ArtifactID{"api@v1", "worker@v1", "web@v1"}
-	for _, id := range artifacts {
+	repoCtrl.SeedCommit(domain.CommitRecord{SHA: "cafe123", AuthorEmail: "alice@example.com"})
+	dirCtrl.SeedEmail("alice@example.com", "alice")
+	dirCtrl.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	artifactsList := []domain.ArtifactID{"api@v1", "worker@v1", "web@v1"}
+	for _, id := range artifactsList {
 		digest := "sha256:" + string(id)
-		regCtrl.SeedArtifact(domain.ArtifactRecord{
+		artCtrl.SeedArtifact(domain.ArtifactRecord{
 			ID:        id,
 			Digest:    digest,
 			CommitSHA: "cafe123",
-			Signed:    true,
+			KeyID:     "releng-2026",
+			Signature: ksCtrl.Sign("releng-2026", digest),
 			CreatedAt: baseTime.Add(-2 * time.Hour),
 		})
-		regCtrl.SeedVulnReport(digest, domain.VulnReport{ArtifactID: id, High: 1})
+		artCtrl.SeedVulnReport(digest, domain.VulnReport{ArtifactID: id, High: 1})
 	}
 
 	caller := domain.Caller{Subject: "git-webhook", Team: "ci", IsBot: true}
@@ -235,7 +252,7 @@ func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(t *testing.T) {
 	wantReceipt := domain.PromotionReceipt{
 		PromotionID:   "promo-0001",
 		Env:           domain.EnvProd,
-		ArtifactIDs:   artifacts,
+		ArtifactIDs:   artifactsList,
 		PromotedBy:    "alice",
 		ApprovedBy:    caller,
 		TicketID:      "CI-77",
@@ -257,14 +274,17 @@ func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(t *testing.T) {
 	if diff := cmp.Diff(want, got, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
 	}
-	if regCtrl.CommitLookupCount("cafe123") != 1 {
-		t.Fatalf("expected 1 commit lookup, got %d", regCtrl.CommitLookupCount("cafe123"))
+	if repoCtrl.CommitLookupCount("cafe123") != 1 {
+		t.Fatalf("expected 1 git commit lookup, got %d", repoCtrl.CommitLookupCount("cafe123"))
 	}
-	if regCtrl.EmailLookupCount("alice@example.com") != 1 {
-		t.Fatalf("expected 1 email lookup, got %d", regCtrl.EmailLookupCount("alice@example.com"))
+	if dirCtrl.EmailLookupCount("alice@example.com") != 1 {
+		t.Fatalf("expected 1 directory email lookup, got %d", dirCtrl.EmailLookupCount("alice@example.com"))
 	}
-	if regCtrl.AuthorLookupCount("alice") != 1 {
-		t.Fatalf("expected 1 author lookup, got %d", regCtrl.AuthorLookupCount("alice"))
+	if dirCtrl.AuthorLookupCount("alice") != 1 {
+		t.Fatalf("expected 1 directory author lookup, got %d", dirCtrl.AuthorLookupCount("alice"))
+	}
+	if pfCtrl.ReadCount() != 1 {
+		t.Fatalf("expected 1 freeze.json read across 3 artifacts, got %d", pfCtrl.ReadCount())
 	}
 	if diff := cmp.Diff([]domain.PromotionReceipt{wantReceipt}, ledCtrl.RecordedPromotions()); diff != "" {
 		t.Fatalf("RecordedPromotions mismatch (-want +got):\n%s", diff)
@@ -273,14 +293,17 @@ func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(t *testing.T) {
 
 func TestIntegration_CommitPromoteAsyncTreeIsLazy(t *testing.T) {
 	baseTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	reg, regCtrl := registrytest.New(t)
+	artClient, artCtrl := artifactstest.New(t)
+	dirClient, dirCtrl := directorytest.New(t)
+	repoClient, _ := gitrepotest.New(t)
+	ks, ksCtrl := keystoretest.New(t)
 	led, _ := ledgertest.New(t)
 	clk, _ := clocktest.New(t, baseTime)
 
 	var handler http.Handler
 	app := fxtest.New(t,
 		fx.NopLogger,
-		fx.Supply(reg, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
+		fx.Supply(artClient, dirClient, repoClient, ks, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
 		auth.Module(),
 		clock.Module(),
 		ServiceModule(),
@@ -290,19 +313,19 @@ func TestIntegration_CommitPromoteAsyncTreeIsLazy(t *testing.T) {
 	app.RequireStart()
 	defer app.RequireStop()
 
-	regCtrl.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
-	regCtrl.SeedArtifact(domain.ArtifactRecord{
+	dirCtrl.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	artCtrl.SeedArtifact(domain.ArtifactRecord{
 		ID:        "api@v1",
 		Digest:    "sha256:api@v1",
 		CommitSHA: "deadbeef",
-		Signed:    true,
+		KeyID:     "releng-2026",
+		Signature: ksCtrl.Sign("releng-2026", "sha256:api@v1"),
 		CreatedAt: baseTime.Add(-1 * time.Hour),
 	})
-	regCtrl.SeedVulnReport("sha256:api@v1", domain.VulnReport{ArtifactID: "api@v1"})
+	artCtrl.SeedVulnReport("sha256:api@v1", domain.VulnReport{ArtifactID: "api@v1"})
 
-	// Notice head_commit is missing entirely from the webhook JSON—because
-	// AuthorHandle is overridden at AuthorScope, neither commitPromoteSHA nor
-	// commitRecord ever runs.
+	// head_commit is omitted entirely—because AuthorHandle is overridden at
+	// AuthorScope, neither commitPromoteSHA nor gitrepo ever executes.
 	rec := doJSONRequest(t, handler, "/webhooks/git-tag",
 		`{"ref":"refs/tags/prod/v1.0.0","artifacts":["api@v1"]}`,
 		map[string]string{
@@ -375,10 +398,13 @@ func (rollbackArtifactsModule) produce(_ context.Context, s rollbackScope) ([]do
 
 func TestIntegration_MultipleRPCsAndZeroRewiringExtension(t *testing.T) {
 	baseTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	reg, regCtrl := registrytest.New(t)
+	artClient, artCtrl := artifactstest.New(t)
+	dirClient, dirCtrl := directorytest.New(t)
+	repoClient, _ := gitrepotest.New(t)
+	ks, ksCtrl := keystoretest.New(t)
 	led, ledCtrl := ledgertest.New(t)
 	clk, _ := clocktest.New(t, baseTime)
-	regCtrl.SetLookupDelay(8 * time.Millisecond)
+	artCtrl.SetLookupDelay(8 * time.Millisecond)
 
 	var (
 		handler  http.Handler
@@ -386,7 +412,7 @@ func TestIntegration_MultipleRPCsAndZeroRewiringExtension(t *testing.T) {
 	)
 	app := fxtest.New(t,
 		fx.NopLogger,
-		fx.Supply(reg, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
+		fx.Supply(artClient, dirClient, repoClient, ks, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
 		auth.Module(),
 		clock.Module(),
 		ServiceModule(),
@@ -398,18 +424,19 @@ func TestIntegration_MultipleRPCsAndZeroRewiringExtension(t *testing.T) {
 	app.RequireStart()
 	defer app.RequireStop()
 
-	regCtrl.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
-	artifacts := []domain.ArtifactID{"api@v1", "worker@v1", "web@v1"}
-	for _, id := range artifacts {
+	dirCtrl.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	artifactsList := []domain.ArtifactID{"api@v1", "worker@v1", "web@v1"}
+	for _, id := range artifactsList {
 		digest := "sha256:" + string(id)
-		regCtrl.SeedArtifact(domain.ArtifactRecord{
+		artCtrl.SeedArtifact(domain.ArtifactRecord{
 			ID:        id,
 			Digest:    digest,
 			CommitSHA: "abc1234",
-			Signed:    true,
+			KeyID:     "releng-2026",
+			Signature: ksCtrl.Sign("releng-2026", digest),
 			CreatedAt: baseTime.Add(-2 * time.Hour),
 		})
-		regCtrl.SeedVulnReport(digest, domain.VulnReport{ArtifactID: id})
+		artCtrl.SeedVulnReport(digest, domain.VulnReport{ArtifactID: id})
 	}
 
 	caller := domain.Caller{Subject: "ci-runner", Team: "platform", IsBot: true}
@@ -461,7 +488,7 @@ func TestIntegration_MultipleRPCsAndZeroRewiringExtension(t *testing.T) {
 	wantReceipt := domain.PromotionReceipt{
 		PromotionID:   "promo-0001",
 		Env:           domain.EnvProd,
-		ArtifactIDs:   artifacts,
+		ArtifactIDs:   artifactsList,
 		PromotedBy:    "alice",
 		ApprovedBy:    caller,
 		TicketID:      "REL-601",
@@ -496,10 +523,10 @@ func TestIntegration_MultipleRPCsAndZeroRewiringExtension(t *testing.T) {
 		t.Fatalf("rollback GateDecision mismatch (-want +got):\n%s", diff)
 	}
 
-	if got := regCtrl.AuthorLookupCount("alice"); got != 3 {
+	if got := dirCtrl.AuthorLookupCount("alice"); got != 3 {
 		t.Fatalf("expected 3 author lookups (1 per RPC), got %d", got)
 	}
-	if got := regCtrl.ArtifactLookupCount("api@v1"); got != 3 {
+	if got := artCtrl.ArtifactLookupCount("api@v1"); got != 3 {
 		t.Fatalf("api@v1: expected 3 lookups, got %d", got)
 	}
 
@@ -517,14 +544,17 @@ func TestIntegration_MultipleRPCsAndZeroRewiringExtension(t *testing.T) {
 
 func TestIntegration_InboundIOFailureModesMapToHTTPStatus(t *testing.T) {
 	baseTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	reg, regCtrl := registrytest.New(t)
+	artClient, artCtrl := artifactstest.New(t)
+	dirClient, dirCtrl := directorytest.New(t)
+	repoClient, repoCtrl := gitrepotest.New(t)
+	ks, ksCtrl := keystoretest.New(t)
 	led, ledCtrl := ledgertest.New(t)
 	clk, _ := clocktest.New(t, baseTime)
 
 	var handler http.Handler
 	app := fxtest.New(t,
 		fx.NopLogger,
-		fx.Supply(reg, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
+		fx.Supply(artClient, dirClient, repoClient, ks, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
 		auth.Module(),
 		clock.Module(),
 		ServiceModule(),
@@ -533,13 +563,15 @@ func TestIntegration_InboundIOFailureModesMapToHTTPStatus(t *testing.T) {
 	app.RequireStart()
 	defer app.RequireStop()
 
-	regCtrl.SeedCommit(domain.CommitRecord{SHA: "deadbeef", AuthorEmail: "alice@example.com"})
-	regCtrl.SeedEmail("alice@example.com", "alice")
-	regCtrl.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
-	regCtrl.SeedArtifact(domain.ArtifactRecord{
-		ID: "api@v1", Digest: "sha256:api@v1", CommitSHA: "deadbeef", Signed: true, CreatedAt: baseTime.Add(-1 * time.Hour),
+	repoCtrl.SeedCommit(domain.CommitRecord{SHA: "deadbeef", AuthorEmail: "alice@example.com"})
+	dirCtrl.SeedEmail("alice@example.com", "alice")
+	dirCtrl.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	artCtrl.SeedArtifact(domain.ArtifactRecord{
+		ID: "api@v1", Digest: "sha256:api@v1", CommitSHA: "deadbeef",
+		KeyID: "releng-2026", Signature: ksCtrl.Sign("releng-2026", "sha256:api@v1"),
+		CreatedAt: baseTime.Add(-1 * time.Hour),
 	})
-	regCtrl.SeedVulnReport("sha256:api@v1", domain.VulnReport{ArtifactID: "api@v1"})
+	artCtrl.SeedVulnReport("sha256:api@v1", domain.VulnReport{ArtifactID: "api@v1"})
 
 	authed := map[string]string{
 		auth.HeaderCallerSubject: "ci-runner",
@@ -607,6 +639,14 @@ func TestIntegration_InboundIOFailureModesMapToHTTPStatus(t *testing.T) {
 			path:       "/v1/dry-run",
 			body:       `{"change":{"author":"alice","artifacts":["missing@v1"]},"target_track":"prod"}`,
 			headers:    authed,
+			wantStatus: http.StatusNotFound,
+			wantSubstr: "not found",
+		},
+		{
+			name:       "unknown git commit returns 404",
+			path:       "/webhooks/git-tag",
+			body:       `{"ref":"refs/tags/prod/v1.0.0","head_commit":{"id":"0000000"},"artifacts":["api@v1"]}`,
+			headers:    map[string]string{auth.HeaderCallerSubject: "git-webhook", HeaderWebhookDelivery: "CI-2"},
 			wantStatus: http.StatusNotFound,
 			wantSubstr: "not found",
 		},

@@ -14,6 +14,10 @@ import (
 // (mapped to HTTP 400 Bad Request at the transport boundary).
 var ErrInvalidRequest = errors.New("invalid request")
 
+// ErrNotFound marks a missing upstream resource across outbound collaborators
+// (mapped to HTTP 404 Not Found at the transport boundary).
+var ErrNotFound = errors.New("not found")
+
 type ArtifactID string
 type AuthorHandle string
 type Environment string
@@ -38,6 +42,14 @@ func ParseEnvironment(raw string) (Environment, error) {
 	default:
 		return "", fmt.Errorf("%w: invalid environment %q (want dev, staging, or prod)", ErrInvalidRequest, raw)
 	}
+}
+
+// FreezeWindow represents a deployment freeze window loaded from operational
+// policy configuration. A zero Start or End means no freeze is active.
+type FreezeWindow struct {
+	Start  time.Time
+	End    time.Time
+	Reason string
 }
 
 // Caller represents ambient authenticated identity attached to an incoming request.
@@ -85,16 +97,19 @@ func (t TrustLevel) String() string {
 }
 
 // ArtifactRecord holds immutable build provenance for a release artifact.
+// KeyID and Signature hold the signing key identifier and base64-encoded
+// Ed25519 signature over Digest (empty when unsigned).
 type ArtifactRecord struct {
 	ID        ArtifactID
 	Digest    string
 	CommitSHA CommitSHA
 	BuiltBy   AuthorHandle
-	Signed    bool
+	KeyID     string
+	Signature string
 	CreatedAt time.Time
 }
 
-// CommitRecord holds metadata resolved asynchronously from a commit SHA.
+// CommitRecord holds metadata resolved from a git commit SHA.
 type CommitRecord struct {
 	SHA         CommitSHA
 	AuthorEmail string

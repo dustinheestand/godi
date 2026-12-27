@@ -9,16 +9,20 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/dustinheestand/godi/fakesource"
-	"github.com/dustinheestand/godi/scope"
-	"github.com/dustinheestand/godi/source"
+	"github.com/dustinheestand/godi/demo/collab/artifacts/artifactstest"
 	"github.com/dustinheestand/godi/demo/collab/auth"
 	"github.com/dustinheestand/godi/demo/collab/clock"
 	"github.com/dustinheestand/godi/demo/collab/clock/clocktest"
+	"github.com/dustinheestand/godi/demo/collab/directory/directorytest"
+	"github.com/dustinheestand/godi/demo/collab/gitrepo/gitrepotest"
+	"github.com/dustinheestand/godi/demo/collab/keystore/keystoretest"
 	"github.com/dustinheestand/godi/demo/collab/ledger/ledgertest"
-	"github.com/dustinheestand/godi/demo/collab/registry/registrytest"
+	"github.com/dustinheestand/godi/demo/collab/policyfile/policyfiletest"
 	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/demo/wire"
+	"github.com/dustinheestand/godi/fakesource"
+	"github.com/dustinheestand/godi/scope"
+	"github.com/dustinheestand/godi/source"
 )
 
 type freezePolicyController struct {
@@ -26,69 +30,51 @@ type freezePolicyController struct {
 	envErr    error
 	trust     domain.TrustLevel
 	trustErr  error
+	freeze    domain.FreezeWindow
+	freezeErr error
 	caller    domain.Caller
 	callerErr error
 	now       time.Time
 	nowErr    error
 }
 
-func setUpFreezePolicy(t *testing.T, scopeToken ArtifactScope, extraOpts ...fx.Option) (
+func setUpFreezePolicy(t *testing.T, scopeToken ArtifactScope) (
 	source.Source[ArtifactScope, domain.PolicyVerdict],
 	*freezePolicyController,
 ) {
 	t.Helper()
 	ctrl := &freezePolicyController{}
-	opts := []fx.Option{
+	sut := buildPolicyWithFx(t,
 		provideFreezeWindowPolicy(),
 		fx.Supply(
 			fakesource.Producing[GateScope](t, scopeToken.Parent, &ctrl.env, &ctrl.envErr),
 			fakesource.Producing[AuthorScope](t, scopeToken.Parent, &ctrl.trust, &ctrl.trustErr),
+			fakesource.Producing[GateScope](t, scopeToken.Parent, &ctrl.freeze, &ctrl.freezeErr),
 			fakesource.Ambient(t, &ctrl.caller, &ctrl.callerErr),
 			fakesource.Ambient(t, &ctrl.now, &ctrl.nowErr),
 		),
-	}
-	opts = append(opts, extraOpts...)
-	sut := buildPolicyWithFx(t, opts...)
+	)
 	return sut, ctrl
 }
 
-func TestFreezeWindowPolicy_configOmittedFromFx(t *testing.T) {
-	scopeToken := ArtifactScope{Parent: opaqueGateScope{}}
-	sut, ctrl := setUpFreezePolicy(t, scopeToken)
-	ctrl.env = domain.EnvProd
-	ctrl.now = time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	ctrl.trust = domain.TrustStandard
-	ctrl.caller = domain.Caller{Subject: "bot", Team: "eng"}
-
-	ctx := scope.Enter(t.Context(), scopeToken)
-	got, err := sut(ctx, scopeToken)
-	if err != nil {
-		t.Fatalf("sut: %v", err)
-	}
-	want := domain.PolicyVerdict{Policy: "freeze-window", Passed: true, Reason: "no active prod freeze"}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Fatalf("PolicyVerdict mismatch (-want +got):\n%s", diff)
-	}
-}
-
-func TestFreezeWindowPolicy_configDefaults(t *testing.T) {
+func TestFreezeWindowPolicy_windowDefaults(t *testing.T) {
 	scopeToken := ArtifactScope{Parent: opaqueGateScope{}}
 	start := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
 	end := start.Add(6 * time.Hour)
 
 	cases := []struct {
-		name string
-		cfg  FreezeWindowConfig
-		want domain.PolicyVerdict
+		name   string
+		window domain.FreezeWindow
+		want   domain.PolicyVerdict
 	}{
 		{
-			name: "zero-valued config disables freeze",
-			cfg:  FreezeWindowConfig{},
-			want: domain.PolicyVerdict{Policy: "freeze-window", Passed: true, Reason: "no active prod freeze"},
+			name:   "zero-valued window disables freeze",
+			window: domain.FreezeWindow{},
+			want:   domain.PolicyVerdict{Policy: "freeze-window", Passed: true, Reason: "no active prod freeze"},
 		},
 		{
-			name: "empty reason falls back to default message",
-			cfg:  FreezeWindowConfig{Start: start, End: end},
+			name:   "empty reason falls back to default message",
+			window: domain.FreezeWindow{Start: start, End: end},
 			want: domain.PolicyVerdict{
 				Policy: "freeze-window",
 				Passed: false,
@@ -99,8 +85,9 @@ func TestFreezeWindowPolicy_configDefaults(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sut, ctrl := setUpFreezePolicy(t, scopeToken, fx.Supply(tc.cfg))
+			sut, ctrl := setUpFreezePolicy(t, scopeToken)
 			ctrl.env = domain.EnvProd
+			ctrl.freeze = tc.window
 			ctrl.now = start.Add(time.Hour)
 			ctrl.trust = domain.TrustStandard
 			ctrl.caller = domain.Caller{Subject: "bot", Team: "eng"}
@@ -121,7 +108,7 @@ func TestFreezeWindowPolicy_timeWindowAndEnvironment(t *testing.T) {
 	scopeToken := ArtifactScope{Parent: opaqueGateScope{}}
 	start := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
 	end := start.Add(6 * time.Hour)
-	cfg := FreezeWindowConfig{Start: start, End: end, Reason: "holiday freeze"}
+	window := domain.FreezeWindow{Start: start, End: end, Reason: "holiday freeze"}
 
 	cases := []struct {
 		name string
@@ -171,8 +158,9 @@ func TestFreezeWindowPolicy_timeWindowAndEnvironment(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sut, ctrl := setUpFreezePolicy(t, scopeToken, fx.Supply(cfg))
+			sut, ctrl := setUpFreezePolicy(t, scopeToken)
 			ctrl.env = tc.env
+			ctrl.freeze = window
 			ctrl.now = tc.now
 			ctrl.trust = domain.TrustStandard
 			ctrl.caller = domain.Caller{Subject: "bot", Team: "platform"}
@@ -193,7 +181,7 @@ func TestFreezeWindowPolicy_overrideRequiresMaintainerAndOncall(t *testing.T) {
 	scopeToken := ArtifactScope{Parent: opaqueGateScope{}}
 	start := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
 	end := start.Add(6 * time.Hour)
-	cfg := FreezeWindowConfig{Start: start, End: end, Reason: "holiday freeze"}
+	window := domain.FreezeWindow{Start: start, End: end, Reason: "holiday freeze"}
 
 	cases := []struct {
 		name  string
@@ -235,8 +223,9 @@ func TestFreezeWindowPolicy_overrideRequiresMaintainerAndOncall(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sut, ctrl := setUpFreezePolicy(t, scopeToken, fx.Supply(cfg))
+			sut, ctrl := setUpFreezePolicy(t, scopeToken)
 			ctrl.env = domain.EnvProd
+			ctrl.freeze = window
 			ctrl.now = start.Add(time.Hour)
 			ctrl.trust = tc.trust
 			ctrl.caller = domain.Caller{Subject: "bot", Team: tc.team}
@@ -255,29 +244,30 @@ func TestFreezeWindowPolicy_overrideRequiresMaintainerAndOncall(t *testing.T) {
 
 func TestFreezeWindowPolicy_propagatesUpstreamErrors(t *testing.T) {
 	scopeToken := ArtifactScope{Parent: opaqueGateScope{}}
-	start := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
-	cfg := FreezeWindowConfig{Start: start, End: start.Add(6 * time.Hour), Reason: "holiday freeze"}
 	boom := errors.New("boom")
 
 	cases := []struct {
 		name      string
 		envErr    error
 		trustErr  error
+		freezeErr error
 		callerErr error
 		nowErr    error
 		wantErr   error
 	}{
 		{name: "env", envErr: boom, wantErr: boom},
 		{name: "trust", trustErr: boom, wantErr: boom},
+		{name: "freeze", freezeErr: boom, wantErr: boom},
 		{name: "caller", callerErr: boom, wantErr: boom},
 		{name: "now", nowErr: boom, wantErr: boom},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sut, ctrl := setUpFreezePolicy(t, scopeToken, fx.Supply(cfg))
+			sut, ctrl := setUpFreezePolicy(t, scopeToken)
 			ctrl.envErr = tc.envErr
 			ctrl.trustErr = tc.trustErr
+			ctrl.freezeErr = tc.freezeErr
 			ctrl.callerErr = tc.callerErr
 			ctrl.nowErr = tc.nowErr
 
@@ -289,24 +279,26 @@ func TestFreezeWindowPolicy_propagatesUpstreamErrors(t *testing.T) {
 	}
 }
 
-func TestFreezeWindowPolicy_integrationBlocksProdPromotion(t *testing.T) {
+func TestFreezeWindowPolicy_integrationReadsLivePolicyFileOncePerRequest(t *testing.T) {
 	baseTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	reg, regCtrl := registrytest.New(t)
+	artClient, artCtrl := artifactstest.New(t)
+	dirClient, _ := directorytest.New(t)
+	repoClient, _ := gitrepotest.New(t)
+	ks, ksCtrl := keystoretest.New(t)
+	pf, pfCtrl := policyfiletest.New(t)
 	led, ledCtrl := ledgertest.New(t)
 	clk, _ := clocktest.New(t, baseTime)
+
+	pfCtrl.SetFreezeWindow(domain.FreezeWindow{
+		Start:  baseTime.Add(-1 * time.Hour),
+		End:    baseTime.Add(4 * time.Hour),
+		Reason: "Black Friday freeze",
+	})
 
 	var promote *PromoteHandler
 	app := fxtest.New(t,
 		fx.NopLogger,
-		fx.Supply(
-			reg, led, clk,
-			FreshnessConfig{MaxProdAge: 24 * time.Hour},
-			FreezeWindowConfig{
-				Start:  baseTime.Add(-1 * time.Hour),
-				End:    baseTime.Add(4 * time.Hour),
-				Reason: "Black Friday freeze",
-			},
-		),
+		fx.Supply(artClient, dirClient, repoClient, ks, pf, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
 		auth.Module(),
 		clock.Module(),
 		ServiceModule(),
@@ -316,10 +308,12 @@ func TestFreezeWindowPolicy_integrationBlocksProdPromotion(t *testing.T) {
 	app.RequireStart()
 	defer app.RequireStop()
 
-	regCtrl.SeedArtifact(domain.ArtifactRecord{
-		ID: "api@v2", Digest: "sha256:aaa", CommitSHA: "abc123", Signed: true, CreatedAt: baseTime.Add(-30 * time.Minute),
+	sig := ksCtrl.Sign("releng-2026", "sha256:aaa")
+	artCtrl.SeedArtifact(domain.ArtifactRecord{
+		ID: "api@v2", Digest: "sha256:aaa", CommitSHA: "abc123",
+		KeyID: "releng-2026", Signature: sig, CreatedAt: baseTime.Add(-30 * time.Minute),
 	})
-	regCtrl.SeedVulnReport("sha256:aaa", domain.VulnReport{ArtifactID: "api@v2"})
+	artCtrl.SeedVulnReport("sha256:aaa", domain.VulnReport{ArtifactID: "api@v2"})
 
 	req := wire.InboundRequest{
 		Body: []byte(`{"release":{"initiator":"alice","bundle":{"refs":["api@v2"]}},"destination":{"env":"prod"}}`),
@@ -353,8 +347,9 @@ func TestFreezeWindowPolicy_integrationBlocksProdPromotion(t *testing.T) {
 		t.Fatalf("expected 0 ledger commits on blocked promotion, got %d", ledCtrl.CommitCount())
 	}
 
-	oncallCaller := domain.Caller{Subject: "sre-alice", Team: "oncall"}
-	okGot, err := promote.Handle(auth.WithCaller(t.Context(), oncallCaller), req)
+	// Clearing freeze.json live on disk takes effect on the next request without restarting fx.
+	pfCtrl.Clear()
+	okGot, err := promote.Handle(auth.WithCaller(t.Context(), platformCaller), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +358,7 @@ func TestFreezeWindowPolicy_integrationBlocksProdPromotion(t *testing.T) {
 		Env:           domain.EnvProd,
 		ArtifactIDs:   []domain.ArtifactID{"api@v2"},
 		PromotedBy:    "alice",
-		ApprovedBy:    oncallCaller,
+		ApprovedBy:    platformCaller,
 		TicketID:      "REL-701",
 		RecordedAt:    baseTime,
 		LedgerVersion: 1,
@@ -374,7 +369,7 @@ func TestFreezeWindowPolicy_integrationBlocksProdPromotion(t *testing.T) {
 			TargetEnv:      domain.EnvProd,
 			Initiator:      "alice",
 			InitiatorTrust: domain.TrustMaintainer,
-			RequestedBy:    oncallCaller,
+			RequestedBy:    platformCaller,
 			Assessments: []domain.ArtifactAssessment{
 				{ArtifactID: "api@v2", Digest: "sha256:aaa", Allowed: true},
 			},
@@ -383,6 +378,9 @@ func TestFreezeWindowPolicy_integrationBlocksProdPromotion(t *testing.T) {
 	}
 	if diff := cmp.Diff(wantAllowed, okGot, ignoreVerdicts); diff != "" {
 		t.Fatalf("allowed PromoteResult mismatch (-want +got):\n%s", diff)
+	}
+	if pfCtrl.ReadCount() != 2 {
+		t.Fatalf("expected 2 policyfile reads (1 per request), got %d", pfCtrl.ReadCount())
 	}
 	if diff := cmp.Diff([]domain.PromotionReceipt{wantReceipt}, ledCtrl.RecordedPromotions()); diff != "" {
 		t.Fatalf("RecordedPromotions mismatch (-want +got):\n%s", diff)

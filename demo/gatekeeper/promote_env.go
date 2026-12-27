@@ -6,11 +6,11 @@ import (
 
 	"go.uber.org/fx"
 
+	"github.com/dustinheestand/godi/demo/collab/directory"
+	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/fxscope"
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi/demo/collab/registry"
-	"github.com/dustinheestand/godi/demo/domain"
 )
 
 func providePromoteEnv() fx.Option {
@@ -18,18 +18,14 @@ func providePromoteEnv() fx.Option {
 }
 
 // promoteEnvModule resolves PromoteScope's target Environment: if RequestedEnv
-// is populated, it returns it immediately; otherwise it lazily resolves the
-// environment from the release-ticket routing table in Registry.
-//
-// Because all downstream modules consume source.Source[GateScope, domain.Environment]
-// rather than calling s.Environment() directly, switching PromoteScope to async
-// environment resolution requires zero changes to gateDecisionModule or any policy plugin.
+// is populated, it returns it immediately; otherwise it lazily queries the
+// Directory service's release-ticket routing endpoint over HTTP+JSON.
 type promoteEnvModule struct {
 	fx.In
 
 	RequestedEnv source.Source[PromoteScope, RequestedEnv]
 	Ticket       source.Source[PromoteScope, domain.TicketID]
-	Registry     *registry.Registry
+	Directory    *directory.Client
 }
 
 func (m promoteEnvModule) produce(ctx context.Context, s PromoteScope) (domain.Environment, error) {
@@ -44,7 +40,7 @@ func (m promoteEnvModule) produce(ctx context.Context, s PromoteScope) (domain.E
 	if err != nil {
 		return "", fmt.Errorf("producing promoteEnv: %w", err)
 	}
-	env, err := m.Registry.LookupTicketEnv(ctx, ticket)
+	env, err := m.Directory.LookupTicketEnv(ctx, ticket)
 	if err != nil {
 		return "", fmt.Errorf("producing promoteEnv for ticket %q: %w", ticket, err)
 	}

@@ -1,66 +1,65 @@
 # Release Gatekeeper Demo (`godi/demo`)
 
-A Release Gatekeeper HTTP+JSON reference service (nested Go module `github.com/dustinheestand/godi/demo`) demonstrating [github.com/dustinheestand/godi](https://github.com/dustinheestand/godi) with [Uber `fx`](https://github.com/uber-go/fx) and Go's standard `net/http` + `encoding/json`.
+A working Release Gatekeeper HTTP+JSON server (nested Go module `github.com/dustinheestand/godi/demo`) demonstrating [github.com/dustinheestand/godi](https://github.com/dustinheestand/godi) with [Uber `fx`](https://github.com/uber-go/fx) and **real inbound and outbound I/O** using only the Go standard library.
 
 > **Looking for why this architecture pays off in real codebases?**
-> - Read **[`EVOLUTION.md`](EVOLUTION.md)** for a commit-by-commit walkthrough showing the exact diff and test blast radius of realistic changes—adding a cross-cutting policy plugin, splitting an intermediate node via a single prefactor, sharing that node across a diamond, converting a synchronous field into a lazy async lookup, and replacing bare Go request structs with real HTTP+JSON inbound I/O across three heterogeneous endpoints with zero downstream business-logic changes.
-> - Read **[`TESTING.md`](TESTING.md)** for the Go testing philosophy used throughout this demo: why kitchen-sink table-driven tests hurt modifiability, how `fx`-wired unit tests + zero-default `setUp*` helpers + scoped `cmp.Diff` assertions keep tests focused, and the real `fx.Group` randomization bug that discipline caught.
+> - Read **[`EVOLUTION.md`](EVOLUTION.md)** for a commit-by-commit walkthrough of adding cross-cutting policy plugins, prefactoring intermediate nodes, switching sync fields to lazy async lookups, replacing bare Go structs with real HTTP+JSON inbound I/O, and splitting fake in-memory storage into real domain outbound collaborators.
+> - Read **[`TESTING.md`](TESTING.md)** for the Go testing philosophy used throughout this demo: focused behavioral tests, `fx`-wired unit tests, zero-default `setUp*` helpers, opaque `scopeToken` doubles, and mock-free real collaborator testing.
 
-## HTTP + JSON Endpoints (Inbound Requests as Untrusted I/O)
+## Inbound HTTP + JSON Endpoints
 
-A core thesis of `godi` is that **inbound requests are untrusted I/O just like outbound service/database calls**—they can be malformed, split across HTTP channels, missing fields, or shaped by third-party schemas you don't control. Each endpoint snapshots raw wire data (`wire.InboundRequest`: unparsed JSON bytes, route path params, and cloned headers) directly into its concrete scope and lets memoized, fallible boundary `Source` modules decode, validate, or asynchronously resolve typed domain values lazily:
+A core thesis of `godi` is that **inbound requests are untrusted I/O on the exact same footing as outbound lookups**. Each endpoint snapshots raw wire data (`wire.InboundRequest`: unparsed JSON bytes, route path params, and cloned headers) directly into its concrete scope and lets memoized, fallible boundary `Source` modules decode, validate, or asynchronously resolve typed domain values lazily:
 
 | Endpoint | Scope | Wire Inputs | Boundary Derivation & Failure Modes |
 |---|---|---|---|
 | `POST /v1/dry-run` | `DryRunScope` | Strict JSON body (`change.author`, `change.artifacts`, `target_track`) + `X-Caller-*` headers | Singleflight strict JSON decode (`DisallowUnknownFields`); validates author, artifacts, and `Environment` enum (`400` on malformed JSON, unknown fields, or invalid env). |
-| `POST /v1/releases/{ticket_id}/promote` | `PromoteScope` | URL path `{ticket_id}` + strict JSON body (`release.initiator`, `release.bundle.refs`, optional `destination.env`) + `X-Caller-*` headers | Combines path param + JSON body; if `destination.env` is omitted/empty, lazily queries `Registry.LookupTicketEnv` using `{ticket_id}`. |
-| `POST /webhooks/git-tag` | `CommitPromoteScope` | Permissive third-party webhook JSON (`ref`, `head_commit.id`, `artifacts`, extra ignored fields) + `X-Webhook-Delivery` & `X-Caller-*` headers | Ignores unknown third-party webhook fields; parses `Environment` from `refs/tags/<env>/<tag>`; derives `AuthorHandle` lazily via `CommitSHA -> CommitRecord -> AuthorEmail -> AuthorHandle`. |
+| `POST /v1/releases/{ticket_id}/promote` | `PromoteScope` | URL path `{ticket_id}` + strict JSON body (`release.initiator`, `release.bundle.refs`, optional `destination.env`) + `X-Caller-*` headers | Combines path param + JSON body; if `destination.env` is omitted/empty, lazily calls the Directory service's HTTP+JSON ticket-routing API using `{ticket_id}`. |
+| `POST /webhooks/git-tag` | `CommitPromoteScope` | Permissive third-party webhook JSON (`ref`, `head_commit.id`, `artifacts`, extra ignored fields) + `X-Webhook-Delivery` & `X-Caller-*` headers | Ignores unknown third-party webhook fields; parses `Environment` from `refs/tags/<env>/<tag>`; derives `AuthorHandle` lazily via `git show` subprocess -> Directory email lookup. |
 
-HTTP status mapping in [`gatekeeper/http.go`](gatekeeper/http.go): `200 OK`, `400 Bad Request` (`domain.ErrInvalidRequest`), `401 Unauthorized` (`auth.ErrUnauthenticated`), `404 Not Found` (`registry.ErrNotFound`), `409 Conflict` (`ledger.ErrAlreadyPromoted`), `413 Request Entity Too Large` (`wire.ErrBodyTooLarge`), `500 Internal Server Error`.
+HTTP status mapping in [`gatekeeper/http.go`](gatekeeper/http.go): `200 OK`, `400 Bad Request` (`domain.ErrInvalidRequest`), `401 Unauthorized` (`auth.ErrUnauthenticated`), `404 Not Found` (`domain.ErrNotFound`), `409 Conflict` (`ledger.ErrAlreadyPromoted`), `413 Request Entity Too Large` (`wire.ErrBodyTooLarge`), `500 Internal Server Error`.
 
-## What it demonstrates
+## Real Outbound I/O (Four Distinct Modalities)
 
-- **Inbound parsing & outbound lookups unified in one DAG**: Decoding raw JSON (`dryRunPayload`, `promotePayload`, `commitPromotePayload`), validating wire fields, and calling external collaborators all produce memoized `(T, error)` `source.Source` nodes. Downstream modules cannot tell—and never care—whether an error came from bad JSON, an unparseable webhook ref, or an outbound registry failure.
-- **One module per file, `fx`-wired unit tests, 100.0% coverage**: Every `*Module` and handler lives alongside focused unit tests, achieving **100.0% statement coverage** across all seven production packages (`domain`, `wire`, `gatekeeper`, `collab/auth`, `collab/clock`, `collab/ledger`, `collab/registry`).
-- **Polymorphic marker scopes (`AuthorScope`, `GateScope`) + concrete-type cache sharing**: `AuthorScope` and `GateScope` expose no getter methods at all, so the Go compiler prevents downstream modules from bypassing injected `source.Source` dependencies. Handlers call `scope.Enter(ctx, s)` once—all boundary, `AuthorScope`, `GateScope`, and concrete-scope sources share that singleflight cache automatically.
-- **Extensible dispatch (`fxscope.DispatchOnly` / `fxscope.ProvideCase`)**: Each RPC registers its own fallible, memoized boundary modules without modifying shared wiring.
-- **Nested concrete sub-scopes (`ArtifactScope`)**: Fans out per-artifact evaluation via `scope.Map` while sharing request-level caches across the bundle.
-- **MultiBinder policy plugins (`fx.Group`) + multi-instance parameterized modules**: Seven independent plugins (`signature`, `vulnerabilities`, `freshness`, `freeze-window`, `author-risk`, plus two distinct instances of `ProvideRegexPolicy`) coalesce diamond reads via singleflight and sort verdicts deterministically by policy name.
-- **Write handlers returning receipts (`RecordPromotionFunc` -> `PromotionReceipt`)**: Reads live in the pure data graph; RPC handlers invoke writes explicitly (reusing memoized `Artifacts` and `Ticket` sources rather than re-parsing wire bytes) and surface post-write state via the returned receipt.
-- **Mock-free stateful collaborator testing**: `collab/clock`, `collab/ledger`, and `collab/registry` have zero test hooks in production code; `clocktest`, `ledgertest`, and `registrytest` inject private controllable backends into real `*Clock` / `*Ledger` / `*Registry` instances behind behavioral `*Controller` APIs.
+Instead of one monolithic in-memory fake, outbound dependencies are split into focused domain collaborators exercising genuine I/O—all unified behind the same lazy, singleflight-memoized `(T, error)` DAG:
+
+| Collaborator | I/O Modality | What it does | Mock-free test package |
+|---|---|---|---|
+| [`collab/artifacts`](collab/artifacts/artifacts.go) | **Outbound HTTP + JSON RPC** (`net/http.Client`) | Calls `GET /v1/artifacts/{id}` and `GET /v1/scans/{digest}` and decodes external JSON schemas. | `artifactstest` (real `*artifacts.Client` over in-process `http.RoundTripper`) |
+| [`collab/directory`](collab/directory/directory.go) | **Outbound HTTP + JSON RPC** (`net/http.Client`) | Calls `GET /v1/authors/{handle}`, `GET /v1/users?email=...`, and `GET /v1/tickets/{id}/route`. | `directorytest` (real `*directory.Client` over in-process `http.RoundTripper`) |
+| [`collab/gitrepo`](collab/gitrepo/gitrepo.go) | **Subprocess I/O** (`os/exec.CommandContext`) | Runs `git show -s --format=%ae <sha>` against a local git repository. | `gitrepotest` + real `git init`/`git commit` tests in `t.TempDir()` |
+| [`collab/policyfile`](collab/policyfile/policyfile.go) | **Filesystem Read** (`fs.FS` / `os.DirFS`) | Reads live `freeze.json` from disk once per request (editable while the server is running). | `policyfiletest` (real `*policyfile.Store` over controllable `fs.FS`) |
+| [`collab/keystore`](collab/keystore/keystore.go) | **Filesystem Read + Crypto** (`fs.FS` + `crypto/ed25519`) | Reads `<key_id>.pub` PKIX PEM files from disk and verifies Ed25519 signatures over artifact digests. | `keystoretest` (real Ed25519 keypairs + PEM files on controllable `fs.FS`) |
+| [`collab/ledger`](collab/ledger/ledger.go) | **Durable Disk Write** (`os.File` append-only JSONL) | Appends and `fsync`s JSONL receipts to `promotions.jsonl`, replaying on startup to preserve conflict detection across restarts. | `ledgertest` (real `*ledger.FileStore` in `t.TempDir()`) |
+| [`collab/auth`](collab/auth/auth.go) & [`collab/clock`](collab/clock/clock.go) | **Ambient HTTP Headers & Wall Clock** | Extracts `X-Caller-*` headers via `auth.HTTPMiddleware`; reads real `time.Now()` via `clock.NewSystem()`. | `clocktest` |
 
 ## Package layout
 
-- **`main.go`**: The runnable Release Gatekeeper HTTP server (`fx.Lifecycle` + `http.Server`, `-addr`, `-trace`).
-- **`cmd/client/`**: Sample HTTP client binary that sends real HTTP+JSON requests to a running server (`-url`).
-- **`domain/`**: Pure validated domain value types and `ErrInvalidRequest` / `ParseEnvironment` (zero wire schemas or DI imports).
+- **`main.go`**: The runnable Release Gatekeeper HTTP server (`fx.Lifecycle` + `http.Server`, `-addr`, `-trace`, `-state-dir`, `-artifacts-url`, `-directory-url`).
+- **`cmd/client/`**: Pure `net/http.Client` walkthrough binary that sends sample HTTP+JSON requests to a running server (`-url`).
+- **`domain/`**: Pure validated domain value types and sentinels (`ErrInvalidRequest`, `ErrNotFound`, `ParseEnvironment`).
 - **`wire/`**: Immutable `InboundRequest` snapshot, strict/permissive JSON decoders, and snake_case JSON response DTOs.
-- **`collab/`**: Real stateful/ambient collaborators (`auth` + HTTP caller middleware, `clock`, `ledger`, `registry`) and their `*test` controller packages.
-- **`gatekeeper/`**:
-  - **Scopes, wiring & HTTP transport**: `scopes.go`, `module.go`, `http.go`
-  - **Per-RPC HTTP+JSON boundary parsers**: `dry_run_inputs.go`, `promote_inputs.go`, `commit_promote_inputs.go`, `promote_env.go`, `commit_record.go`, `author_by_email.go`
-  - **Author subgraph**: `author_profile.go`, `author_risk.go`, `author_trust.go`
-  - **Artifact & gate evaluation**: `artifact_record.go`, `vuln_report.go`, `artifact_assessment.go`, `gate_decision.go`
-  - **Policy plugins**: `signature_policy.go`, `vuln_policy.go`, `freshness_policy.go`, `freeze_policy.go`, `risk_policy.go`, `regex_policy.go`
-  - **Write collaborator & RPC handlers**: `promotion_writer.go`, `dry_run_handler.go`, `promote_handler.go`, `commit_promote_handler.go`
+- **`collab/`**: Domain-specific real I/O collaborators (`artifacts`, `directory`, `gitrepo`, `policyfile`, `keystore`, `ledger`, `auth`, `clock`) and their `*test` controller packages.
+- **`gatekeeper/`**: Scopes (`scopes.go`), wiring (`module.go`), HTTP router (`http.go`), per-RPC boundary parsers (`*_inputs.go`), pure derived DAG modules, 7 MultiBinder policy plugins, and RPC handlers—with **100.0% statement coverage** across all **11** production packages in `demo/`.
 
 ## Run it
 
-Start the Release Gatekeeper HTTP server from the `demo/` directory:
+Start the Release Gatekeeper HTTP server from `demo/` (auto-bootstraps a local upstream HTTP+JSON server, seeded git repo, Ed25519 signing key, live `freeze.json`, and `promotions.jsonl`, printing all paths on startup):
 
 ```bash
 cd demo
 go run .
 ```
 
-In another terminal, send sample HTTP+JSON requests against the running server (the server logs each request's live `godi` DAG trace):
+In another terminal, send real HTTP+JSON requests against the running server (the server logs each request's status and live `godi` DAG trace):
 
 ```bash
 cd demo
 go run ./cmd/client
 ```
 
-Or run the full test suite:
+Try editing the printed `freeze.json` path while the server is running—or restarting with `-state-dir ./my-state` to see `promotions.jsonl` persist `409 Conflict` duplicate checks across restarts.
+
+Run the full test suite (zero sockets, 100.0% statement coverage across every production package):
 
 ```bash
 cd demo

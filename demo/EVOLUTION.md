@@ -15,7 +15,8 @@ This repository's git history is structured as a realistic sequence of four foll
 | **Change 2a** | [`f2c751d`](https://github.com/dustinheestand/godi/commit/f2c751d0323f8833a4d4c82f7235f4be6a62350f) | Prefactor: split `authorRiskScoreModule` out of `authorTrustModule` | **3** (`domain/types.go`, `author_trust.go`, `module.go`: +1 line) | **1** (`author_trust_test.go`) |
 | **Change 2b** | [`adeb833`](https://github.com/dustinheestand/godi/commit/adeb8334df05584295b3de1ea86ca2905c4ce830) | Add an author-risk policy plugin consuming `AuthorRiskScore` | **1** (`module.go`: +1 line) | **2** (1-line `fx.Replace` cutoff move each) |
 | **Change 3** | [`7118ccd`](https://github.com/dustinheestand/godi/commit/7118ccd79a5c71773f42bee890126f30cb79756d) | Make `PromoteScope`'s `Environment` lazily async via ticket routing | **3** (`registry.go`, `scopes.go`, `module.go`: +1 line) | **3** (`registry_test.go`, `registrytest.go`, `scopes_test.go`) — **0** policy or evaluator tests |
-| **Change 4** | *(HTTP+JSON boundary refactor)* | Replace bare Go request structs in `domain` with real HTTP+JSON (`net/http`, path params, headers, strict & permissive JSON, webhooks) | Boundary + handlers + `wire/` + `auth` HTTP middleware — **0** downstream business modules | **0** downstream business-module unit tests |
+| **Change 4** | [`04b4877`](https://github.com/dustinheestand/godi/commit/04b4877) | Replace bare Go request structs with real HTTP+JSON server (`main.go`), client (`cmd/client`), and boundary parsers | Boundary + handlers + `wire/` + `auth` HTTP middleware — **0** downstream business modules | **0** downstream business-module unit tests |
+| **Change 5** | *(real outbound I/O)* | Replace monolithic in-memory `registry` & `ledger` with domain HTTP+JSON clients (`artifacts`, `directory`), `git` subprocess (`gitrepo`), live `fs.FS` `freeze.json` (`policyfile`), Ed25519 `.pub` verification (`keystore`), and durable JSONL `ledger` | Only collaborator wrappers + `signature_policy` + `freeze_policy` — **0** pure domain logic modules (`author_risk`, `author_trust`, `vuln_policy`, `freshness_policy`, `risk_policy`, `regex_policy`, `artifact_assessment`, `gate_decision`) | **0** untouched module unit tests |
 
 At every commit in this history, `go vet ./...` and `go test -count=1 -race -cover ./...` pass with **100.0% statement coverage** across all five production packages (`gatekeeper`, `collab/auth`, `collab/clock`, `collab/ledger`, `collab/registry`).
 
@@ -164,6 +165,21 @@ Because every business module already depended solely on `source.Source[AuthorSc
 - **0 changes** to `author_profile`, `author_risk`, `author_trust`, `commit_record`, `author_by_email`, `promote_env`, `artifact_record`, `vuln_report`, `artifact_assessment`, `gate_decision`, `promotion_writer`, or any of their unit tests.
 - **0 changes** to any of the 7 policy plugins (`signature`, `vulnerabilities`, `freshness`, `freeze-window`, `author-risk`, `regex` × 2) or their unit tests.
 - **Singleflight JSON decoding for free:** Running the server (`go run .`) and hitting it with `go run ./cmd/client` logs `commitPromotePayload` (`COMPUTES=1, HITS=2`) alongside outbound collaborator calls in the exact same DAG trace.
+
+---
+
+## Change 5: Replace in-memory fakes with real heterogeneous outbound I/O
+
+### The requirement
+Replace the monolithic in-memory `collab/registry` and `collab/ledger` fakes with real domain collaborators spanning four distinct I/O modalities—while keeping 100.0% statement coverage, zero mocks, and zero external dependencies:
+
+- **Outbound HTTP+JSON RPCs** (`collab/artifacts`, `collab/directory`) using real `net/http.Client` decoding external JSON schemas.
+- **Subprocess I/O** (`collab/gitrepo`) running real `git show -s --format=%ae <sha>` via `os/exec.CommandContext`.
+- **Filesystem reads + real crypto** (`collab/policyfile` reading live `freeze.json` once per request via `fs.FS`, and `collab/keystore` reading `<key_id>.pub` PKIX PEM keys to verify real `crypto/ed25519` signatures over artifact digests).
+- **Durable disk writes** (`collab/ledger`) appending and `fsync`ing receipts to `promotions.jsonl` with restart replay.
+
+### What did NOT change
+Because `godi` isolates outbound I/O cleanly behind focused collaborator clients and memoized `source.Source` nodes, every pure derivation module (`author_risk`, `author_trust`, `vuln_policy`, `freshness_policy`, `risk_policy`, `regex_policy`, `artifact_assessment`, `gate_decision`), every HTTP+JSON inbound boundary module, and every RPC handler remained completely untouched.
 
 ---
 

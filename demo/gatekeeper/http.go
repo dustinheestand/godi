@@ -8,7 +8,6 @@ import (
 
 	"github.com/dustinheestand/godi/demo/collab/auth"
 	"github.com/dustinheestand/godi/demo/collab/ledger"
-	"github.com/dustinheestand/godi/demo/collab/registry"
 	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/demo/wire"
 )
@@ -92,7 +91,7 @@ func writeHTTPError(w http.ResponseWriter, err error) {
 		status = http.StatusBadRequest
 	case errors.Is(err, auth.ErrUnauthenticated):
 		status = http.StatusUnauthorized
-	case errors.Is(err, registry.ErrNotFound):
+	case errors.Is(err, domain.ErrNotFound):
 		status = http.StatusNotFound
 	case errors.Is(err, ledger.ErrAlreadyPromoted):
 		status = http.StatusConflict

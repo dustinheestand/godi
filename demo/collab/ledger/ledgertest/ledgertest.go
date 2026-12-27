@@ -1,10 +1,11 @@
-// Package ledgertest constructs a real *ledger.Ledger backed by a private,
-// controllable Store alongside a behavioral Controller.
+// Package ledgertest constructs a real *ledger.Ledger backed by a real
+// JSONL *ledger.FileStore in t.TempDir() alongside a behavioral Controller.
 package ledgertest
 
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -12,16 +13,21 @@ import (
 	"github.com/dustinheestand/godi/demo/domain"
 )
 
-// Controller drives and inspects a real *ledger.Ledger during tests.
+// Controller drives and inspects a real file-backed *ledger.Ledger during tests.
 type Controller struct {
 	store *testStore
 }
 
-// New returns a real *ledger.Ledger configured for testing and its Controller.
+// New returns a real *ledger.Ledger backed by a real JSONL FileStore inside
+// t.TempDir() and its behavioral Controller.
 func New(t testing.TB) (*ledger.Ledger, *Controller) {
 	t.Helper()
+	fs, err := ledger.OpenFileStore(filepath.Join(t.TempDir(), "promotions.jsonl"))
+	if err != nil {
+		t.Fatalf("ledgertest.New: %v", err)
+	}
 	ts := &testStore{
-		mem:    ledger.NewMemoryStore(),
+		file:   fs,
 		seeded: make(map[promoKey]bool),
 	}
 	return &ledger.Ledger{Store: ts}, &Controller{store: ts}
@@ -40,7 +46,7 @@ func (c *Controller) FailCommits(err error) {
 }
 
 func (c *Controller) RecordedPromotions() []domain.PromotionReceipt {
-	return c.store.mem.List()
+	return c.store.file.List()
 }
 
 func (c *Controller) CommitCount() int {
@@ -55,7 +61,7 @@ type promoKey struct {
 }
 
 type testStore struct {
-	mem *ledger.MemoryStore
+	file *ledger.FileStore
 
 	mu          sync.Mutex
 	seeded      map[promoKey]bool
@@ -79,9 +85,9 @@ func (s *testStore) Append(ctx context.Context, in ledger.RecordInput) (domain.P
 	if err != nil {
 		return domain.PromotionReceipt{}, err
 	}
-	return s.mem.Append(ctx, in)
+	return s.file.Append(ctx, in)
 }
 
 func (s *testStore) List() []domain.PromotionReceipt {
-	return s.mem.List()
+	return s.file.List()
 }
