@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>godi vs. Conventional Go — Interactive Evolution &amp; Live DAG Explorer</title>
+  <title>godi vs. Conventional Go — Evolution, Verifiability &amp; Live DAG Explorer</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -14,7 +14,7 @@
           <span class="pill-logo">godi</span>
           godi vs. Conventional Go
         </h1>
-        <p>Release Gatekeeper — Verified Step 0 &rarr; Step 4 parallel commit histories, real unified diffs, and live <code class="mono">scope.Recorder</code> traces.</p>
+        <p>Yes, <code class="mono">godi</code> writes more production code per feature&mdash;what those boundaries buy is tightly scoped, mock-free unit verification and untouched behavior-preservation proofs.</p>
       </div>
       <div class="topbar-right">
         <span class="meta-chip">Contract suite: <strong>Identical HTTP black-box</strong></span>
@@ -28,11 +28,14 @@
       <button class="nav-tab active" data-tab="evolution" role="tab" aria-selected="true" type="button">
         1. Step-by-Step Evolution (Step 0 &rarr; 4)
       </button>
+      <button class="nav-tab" data-tab="testing" role="tab" aria-selected="false" type="button">
+        2. Unit Testing &amp; Behavior Preservation
+      </button>
       <button class="nav-tab" data-tab="dag" role="tab" aria-selected="false" type="button">
-        2. Live DAG &amp; fx.Replace Cutoff Explorer
+        3. Live DAG &amp; fx.Replace Cutoffs
       </button>
       <button class="nav-tab" data-tab="tradeoffs" role="tab" aria-selected="false" type="button">
-        3. Honest Tradeoffs &amp; Invariants Matrix
+        4. Honest Tradeoffs &amp; Matrix
       </button>
     </nav>
 
@@ -71,7 +74,40 @@
     </section>
 
     <!-- ================================================================
-         TAB 2: LIVE DAG & FX.REPLACE CUTOFF EXPLORER
+         TAB 2: UNIT TESTING & BEHAVIOR PRESERVATION
+         ================================================================ -->
+    <section class="tab-panel" id="tab-testing">
+      <div class="thesis-banner">
+        <div>
+          <h2>Why pay extra production LOC? Surgical, mock-free verifiability.</h2>
+          <p>
+            Every incremental change in <code class="mono">godi</code> writes more production lines because each derived value is an explicit <code class="mono">fx</code>-wired boundary.
+            What you get back is two huge testing advantages: <strong>existing unit tests stay untouched</strong> (proving behavior preservation without rewriting assertions), and
+            <strong>every new feature gets a tiny, hermetic unit test</strong> (0&ndash;1 collaborators, zero mocks)&mdash;whereas conventional Go&rsquo;s central <code class="mono">evaluateGate</code>
+            forces feature-wiring tests to wire all 7 collaborators and seed unrelated Ed25519 artifacts, authors, and HTTP payloads.
+          </p>
+        </div>
+      </div>
+
+      <div class="card preserved-strip" id="preserved-strip"></div>
+
+      <div class="section-header">
+        <h3 class="section-title">Real Side-by-Side Test Code: How Do You Verify Each Added Feature?</h3>
+        <div class="legend">
+          <span><i class="dot dot-modified"></i> Highlighted amber = unrelated collaborators / fixtures required by conventional Go</span>
+          <span><i class="dot dot-godi"></i> Highlighted emerald = minimal direct inputs wired in <code class="mono">godi</code></span>
+        </div>
+      </div>
+
+      <div class="feature-test-tabs" id="feature-test-tabs"></div>
+
+      <div class="card" id="feature-test-summary" style="margin-bottom:16px;"></div>
+
+      <div class="test-compare-grid" id="test-compare-grid"></div>
+    </section>
+
+    <!-- ================================================================
+         TAB 3: LIVE DAG & FX.REPLACE CUTOFF EXPLORER
          ================================================================ -->
     <section class="tab-panel" id="tab-dag">
       <div class="dag-controls">
@@ -148,7 +184,7 @@
     </section>
 
     <!-- ================================================================
-         TAB 3: HONEST TRADEOFFS & MATRIX
+         TAB 4: HONEST TRADEOFFS & MATRIX
          ================================================================ -->
     <section class="tab-panel" id="tab-tradeoffs">
       <div class="steady-grid" id="steady-grid"></div>
@@ -159,22 +195,22 @@
             <i class="dot dot-conv"></i> When Conventional Go Wins (godi IS YAGNI)
           </h3>
           <ul class="verdict-list">
-            <li><strong>Simple CRUD or 1&ndash;2 stable endpoints:</strong> As Step 0 proves, a clean Go <code class="mono">Service</code> struct fits in 3 files (~650 LOC) with zero framework indirection.</li>
-            <li><strong>Shallow, fixed dependency trees:</strong> When every endpoint takes the same inputs synchronously and policies rarely need new outbound I/O, passing an explicit struct is faster to read and write.</li>
-            <li><strong>Small single-owner services:</strong> When one developer owns the entire service and can safely refactor <code class="mono">evaluateGate</code> + <code class="mono">GateEvalInput</code> whenever requirements shift.</li>
-            <li><strong>Zero tolerance for DI container ceremony:</strong> <code class="mono">godi</code> uses Uber <code class="mono">fx</code> wiring; if your team prefers plain constructors, you pay a real upfront learning and file-count cost.</li>
+            <li><strong>Less production code at every step:</strong> Conventional Go is genuinely more compact (~861 prod LOC vs. ~2,058 prod LOC at Step 4) because it skips per-node module structs and <code class="mono">fx</code> wiring.</li>
+            <li><strong>Simple CRUD or 1&ndash;2 stable endpoints:</strong> As Step 0 proves, a clean Go <code class="mono">Service</code> struct fits in 3 files (~647 LOC) and reads top-to-bottom in five minutes.</li>
+            <li><strong>Integration tests are cheap enough on their own:</strong> When standing up all collaborators in tests is trivial and you don&rsquo;t mind editing the central test harness on each feature, you don&rsquo;t need graph cutoffs.</li>
+            <li><strong>Zero appetite for DI container conventions:</strong> <code class="mono">godi</code> pairs with Uber <code class="mono">fx</code>; teams that dislike DI containers pay a real learning cost.</li>
           </ul>
         </div>
 
         <div class="card" style="border-top:3px solid var(--godi);">
           <h3 class="section-title" style="display:flex;align-items:center;gap:8px;">
-            <i class="dot dot-godi"></i> When godi Pays Off (Steps 1 &rarr; 4)
+            <i class="dot dot-godi"></i> When godi Pays Off (Verifiability &amp; Evolution)
           </h3>
           <ul class="verdict-list">
-            <li><strong>Cross-cutting plugins &amp; policies:</strong> Adding <code class="mono">freeze-window</code> (with live disk I/O + caller + clock + trust) touches zero existing business logic or tests.</li>
-            <li><strong>Heterogeneous inbound I/O:</strong> First-party strict JSON APIs, optional ticket-routed fields, and permissive third-party webhooks share one graph without leaking resolver closures into unrelated endpoints.</li>
-            <li><strong>Non-trivial diamonds &amp; fan-out:</strong> Singleflight memoization and concurrency are enforced structurally by <code class="mono">scope.Scoped</code> + <code class="mono">source.Group</code>, eliminating whole classes of silent duplicate-RPC regressions.</li>
-            <li><strong>Shallow, refactor-proof testing:</strong> One-line <code class="mono">fx.Replace(source.Const[AuthorScope](AuthorRiskScore(0)))</code> cuts off arbitrarily deep subgraphs without mocking 5 downstream clients.</li>
+            <li><strong>Untouched behavior-preservation proofs:</strong> 16 of 20 Step-0 unit test files had <strong>0 lines modified</strong> across all 4 feature additions&mdash;so passing existing tests genuinely proves existing behavior didn&rsquo;t change.</li>
+            <li><strong>Tightly scoped, mock-free feature unit tests:</strong> Every new node is verified with real <code class="mono">fx</code> wiring and 0&ndash;1 collaborators (<code class="mono">fakesource.Producing</code>), avoiding both 7-collaborator integration harnesses and nominal <code class="mono">*Getter</code> mock sprawl.</li>
+            <li><strong>Cross-cutting plugins &amp; heterogeneous boundaries:</strong> Adding <code class="mono">freeze-window</code>, lazy ticket routing, or a permissive git-tag webhook never edits <code class="mono">DryRun</code>, <code class="mono">gateDecision</code>, or existing policies.</li>
+            <li><strong>Structural concurrency &amp; singleflight:</strong> Shared diamonds and parallel fan-out are enforced by the graph rather than hand-maintained <code class="mono">errGroup</code> orchestration.</li>
           </ul>
         </div>
       </div>
@@ -194,19 +230,24 @@
             </thead>
             <tbody>
               <tr>
-                <td><strong>Baseline Simplicity (Step 0)</strong></td>
-                <td><span class="matrix-tag tag-win-conv">Winner</span> 3 prod files, plain structs, top-to-bottom readable in 5 minutes.</td>
-                <td>21 prod files, <code class="mono">fx</code> wiring, marker interfaces &amp; scope lifecycle to learn first.</td>
+                <td><strong>Production LOC &amp; Baseline Simplicity</strong></td>
+                <td><span class="matrix-tag tag-win-conv">Winner</span> 3 prod files (861 LOC at Step 4), plain structs, less code written per addition.</td>
+                <td>30 prod files (2,058 LOC at Step 4); explicit per-node modules and <code class="mono">fx</code> wiring cost more lines up front and per feature.</td>
               </tr>
               <tr>
-                <td><strong>Request-Scoped Deduplication</strong></td>
-                <td><span class="matrix-tag tag-manual">Manual</span> Pre-fetch everything centrally in <code class="mono">evaluateGate</code> and pass via <code class="mono">GateEvalInput</code>; easy to accidentally double-fetch when a helper calls a client directly.</td>
-                <td><span class="matrix-tag tag-structural">Structural</span> Every <code class="mono">scope.Scoped</code> node is singleflight-memoized per scope instance automatically.</td>
+                <td><strong>Behavior Preservation (Untouched Unit Tests)</strong></td>
+                <td><span class="matrix-tag tag-manual">Coupled</span> Every step modifies <code class="mono">evaluateGate</code>, <code class="mono">handlers.go</code>, and <code class="mono">service_test.go</code> (updating existing <code class="mono">Config{}</code> setups).</td>
+                <td><span class="matrix-tag tag-structural">Preserved</span> 16/20 Step-0 unit test files had 0 lines modified across Steps 1&ndash;4; Step 1 touches 0/20 existing unit tests.</td>
               </tr>
               <tr>
-                <td><strong>Parallel Branch Scheduling</strong></td>
-                <td><span class="matrix-tag tag-manual">Manual</span> Hand-coded <code class="mono">errGroup</code> goroutines in <code class="mono">evaluateGate</code> + <code class="mono">fetchArtifactData</code>; adding a new async dependency means editing goroutine orchestration.</td>
-                <td><span class="matrix-tag tag-structural">Structural</span> Local <code class="mono">source.Group</code> declarations automatically parallelize independent branches and coalesce concurrent diamonds.</td>
+                <td><strong>Unit-Testing New Feature Wiring</strong></td>
+                <td><span class="matrix-tag tag-manual">7 Collaborators</span> Pure leaf functions test math only; verifying wiring/dedup requires all 7 collaborators + unrelated Ed25519 artifacts (or mock interfaces).</td>
+                <td><span class="matrix-tag tag-structural">0&ndash;1 Collaborators</span> Every new node gets a hermetic <code class="mono">fx</code>-wired unit test using <code class="mono">fakesource.Producing</code> with zero unrelated fixtures and zero mocks.</td>
+              </tr>
+              <tr>
+                <td><strong>Request-Scoped Deduplication &amp; Parallelism</strong></td>
+                <td><span class="matrix-tag tag-manual">Manual</span> Central <code class="mono">errGroup</code> + <code class="mono">GateEvalInput</code> bag; easy to silently double-fetch or serialize a new lookup.</td>
+                <td><span class="matrix-tag tag-structural">Structural</span> <code class="mono">scope.Scoped</code> + <code class="mono">source.Group</code> guarantee singleflight dedup and parallel fan-out automatically.</td>
               </tr>
               <tr>
                 <td><strong>Sync &rarr; Async Boundary Evolution</strong></td>
@@ -215,13 +256,8 @@
               </tr>
               <tr>
                 <td><strong>Untrusted Inbound Wire Safety</strong></td>
-                <td><span class="matrix-tag tag-manual">Convention</span> Handler parses wire JSON upfront into arguments; easy to forget validation or over-parse fields unused on error paths.</td>
-                <td><span class="matrix-tag tag-structural">Compile-Time</span> Opaque marker interfaces (<code class="mono">AuthorScope</code>, <code class="mono">GateScope</code>) make it impossible for downstream modules to read raw <code class="mono">wire.InboundRequest</code>.</td>
-              </tr>
-              <tr>
-                <td><strong>Deep Integration Test Cutoffs</strong></td>
-                <td><span class="matrix-tag tag-manual">Fixture Heavy</span> Must seed git repo, directory email, directory author, artifacts, vulns, and keystore (or build custom seams/mocks).</td>
-                <td><span class="matrix-tag tag-structural">Flat 1-Line</span> <code class="mono">fx.Replace(source.Const[Scope](val))</code> prunes any intermediate subgraph cleanly without editing production code.</td>
+                <td><span class="matrix-tag tag-manual">Convention</span> Handler parses wire JSON upfront into arguments; easy to over-parse fields unused on error paths.</td>
+                <td><span class="matrix-tag tag-structural">Compile-Time</span> Opaque marker interfaces (<code class="mono">AuthorScope</code>, <code class="mono">GateScope</code>) prevent downstream modules from reading raw <code class="mono">wire.InboundRequest</code>.</td>
               </tr>
             </tbody>
           </table>
@@ -230,7 +266,7 @@
     </section>
 
     <footer class="footer-note">
-      <span>Every diff, metric, and trace above is auto-generated from verified commits (<code class="mono">evolution/godi</code> &amp; <code class="mono">evolution/conventional</code>) and live <code class="mono">gatekeeper.ServiceModule()</code> execution via <code class="mono">cd demo &amp;&amp; go run ./tools/gencompare</code>.</span>
+      <span>Every diff, metric, unit-test snippet, and trace above is auto-generated from verified commits (<code class="mono">evolution/godi</code> &amp; <code class="mono">evolution/conventional</code>) and live <code class="mono">gatekeeper.ServiceModule()</code> execution via <code class="mono">cd demo &amp;&amp; go run ./tools/gencompare</code>.</span>
       <span>Works offline via <code class="mono">file://</code> or GitHub Pages &middot; Zero build tools / zero external JS dependencies.</span>
     </footer>
   </div>

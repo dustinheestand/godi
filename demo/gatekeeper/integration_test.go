@@ -674,3 +674,307 @@ func TestIntegration_InboundIOFailureModesMapToHTTPStatus(t *testing.T) {
 		t.Fatalf("expected 0 ledger commits across error cases, got %d", ledCtrl.CommitCount())
 	}
 }
+
+func TestIntegration_FreezeWindowReadsLivePolicyFileOncePerRequest(t *testing.T) {
+	baseTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	artClient, artCtrl := artifactstest.New(t)
+	dirClient, _ := directorytest.New(t)
+	repoClient, _ := gitrepotest.New(t)
+	ks, ksCtrl := keystoretest.New(t)
+	pf, pfCtrl := policyfiletest.New(t)
+	led, ledCtrl := ledgertest.New(t)
+	clk, _ := clocktest.New(t, baseTime)
+
+	pfCtrl.SetFreezeWindow(domain.FreezeWindow{
+		Start:  baseTime.Add(-1 * time.Hour),
+		End:    baseTime.Add(4 * time.Hour),
+		Reason: "Black Friday freeze",
+	})
+
+	var promote *PromoteHandler
+	app := fxtest.New(t,
+		fx.NopLogger,
+		fx.Supply(artClient, dirClient, repoClient, ks, pf, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
+		auth.Module(),
+		clock.Module(),
+		ServiceModule(),
+		fx.Replace(source.Const[AuthorScope](domain.AuthorRiskScore(0))),
+		fx.Populate(&promote),
+	)
+	app.RequireStart()
+	defer app.RequireStop()
+
+	sig := ksCtrl.Sign("releng-2026", "sha256:aaa")
+	artCtrl.SeedArtifact(domain.ArtifactRecord{
+		ID: "api@v2", Digest: "sha256:aaa", CommitSHA: "abc123",
+		KeyID: "releng-2026", Signature: sig, CreatedAt: baseTime.Add(-30 * time.Minute),
+	})
+	artCtrl.SeedVulnReport("sha256:aaa", domain.VulnReport{ArtifactID: "api@v2"})
+
+	req := wire.InboundRequest{
+		Body: []byte(`{"release":{"initiator":"alice","bundle":{"refs":["api@v2"]}},"destination":{"env":"prod"}}`),
+		Path: map[string]string{PathParamTicketID: "REL-701"},
+	}
+
+	platformCaller := domain.Caller{Subject: "ci-bot", Team: "platform"}
+	blockedGot, err := promote.Handle(auth.WithCaller(t.Context(), platformCaller), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBlocked := PromoteResult{
+		Decision: domain.GateDecision{
+			Allowed:        false,
+			TargetEnv:      domain.EnvProd,
+			Initiator:      "alice",
+			InitiatorTrust: domain.TrustMaintainer,
+			RequestedBy:    platformCaller,
+			Assessments: []domain.ArtifactAssessment{
+				{ArtifactID: "api@v2", Digest: "sha256:aaa", Allowed: true},
+			},
+			BlockingReasons: []string{
+				"[freeze-window]: Black Friday freeze (requires maintainer trust and oncall caller, got maintainer/platform)",
+			},
+		},
+	}
+	if diff := cmp.Diff(wantBlocked, blockedGot, ignoreVerdicts); diff != "" {
+		t.Fatalf("blocked PromoteResult mismatch (-want +got):\n%s", diff)
+	}
+	if ledCtrl.CommitCount() != 0 {
+		t.Fatalf("expected 0 ledger commits on blocked promotion, got %d", ledCtrl.CommitCount())
+	}
+
+	// Clearing freeze.json live on disk takes effect on the next request without restarting fx.
+	pfCtrl.Clear()
+	okGot, err := promote.Handle(auth.WithCaller(t.Context(), platformCaller), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantReceipt := domain.PromotionReceipt{
+		PromotionID:   "promo-0001",
+		Env:           domain.EnvProd,
+		ArtifactIDs:   []domain.ArtifactID{"api@v2"},
+		PromotedBy:    "alice",
+		ApprovedBy:    platformCaller,
+		TicketID:      "REL-701",
+		RecordedAt:    baseTime,
+		LedgerVersion: 1,
+	}
+	wantAllowed := PromoteResult{
+		Decision: domain.GateDecision{
+			Allowed:        true,
+			TargetEnv:      domain.EnvProd,
+			Initiator:      "alice",
+			InitiatorTrust: domain.TrustMaintainer,
+			RequestedBy:    platformCaller,
+			Assessments: []domain.ArtifactAssessment{
+				{ArtifactID: "api@v2", Digest: "sha256:aaa", Allowed: true},
+			},
+		},
+		Receipt: &wantReceipt,
+	}
+	if diff := cmp.Diff(wantAllowed, okGot, ignoreVerdicts); diff != "" {
+		t.Fatalf("allowed PromoteResult mismatch (-want +got):\n%s", diff)
+	}
+	if pfCtrl.ReadCount() != 2 {
+		t.Fatalf("expected 2 policyfile reads (1 per request), got %d", pfCtrl.ReadCount())
+	}
+	if diff := cmp.Diff([]domain.PromotionReceipt{wantReceipt}, ledCtrl.RecordedPromotions()); diff != "" {
+		t.Fatalf("RecordedPromotions mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestIntegration_AuthorRiskDiamondSharesSingleflightWithAuthorTrust(t *testing.T) {
+	baseTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	artClient, artCtrl := artifactstest.New(t)
+	dirClient, dirCtrl := directorytest.New(t)
+	repoClient, _ := gitrepotest.New(t)
+	ks, ksCtrl := keystoretest.New(t)
+	led, _ := ledgertest.New(t)
+	clk, _ := clocktest.New(t, baseTime)
+
+	var dryRun *DryRunHandler
+	app := fxtest.New(t,
+		fx.NopLogger,
+		fx.Supply(artClient, dirClient, repoClient, ks, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
+		auth.Module(),
+		clock.Module(),
+		ServiceModule(),
+		fx.Populate(&dryRun),
+	)
+	app.RequireStart()
+	defer app.RequireStop()
+
+	// Risk score = 45 (1 incident) + 30 (untrained) = 75: still TrustStandard,
+	// not TrustUntrusted, yet caught once at GateScope by highRiskPolicyPluginModule.
+	dirCtrl.SeedAuthor(domain.AuthorProfile{Handle: "bob", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1})
+	artifactsList := []domain.ArtifactID{"api@v1", "worker@v1", "web@v1"}
+	for _, id := range artifactsList {
+		d := "sha256:" + string(id)
+		artCtrl.SeedArtifact(domain.ArtifactRecord{
+			ID: id, Digest: d, CommitSHA: "abc",
+			KeyID: "releng-2026", Signature: ksCtrl.Sign("releng-2026", d),
+			CreatedAt: baseTime.Add(-1 * time.Hour),
+		})
+		artCtrl.SeedVulnReport(d, domain.VulnReport{ArtifactID: id})
+	}
+
+	caller := domain.Caller{Subject: "ci", Team: "eng"}
+	rec := scope.NewRecorder()
+	ctx := scope.WithTracer(auth.WithCaller(t.Context(), caller), rec)
+
+	got, err := dryRun.Handle(ctx, wire.InboundRequest{
+		Body: []byte(`{"change":{"author":"bob","artifacts":["api@v1","worker@v1","web@v1"]},"target_track":"prod"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := domain.GateDecision{
+		Allowed:        false,
+		TargetEnv:      domain.EnvProd,
+		Initiator:      "bob",
+		InitiatorTrust: domain.TrustStandard,
+		RequestedBy:    caller,
+		Assessments: []domain.ArtifactAssessment{
+			{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
+			{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: true},
+			{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: true},
+		},
+		BlockingReasons: []string{
+			"[author-risk]: author risk score 75 meets or exceeds prod limit 50",
+		},
+	}
+	if diff := cmp.Diff(want, got, ignoreVerdicts); diff != "" {
+		t.Fatalf("GateDecision mismatch (-want +got):\n%s", diff)
+	}
+
+	var found bool
+	for _, st := range rec.Stats() {
+		if st.Node == "authorRiskScore" {
+			found = true
+			if st.Computes != 1 || st.CacheHits != 1 {
+				t.Fatalf("authorRiskScore stats = %+v, want computes=1 hits=1", st)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("expected authorRiskScore in trace stats")
+	}
+}
+
+func TestIntegration_PromoteEnvAsyncTicketRoutingAndSingleflight(t *testing.T) {
+	baseTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	artClient, artCtrl := artifactstest.New(t)
+	dirClient, dirCtrl := directorytest.New(t)
+	repoClient, _ := gitrepotest.New(t)
+	ks, ksCtrl := keystoretest.New(t)
+	led, ledCtrl := ledgertest.New(t)
+	clk, _ := clocktest.New(t, baseTime)
+	dirCtrl.SetLookupDelay(8 * time.Millisecond)
+
+	var promote *PromoteHandler
+	app := fxtest.New(t,
+		fx.NopLogger,
+		fx.Supply(artClient, dirClient, repoClient, ks, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
+		auth.Module(),
+		clock.Module(),
+		ServiceModule(),
+		fx.Populate(&promote),
+	)
+	app.RequireStart()
+	defer app.RequireStop()
+
+	dirCtrl.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	dirCtrl.SeedTicketRoute("REL-ROUTE-1", domain.EnvProd)
+	artifactsList := []domain.ArtifactID{"api@v1", "worker@v1", "web@v1"}
+	for _, id := range artifactsList {
+		d := "sha256:" + string(id)
+		artCtrl.SeedArtifact(domain.ArtifactRecord{
+			ID: id, Digest: d, CommitSHA: "abc123",
+			KeyID: "releng-2026", Signature: ksCtrl.Sign("releng-2026", d),
+			CreatedAt: baseTime.Add(-1 * time.Hour),
+		})
+		artCtrl.SeedVulnReport(d, domain.VulnReport{ArtifactID: id})
+	}
+
+	caller := domain.Caller{Subject: "release-bot", Team: "releng"}
+	ctx := auth.WithCaller(t.Context(), caller)
+
+	routedGot, err := promote.Handle(ctx, wire.InboundRequest{
+		Body: []byte(`{"release":{"initiator":"alice","bundle":{"refs":["api@v1","worker@v1","web@v1"]}}}`),
+		Path: map[string]string{PathParamTicketID: "REL-ROUTE-1"},
+	})
+	if err != nil {
+		t.Fatalf("routed Promote.Handle: %v", err)
+	}
+	wantRoutedReceipt := domain.PromotionReceipt{
+		PromotionID:   "promo-0001",
+		Env:           domain.EnvProd,
+		ArtifactIDs:   artifactsList,
+		PromotedBy:    "alice",
+		ApprovedBy:    caller,
+		TicketID:      "REL-ROUTE-1",
+		RecordedAt:    baseTime,
+		LedgerVersion: 1,
+	}
+	wantRouted := PromoteResult{
+		Decision: domain.GateDecision{
+			Allowed:        true,
+			TargetEnv:      domain.EnvProd,
+			Initiator:      "alice",
+			InitiatorTrust: domain.TrustMaintainer,
+			RequestedBy:    caller,
+			Assessments: []domain.ArtifactAssessment{
+				{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
+				{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: true},
+				{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: true},
+			},
+		},
+		Receipt: &wantRoutedReceipt,
+	}
+	if diff := cmp.Diff(wantRouted, routedGot, ignoreVerdicts); diff != "" {
+		t.Fatalf("routed PromoteResult mismatch (-want +got):\n%s", diff)
+	}
+	if got := dirCtrl.TicketRouteLookupCount("REL-ROUTE-1"); got != 1 {
+		t.Fatalf("expected 1 singleflight ticket-route lookup across all plugins, got %d", got)
+	}
+
+	explicitGot, err := promote.Handle(ctx, wire.InboundRequest{
+		Body: []byte(`{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"staging"}}`),
+		Path: map[string]string{PathParamTicketID: "REL-EXPLICIT"},
+	})
+	if err != nil {
+		t.Fatalf("explicit Promote.Handle: %v", err)
+	}
+	wantExplicitReceipt := domain.PromotionReceipt{
+		PromotionID:   "promo-0002",
+		Env:           domain.EnvStaging,
+		ArtifactIDs:   []domain.ArtifactID{"api@v1"},
+		PromotedBy:    "alice",
+		ApprovedBy:    caller,
+		TicketID:      "REL-EXPLICIT",
+		RecordedAt:    baseTime,
+		LedgerVersion: 2,
+	}
+	wantExplicit := PromoteResult{
+		Decision: domain.GateDecision{
+			Allowed:        true,
+			TargetEnv:      domain.EnvStaging,
+			Initiator:      "alice",
+			InitiatorTrust: domain.TrustMaintainer,
+			RequestedBy:    caller,
+			Assessments: []domain.ArtifactAssessment{
+				{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
+			},
+		},
+		Receipt: &wantExplicitReceipt,
+	}
+	if diff := cmp.Diff(wantExplicit, explicitGot, ignoreVerdicts); diff != "" {
+		t.Fatalf("explicit PromoteResult mismatch (-want +got):\n%s", diff)
+	}
+	if got := dirCtrl.TicketRouteLookupCount("REL-EXPLICIT"); got != 0 {
+		t.Fatalf("expected 0 ticket-route lookups when Destination.Env is set, got %d", got)
+	}
+	if diff := cmp.Diff([]domain.PromotionReceipt{wantRoutedReceipt, wantExplicitReceipt}, ledCtrl.RecordedPromotions()); diff != "" {
+		t.Fatalf("RecordedPromotions mismatch (-want +got):\n%s", diff)
+	}
+}

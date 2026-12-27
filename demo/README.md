@@ -3,7 +3,7 @@
 A working Release Gatekeeper HTTP+JSON server (nested Go module `github.com/dustinheestand/godi/demo`) demonstrating [github.com/dustinheestand/godi](https://github.com/dustinheestand/godi) with [Uber `fx`](https://github.com/uber-go/fx) and **real inbound and outbound I/O** using only the Go standard library.
 
 > **Looking for why this architecture pays off (and when it doesn't)?**
-> - Open **[`../docs/index.html`](../docs/index.html)** (no build step—works via `file://` or GitHub Pages from `/docs`) for an interactive Step 0 &rarr; Step 4 comparison against steel-manned conventional Go ([`conventional/`](conventional/service.go)) with real unified diffs, blast-radius maps, and live `scope.Recorder` + `fx.Replace` cutoff traces.
+> - Explore the **[Interactive Comparison App](https://dustinheestand.github.io/godi/)** ([`../docs/index.html`](../docs/index.html), works via `file://` too) for a Step 0 &rarr; Step 4 comparison against steel-manned conventional Go ([`conventional/`](conventional/service.go)) with real unified diffs, side-by-side unit test &amp; behavior-preservation comparisons, and live `scope.Recorder` + `fx.Replace` cutoff traces.
 > - Read **[`EVOLUTION.md`](EVOLUTION.md)** for a commit-by-commit walkthrough of adding cross-cutting policy plugins, prefactoring intermediate nodes, switching sync fields to lazy async lookups, replacing bare Go structs with real HTTP+JSON inbound I/O, and splitting fake in-memory storage into real domain outbound collaborators.
 > - Read **[`TESTING.md`](TESTING.md)** for the Go testing philosophy used throughout this demo: focused behavioral tests, `fx`-wired unit tests, zero-default `setUp*` helpers, opaque `scopeToken` doubles, and mock-free real collaborator testing.
 

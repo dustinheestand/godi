@@ -19,7 +19,8 @@
       conventional: null,
       godi: null,
     },
-    traceIndex: 3, // default to webhook-git-tag (most dramatic DAG + cutoffs!)
+    featureTestIdx: 0, // 0..3 -> Steps 1..4
+    traceIndex: 3, // default to webhook-git-tag
     cutoffs: {
       authorHandle: false,
       authorRiskScore: false,
@@ -88,6 +89,18 @@
     return active.length === 0 ? "none" : active.join("+");
   }
 
+  function switchTab(target) {
+    state.activeTab = target;
+    document.querySelectorAll(".nav-tab").forEach((b) => {
+      const isAct = b.getAttribute("data-tab") === target;
+      b.classList.toggle("active", isAct);
+      b.setAttribute("aria-selected", String(isAct));
+    });
+    document.querySelectorAll(".tab-panel").forEach((p) => {
+      p.classList.toggle("active", p.id === "tab-" + target);
+    });
+  }
+
   function pickDefaultFile(track) {
     const changed = track.files.filter((f) => f.status !== "untouched");
     if (changed.length === 0) return null;
@@ -133,20 +146,8 @@
   }
 
   function initTabs() {
-    const buttons = document.querySelectorAll(".nav-tab");
-    buttons.forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const target = btn.getAttribute("data-tab");
-        state.activeTab = target;
-        buttons.forEach((b) => {
-          const isAct = b === btn;
-          b.classList.toggle("active", isAct);
-          b.setAttribute("aria-selected", String(isAct));
-        });
-        document.querySelectorAll(".tab-panel").forEach((p) => {
-          p.classList.toggle("active", p.id === "tab-" + target);
-        });
-      });
+    document.querySelectorAll(".nav-tab").forEach((btn) => {
+      btn.addEventListener("click", () => switchTab(btn.getAttribute("data-tab")));
     });
 
     document.addEventListener("keydown", (e) => {
@@ -209,6 +210,10 @@
   function renderStepBrief() {
     const s = currentStep();
     const takeawayCls = s.winnerSide === "conventional" ? "conv-wins" : "godi-wins";
+    const jumpBtn =
+      s.index >= 1
+        ? `<div style="margin-top:10px;"><button class="btn btn-sm active" id="jump-to-step-test" type="button">Compare how Step ${s.index} is unit-tested &rarr;</button></div>`
+        : "";
     const el = document.getElementById("step-brief");
     el.innerHTML = `
       <div>
@@ -218,6 +223,7 @@
           <strong>Honest Engineering Takeaway</strong>
           ${esc(s.honestTakeaway)}
         </div>
+        ${jumpBtn}
       </div>
       <div class="highlights-grid">
         <div class="highlight-card">
@@ -230,6 +236,15 @@
         </div>
       </div>
     `;
+
+    const jumpEl = document.getElementById("jump-to-step-test");
+    if (jumpEl) {
+      jumpEl.addEventListener("click", () => {
+        state.featureTestIdx = s.index - 1;
+        renderTestingTab();
+        switchTab("testing");
+      });
+    }
   }
 
   function filterFiles(files) {
@@ -250,30 +265,28 @@
     const track = step[side];
     const m = track.metrics;
     const isBaseline = step.index === 0;
-    const prevProdTotal = Math.max(1, m.totalProdFiles - m.newProdFiles);
-    const modPct = Math.round((m.existingProdModified / prevProdTotal) * 100);
 
-    const modProdDisplay = isBaseline
-      ? `${m.newProdFiles} new`
-      : `${m.existingProdModified} / ${prevProdTotal}`;
-    const modProdSub = isBaseline
-      ? "initial baseline"
-      : `${modPct}% of existing prod`;
+    const prevUnitTests = Math.max(1, m.totalUnitTestFiles - m.newUnitTestFiles);
+    const untouchedUnit = Math.max(0, prevUnitTests - m.existingUnitTestsModified);
+    const untouchedPct = Math.round((untouchedUnit / prevUnitTests) * 100);
 
-    const modTestPrev = Math.max(1, m.totalTestFiles - m.newTestFiles);
-    const modTestDisplay = isBaseline
-      ? `${m.newTestFiles} new`
-      : `${m.existingTestsModified} / ${modTestPrev}`;
-    const modTestSub = isBaseline
-      ? "100% covered"
-      : `${m.newTestFiles} new test file${m.newTestFiles === 1 ? "" : "s"}`;
+    const unitPreservedVal = isBaseline
+      ? `${m.newUnitTestFiles} isolated`
+      : `${untouchedUnit} / ${prevUnitTests}`;
+    const unitPreservedSub = isBaseline
+      ? "initial test suite"
+      : `${untouchedPct}% untouched (${m.existingUnitTestsModified} mod)`;
 
-    const prodWarnClass =
-      !isBaseline && side === "conventional" && m.existingProdModified >= 2
-        ? "kpi-warn"
-        : !isBaseline && side === "godi" && m.existingProdModified <= 3
-          ? "kpi-good"
+    const unitKpiClass = isBaseline
+      ? ""
+      : untouchedPct >= 90
+        ? "kpi-good"
+        : untouchedPct === 0
+          ? "kpi-warn"
           : "";
+
+    const collabText = side === "godi" ? step.CollabTestGodi || step.collabTestGodi : step.CollabTestConv || step.collabTestConv;
+    const collabKpiClass = side === "godi" ? "kpi-good" : "kpi-warn";
 
     const visibleFiles = filterFiles(track.files);
     const selectedPath = state.selectedFile[side];
@@ -307,20 +320,20 @@
         <span class="commit-pill" title="${esc(track.commitMessage)}">${esc(track.commitSHA)} &middot; cov ${esc(m.coverage)}</span>
       </div>
       <div class="kpi-grid">
-        <div class="kpi ${prodWarnClass}">
-          <div class="kpi-label">${isBaseline ? "Baseline Prod" : "Existing Prod Mod"}</div>
-          <div class="kpi-val">${modProdDisplay}</div>
-          <div class="kpi-sub">${modProdSub}</div>
+        <div class="kpi ${unitKpiClass}">
+          <div class="kpi-label">${isBaseline ? "Unit Test Files" : "Unit Tests Preserved"}</div>
+          <div class="kpi-val">${unitPreservedVal}</div>
+          <div class="kpi-sub">${unitPreservedSub}</div>
         </div>
-        <div class="kpi">
-          <div class="kpi-label">${isBaseline ? "Baseline Tests" : "Existing Tests Mod"}</div>
-          <div class="kpi-val">${modTestDisplay}</div>
-          <div class="kpi-sub">${modTestSub}</div>
+        <div class="kpi ${collabKpiClass}">
+          <div class="kpi-label">Collaborators / Test</div>
+          <div class="kpi-val" style="font-size:0.86rem;line-height:1.25;">${esc(collabText)}</div>
+          <div class="kpi-sub">${side === "godi" ? "mock-free fx unit test" : "full service harness"}</div>
         </div>
         <div class="kpi">
           <div class="kpi-label">Prod Diff</div>
           <div class="kpi-val">+${m.prodLinesAdded} / -${m.prodLinesRemoved}</div>
-          <div class="kpi-sub">${m.newProdFiles} new prod file${m.newProdFiles === 1 ? "" : "s"}</div>
+          <div class="kpi-sub">${isBaseline ? `${m.newProdFiles} baseline files` : `${m.existingProdModified} existing mod · ${m.newProdFiles} new`}</div>
         </div>
         <div class="kpi">
           <div class="kpi-label">Package Size</div>
@@ -360,7 +373,13 @@
     const diffLines = (file.diff || "").split("\n");
     const renderedLines = diffLines
       .map((line) => {
-        if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff --git") || line.startsWith("index ") || line.startsWith("new file mode")) {
+        if (
+          line.startsWith("+++") ||
+          line.startsWith("---") ||
+          line.startsWith("diff --git") ||
+          line.startsWith("index ") ||
+          line.startsWith("new file mode")
+        ) {
           return `<div class="diff-line meta">${esc(line)}</div>`;
         }
         if (line.startsWith("@@")) {
@@ -405,7 +424,150 @@
   }
 
   // =========================================================================
-  // TAB 2: LIVE DAG & FX.REPLACE CUTOFF EXPLORER
+  // TAB 2: UNIT TESTING & BEHAVIOR PRESERVATION
+  // =========================================================================
+  function isConvNoiseLine(line, stepIndex) {
+    const t = line.trim();
+    if (!t) return false;
+    // Highlight unrelated collaborator constructors & unrelated artifact/author/signature seeding
+    if (
+      t.includes("artifactstest.New") ||
+      t.includes("keystoretest.New") ||
+      t.includes("ledgertest.New") ||
+      t.includes("clocktest.New") ||
+      t.includes("SeedArtifact") ||
+      t.includes("SeedVulnReport") ||
+      t.includes("ksCtrl.Sign") ||
+      t.includes("seedSignedBundle")
+    ) {
+      return true;
+    }
+    if (stepIndex !== 4 && t.includes("gitrepotest.New")) return true;
+    if (stepIndex !== 1 && t.includes("policyfiletest.New")) return true;
+    if ((stepIndex === 1 || stepIndex === 3) && t.includes("SeedAuthor")) return true;
+    return false;
+  }
+
+  function isGodiCleanLine(line) {
+    const t = line.trim();
+    return (
+      t.includes("fakesource.Producing") ||
+      t.includes("fakesource.Ambient") ||
+      t.includes("buildGatePolicyWithFx") ||
+      t.includes("buildWithFx[")
+    );
+  }
+
+  function renderTestingTab() {
+    const T = DATA.testability;
+    if (!T) return;
+
+    // 1. Preserved unit tests banner
+    const preservedEl = document.getElementById("preserved-strip");
+    preservedEl.innerHTML = `
+      <div class="section-header" style="margin-bottom:4px;">
+        <h3 class="section-title">
+          Behavior Preservation Proof: <span style="color:var(--godi);">${T.preservedGodiUnitTests.length} / ${T.totalStep0GodiUnitTests}</span> Step-0 <code class="mono">godi</code> unit test files had <strong>0 lines changed</strong> across Steps 1 &rarr; 4
+        </h3>
+        <span class="meta-chip">Conventional Go: <strong>service_test.go modified in all 4 steps</strong></span>
+      </div>
+      <p style="margin:0;font-size:0.84rem;color:var(--text-muted);">
+        Passing these 16 untouched test files after adding a live freeze policy, extracting <code class="mono">AuthorRiskScore</code>, making <code class="mono">destination.env</code> async, and adding <code class="mono">POST /webhooks/git-tag</code> proves existing module contracts were never altered.
+      </p>
+      <div class="preserved-grid">
+        ${T.preservedGodiUnitTests.map((name) => `<span class="shield-chip">&#10003; ${esc(name)}</span>`).join("")}
+      </div>
+    `;
+
+    // 2. Step 1..4 feature test switcher
+    const tabsEl = document.getElementById("feature-test-tabs");
+    tabsEl.innerHTML = T.featureTests
+      .map((ft, idx) => {
+        const act = idx === state.featureTestIdx ? "active" : "";
+        return `
+          <button class="ft-btn ${act}" data-ft="${idx}" type="button">
+            <div class="ft-kicker">Step ${ft.stepIndex}</div>
+            <div class="ft-title">${esc(ft.title.replace(/^Step \d+:\s*Verifying\s*/i, ""))}</div>
+            <div class="ft-counts">
+              Conv: <strong style="color:var(--removed);">${ft.conventional.collaborators} collabs</strong> &middot;
+              godi: <strong style="color:var(--godi);">${ft.godi.collaborators} collab${ft.godi.collaborators === 1 ? "" : "s"}</strong>
+            </div>
+          </button>
+        `;
+      })
+      .join("");
+
+    tabsEl.querySelectorAll("button[data-ft]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.featureTestIdx = Number(btn.getAttribute("data-ft"));
+        renderTestingTab();
+      });
+    });
+
+    // 3. Selected feature test summary + side-by-side real Go code
+    const ft = T.featureTests[state.featureTestIdx];
+    document.getElementById("feature-test-summary").innerHTML = `
+      <h3 style="margin:0 0 6px;font-size:1.05rem;">${esc(ft.title)}</h3>
+      <p style="margin:0;font-size:0.89rem;color:var(--text-muted);">${esc(ft.summary)}</p>
+    `;
+
+    const renderCode = (code, sideKey) =>
+      code
+        .split("\n")
+        .map((line) => {
+          let cls = "code-line";
+          if (sideKey === "conv" && isConvNoiseLine(line, ft.stepIndex)) cls += " hl-noise";
+          if (sideKey === "godi" && isGodiCleanLine(line)) cls += " hl-clean";
+          return `<div class="${cls}">${esc(line)}</div>`;
+        })
+        .join("");
+
+    const gridEl = document.getElementById("test-compare-grid");
+    gridEl.innerHTML = `
+      <div class="test-side-card side-conv">
+        <div class="test-side-meta">
+          <div class="test-side-head">
+            <h3><i class="dot dot-conv"></i> Conventional Go</h3>
+            <span class="collab-badge heavy">${ft.conventional.collaborators} collaborators wired</span>
+          </div>
+          <div class="mono" style="font-size:0.78rem;color:var(--text-muted);">
+            ${esc(ft.conventional.file)} &middot; <strong>${esc(ft.conventional.funcName)}</strong>
+          </div>
+          <div style="font-size:0.81rem;color:var(--text-muted);"><strong>Verifies:</strong> ${esc(ft.conventional.verifies)}</div>
+          <div>
+            <div style="font-size:0.72rem;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-dim);margin-bottom:5px;">Unrelated fixtures required to run this test:</div>
+            <div class="fixture-list">
+              ${ft.conventional.unrelatedFixtures.map((u) => `<span class="fixture-pill noise">${esc(u)}</span>`).join("")}
+            </div>
+          </div>
+        </div>
+        <div class="code-block-go">${renderCode(ft.conventional.code, "conv")}</div>
+      </div>
+
+      <div class="test-side-card side-godi">
+        <div class="test-side-meta">
+          <div class="test-side-head">
+            <h3><i class="dot dot-godi"></i> godi</h3>
+            <span class="collab-badge lean">${ft.godi.collaborators} collaborator${ft.godi.collaborators === 1 ? "" : "s"} wired</span>
+          </div>
+          <div class="mono" style="font-size:0.78rem;color:var(--text-muted);">
+            ${esc(ft.godi.file)} &middot; <strong>${esc(ft.godi.funcName)}</strong>
+          </div>
+          <div style="font-size:0.81rem;color:var(--text-muted);"><strong>Verifies:</strong> ${esc(ft.godi.verifies)}</div>
+          <div>
+            <div style="font-size:0.72rem;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-dim);margin-bottom:5px;">Unrelated fixtures required:</div>
+            <div class="fixture-list">
+              ${ft.godi.unrelatedFixtures.map((u) => `<span class="fixture-pill clean">${esc(u)}</span>`).join("")}
+            </div>
+          </div>
+        </div>
+        <div class="code-block-go">${renderCode(ft.godi.code, "godi")}</div>
+      </div>
+    `;
+  }
+
+  // =========================================================================
+  // TAB 3: LIVE DAG & FX.REPLACE CUTOFF EXPLORER
   // =========================================================================
   function initDagControls() {
     document.getElementById("preset-none").addEventListener("click", () => {
@@ -505,14 +667,12 @@
     }).join("");
   }
 
-  // Layered DAG layout aligned with actual gatekeeper scope.Recorder node names.
   function buildDagModel(traceId) {
     const isDry = traceId === "dry-run-ok" || traceId === "dry-run-bad-env";
     const isProm = traceId === "promote-routed";
     const isHook = traceId === "webhook-git-tag";
 
     const nodes = [
-      // Column 1: Inbound Wire Decoding (x=20)
       {
         id: "inbound",
         x: 20, y: 185, w: 175, h: 72,
@@ -521,8 +681,6 @@
         matchNodes: isDry ? ["dryRunPayload"] : isProm ? ["promotePayload"] : ["commitPromotePayload"],
         io: "Inbound HTTP+JSON",
       },
-
-      // Column 2: Boundary & Outbound I/O Resolution (x=235)
       {
         id: "gitChain",
         x: 235, y: 24, w: 180, h: 66,
@@ -567,8 +725,6 @@
         matchNodes: ["artifactRecord"],
         io: "HTTP Artifacts API",
       },
-
-      // Column 3: Shared Domain Graph & Per-Artifact I/O (x=460)
       {
         id: "authorProfile",
         x: 460, y: 40, w: 176, h: 64,
@@ -611,8 +767,6 @@
         matchNodes: ["vulnReport"],
         io: "HTTP Vuln Scanner",
       },
-
-      // Column 4: Pure Policy Plugins (x=685)
       {
         id: "gatePolicies",
         x: 685, y: 95, w: 190, h: 92,
@@ -635,8 +789,6 @@
         ],
         io: "5x pure ArtifactScope plugins",
       },
-
-      // Column 5: Aggregation & Durable Side Effect (x=920)
       {
         id: "gateDecision",
         x: 920, y: 120, w: 180, h: 80,
@@ -658,7 +810,7 @@
         x: 920, y: 348, w: 180, h: 72,
         title: "promotionWriter",
         sub: "append promotions.jsonl",
-        matchNodes: [], // side effect tracked via collaboratorCalls.ledgerCommit
+        matchNodes: [],
         isLedger: true,
         io: "Durable JSONL file",
       },
@@ -711,7 +863,6 @@
     const { nodes, edges } = buildDagModel(tr.id);
     const nodeMap = new Map(nodes.map((n) => [n.id, n]));
 
-    // Determine state and aggregate stats for every node in the DAG.
     const nodeState = new Map();
     for (const n of nodes) {
       let computes = 0;
@@ -878,7 +1029,7 @@
   }
 
   // =========================================================================
-  // TAB 3: HONEST TRADEOFFS & STEADY-STATE SUMMARY
+  // TAB 4: HONEST TRADEOFFS & STEADY-STATE SUMMARY
   // =========================================================================
   function renderSteadyState() {
     const s = DATA.steadyState;
@@ -903,7 +1054,7 @@
           <div class="kpi">
             <div class="kpi-label">Test Files / LOC</div>
             <div class="kpi-val">${s.conventional.testFiles} / ${s.conventional.testLines}</div>
-            <div class="kpi-sub">+ shared contract</div>
+            <div class="kpi-sub">7-collab harnesses</div>
           </div>
           <div class="kpi kpi-good">
             <div class="kpi-label">Coverage</div>
@@ -926,12 +1077,12 @@
           <div class="kpi">
             <div class="kpi-label">Prod LOC</div>
             <div class="kpi-val">${s.godi.prodLines}</div>
-            <div class="kpi-sub">isolated modules</div>
+            <div class="kpi-sub">explicit boundaries</div>
           </div>
           <div class="kpi">
             <div class="kpi-label">Test Files / LOC</div>
             <div class="kpi-val">${s.godi.testFiles} / ${s.godi.testLines}</div>
-            <div class="kpi-sub">isolated fx + contract</div>
+            <div class="kpi-sub">0–1 collab unit tests</div>
           </div>
           <div class="kpi kpi-good">
             <div class="kpi-label">Coverage</div>
@@ -955,6 +1106,7 @@
     initEvolutionControls();
     initDagControls();
     renderSteadyState();
+    renderTestingTab();
     selectStep(0);
     renderDagTab();
   }

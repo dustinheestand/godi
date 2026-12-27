@@ -1,8 +1,9 @@
-// Command gencompare extracts real Step 0 -> Step 4 git diffs and blast-radius
-// statistics from the parallel evolution/godi and evolution/conventional
-// branches, executes the real gatekeeper.ServiceModule() in-process with
-// scope.NewRecorder() across all 16 fx.Replace cutoff combinations, and writes
-// docs/data.js for the zero-install interactive comparison web app.
+// Command gencompare extracts real Step 0 -> Step 4 git diffs, blast-radius and
+// test-preservation statistics from the parallel evolution/godi and
+// evolution/conventional branches, captures real side-by-side unit test code,
+// executes gatekeeper.ServiceModule() in-process with scope.NewRecorder()
+// across all 16 fx.Replace cutoff combinations, and writes docs/data.js for
+// the zero-install interactive comparison web app.
 package main
 
 import (
@@ -42,10 +43,11 @@ import (
 )
 
 type comparisonData struct {
-	GeneratedFrom generatedMeta `json:"generatedFrom"`
-	SteadyState   steadyState   `json:"steadyState"`
-	Steps         []stepCompare `json:"steps"`
-	Traces        []traceBundle `json:"traces"`
+	GeneratedFrom generatedMeta   `json:"generatedFrom"`
+	SteadyState   steadyState     `json:"steadyState"`
+	Testability   testabilityData `json:"testability"`
+	Steps         []stepCompare   `json:"steps"`
+	Traces        []traceBundle   `json:"traces"`
 }
 
 type generatedMeta struct {
@@ -67,6 +69,30 @@ type steadySummary struct {
 	Coverage  string `json:"coverage"`
 }
 
+type testabilityData struct {
+	PreservedGodiUnitTests  []string            `json:"preservedGodiUnitTests"`
+	TotalStep0GodiUnitTests int                 `json:"totalStep0GodiUnitTests"`
+	FeatureTests            []featureTestPair   `json:"featureTests"`
+}
+
+type featureTestPair struct {
+	StepIndex    int             `json:"stepIndex"`
+	Title        string          `json:"title"`
+	Summary      string          `json:"summary"`
+	Conventional featureTestSide `json:"conventional"`
+	Godi         featureTestSide `json:"godi"`
+}
+
+type featureTestSide struct {
+	File              string   `json:"file"`
+	FuncName          string   `json:"funcName"`
+	Collaborators     int      `json:"collaborators"`
+	CollaboratorList  []string `json:"collaboratorList"`
+	UnrelatedFixtures []string `json:"unrelatedFixtures"`
+	Verifies          string   `json:"verifies"`
+	Code              string   `json:"code"`
+}
+
 type stepMeta struct {
 	Index           int
 	ID              string
@@ -75,9 +101,11 @@ type stepMeta struct {
 	Requirement     string
 	HonestTakeaway  string
 	WinnerBadge     string
-	WinnerSide      string // "conventional" | "godi" | "crossover"
+	WinnerSide      string // "conventional" | "godi"
 	HighlightsGodi  []string
 	HighlightsConv  []string
+	CollabTestGodi  string
+	CollabTestConv  string
 }
 
 type stepCompare struct {
@@ -91,6 +119,8 @@ type stepCompare struct {
 	WinnerSide     string      `json:"winnerSide"`
 	HighlightsGodi []string    `json:"highlightsGodi"`
 	HighlightsConv []string    `json:"highlightsConv"`
+	CollabTestGodi string      `json:"collabTestGodi"`
+	CollabTestConv string      `json:"collabTestConv"`
 	Godi           trackCommit `json:"godi"`
 	Conventional   trackCommit `json:"conventional"`
 }
@@ -103,42 +133,47 @@ type trackCommit struct {
 }
 
 type commitMetrics struct {
-	ExistingProdModified  int    `json:"existingProdModified"`
-	ExistingTestsModified int    `json:"existingTestsModified"`
-	NewProdFiles          int    `json:"newProdFiles"`
-	NewTestFiles          int    `json:"newTestFiles"`
-	TotalProdFiles        int    `json:"totalProdFiles"`
-	TotalTestFiles        int    `json:"totalTestFiles"`
-	ProdLinesAdded        int    `json:"prodLinesAdded"`
-	ProdLinesRemoved      int    `json:"prodLinesRemoved"`
-	TestLinesAdded        int    `json:"testLinesAdded"`
-	TestLinesRemoved      int    `json:"testLinesRemoved"`
-	TotalProdLines        int    `json:"totalProdLines"`
-	TotalTestLines        int    `json:"totalTestLines"`
-	Coverage              string `json:"coverage"`
+	ExistingProdModified             int    `json:"existingProdModified"`
+	ExistingTestsModified            int    `json:"existingTestsModified"`
+	ExistingUnitTestsModified        int    `json:"existingUnitTestsModified"`
+	ExistingIntegrationTestsModified int    `json:"existingIntegrationTestsModified"`
+	NewProdFiles                     int    `json:"newProdFiles"`
+	NewTestFiles                     int    `json:"newTestFiles"`
+	NewUnitTestFiles                 int    `json:"newUnitTestFiles"`
+	TotalProdFiles                   int    `json:"totalProdFiles"`
+	TotalTestFiles                   int    `json:"totalTestFiles"`
+	TotalUnitTestFiles               int    `json:"totalUnitTestFiles"`
+	ProdLinesAdded                   int    `json:"prodLinesAdded"`
+	ProdLinesRemoved                 int    `json:"prodLinesRemoved"`
+	TestLinesAdded                   int    `json:"testLinesAdded"`
+	TestLinesRemoved                 int    `json:"testLinesRemoved"`
+	TotalProdLines                   int    `json:"totalProdLines"`
+	TotalTestLines                   int    `json:"totalTestLines"`
+	Coverage                         string `json:"coverage"`
 }
 
 type fileEntry struct {
-	Path     string `json:"path"`
-	Name     string `json:"name"`
-	Category string `json:"category"`
-	IsTest   bool   `json:"isTest"`
-	Status   string `json:"status"` // "added" | "modified" | "untouched"
-	Added    int    `json:"added"`
-	Removed  int    `json:"removed"`
-	Lines    int    `json:"lines"`
-	Diff     string `json:"diff,omitempty"`
+	Path              string `json:"path"`
+	Name              string `json:"name"`
+	Category          string `json:"category"`
+	IsTest            bool   `json:"isTest"`
+	IsIntegrationTest bool   `json:"isIntegrationTest"`
+	Status            string `json:"status"` // "added" | "modified" | "untouched"
+	Added             int    `json:"added"`
+	Removed           int    `json:"removed"`
+	Lines             int    `json:"lines"`
+	Diff              string `json:"diff,omitempty"`
 }
 
 type traceBundle struct {
-	ID              string              `json:"id"`
-	Label           string              `json:"label"`
-	Method          string              `json:"method"`
-	Path            string              `json:"path"`
-	RequestBody     string              `json:"requestBody"`
-	RequestHeaders  map[string]string   `json:"requestHeaders"`
-	Description     string              `json:"description"`
-	Cutoffs         map[string]traceRun `json:"cutoffs"`
+	ID             string              `json:"id"`
+	Label          string              `json:"label"`
+	Method         string              `json:"method"`
+	Path           string              `json:"path"`
+	RequestBody    string              `json:"requestBody"`
+	RequestHeaders map[string]string   `json:"requestHeaders"`
+	Description    string              `json:"description"`
+	Cutoffs        map[string]traceRun `json:"cutoffs"`
 }
 
 type traceRun struct {
@@ -176,18 +211,20 @@ var stepDefinitions = []stepMeta{
 		ShortTitle:  "Step 0: Baseline",
 		Title:       "Step 0 — Baseline Release Gatekeeper (DryRun + Promote)",
 		Requirement: "Ship two HTTP+JSON endpoints (POST /v1/dry-run and POST /v1/releases/{ticket_id}/promote with required destination.env), Directory author lookup, Artifact/Vuln HTTP RPCs, real Ed25519 signature verification, 6 policies (author-trust + 5 artifact policies), and a durable JSONL promotion ledger.",
-		HonestTakeaway: "Conventional Go wins cleanly at Step 0. Three focused production files (647 LOC) vs. 21 godi files (1,465 LOC). If your service will stay this shape forever, godi is genuinely YAGNI.",
-		WinnerBadge: "Conventional Go is simpler",
+		HonestTakeaway: "Conventional Go wins on code size at Step 0 (3 prod files / 647 LOC vs. 21 prod files / 1,465 LOC). If your service stops here, godi is YAGNI. What godi buys up front is 20 hermetic unit-test boundaries that stay untouched as requirements grow.",
+		WinnerBadge: "Conventional Go is smaller",
 		WinnerSide:  "conventional",
+		CollabTestGodi: "0–1 per unit test",
+		CollabTestConv: "5 wired per service test",
 		HighlightsConv: []string{
 			"Only 3 production files (service.go, policies.go, handlers.go) — easy to read top-to-bottom.",
 			"evaluateInput passes plain domain.AuthorHandle and domain.Environment values directly.",
-			"Zero framework concepts beyond standard net/http, sync.WaitGroup, and plain policy functions.",
+			"Tradeoff: verifying orchestration requires wiring all 5 collaborators and seeding authors + signed artifacts + vulns.",
 		},
 		HighlightsGodi: []string{
-			"Higher upfront ceremony: concrete RPC scopes, AuthorScope/GateScope marker interfaces, and one file per Source node.",
-			"Upfront investment establishes compile-time opaque scopes, singleflight memoization, and MultiBinder policy extension points.",
-			"Every node already has a 100% isolated fx unit test using fakesource.Producing.",
+			"Higher upfront prod LOC: explicit concrete scopes, AuthorScope/GateScope marker interfaces, and 1 file per Source node.",
+			"Every node gets a tightly scoped fx unit test using fakesource.Producing (0–1 collaborators, zero mocks).",
+			"Establishes behavior-preservation boundaries before cross-cutting features arrive.",
 		},
 	},
 	{
@@ -196,18 +233,20 @@ var stepDefinitions = []stepMeta{
 		ShortTitle:  "Step 1: Freeze Policy",
 		Title:       "Step 1 — Add cross-cutting freeze-window policy reading live freeze.json",
 		Requirement: "Read a live freeze.json file from disk once per request via *policyfile.Store (never cached across requests) and block prod releases during an active freeze unless the author has Maintainer trust AND the caller is in team \"oncall\".",
-		HonestTakeaway: "The first crossover point: Conventional Go must edit its central orchestrator (service.go), expand its shared GateEvalInput bag (policies.go), and update existing test setup. godi drops in two new files and adds 2 lines to module.go — zero existing business logic or tests modified.",
-		WinnerBadge: "godi: 0 existing logic files modified",
+		HonestTakeaway: "Yes, godi adds more prod LOC (115 vs. 48) because freezeWindow and freezeWindowPolicy are explicit nodes. In exchange, 0 existing business files and 0 existing unit tests are modified (20/20 untouched), and freeze_policy_test.go verifies real fx wiring with 0 collaborators — vs. 6 collaborators + unrelated Ed25519 artifact fixtures in conventional Go.",
+		WinnerBadge: "godi: 0 existing unit tests touched",
 		WinnerSide:  "godi",
+		CollabTestGodi: "0 (policy) / 1 (policyfile)",
+		CollabTestConv: "6 collaborators + signed artifacts",
 		HighlightsGodi: []string{
-			"Add freeze_window.go + freeze_policy.go and register 2 lines in module.go.",
-			"0 existing business files modified — gate_decision.go, handlers, and all 6 existing policies stay untouched.",
-			"0 existing tests broken or modified; singleflight ensures freeze.json is read once per request automatically.",
+			"0 existing business files and 0/20 existing unit tests touched — ironclad proof of behavior preservation.",
+			"freeze_policy_test.go tests real fx wiring + error propagation with 0 collaborators (only its 5 direct inputs via fakesource).",
+			"freeze_window_test.go wires only policyfiletest — no authors, artifacts, keystore, ledger, or HTTP.",
 		},
 		HighlightsConv: []string{
-			"Must expand Config, Service, NewService, and GateEvalInput (adding Freeze, Caller, Now).",
-			"Must edit Service.evaluateGate to launch a new errGroup goroutine for PolicyFile.ReadFreezeWindow.",
-			"Must update existing Config{} setups in service_test.go.",
+			"Smaller prod diff (+48 LOC), but must edit Config, Service, GateEvalInput, evaluateGate, and existing service_test.go setup.",
+			"Unit-testing FreezeWindowPolicy alone misses evaluateGate wiring, single-read dedup, and error propagation.",
+			"TestService_freezeWindowPolicy must wire all 6 collaborators and seed unrelated authors + Ed25519-signed artifacts + vulns.",
 		},
 	},
 	{
@@ -216,18 +255,20 @@ var stepDefinitions = []stepMeta{
 		ShortTitle:  "Step 2: Risk Diamond",
 		Title:       "Step 2 — Extract AuthorRiskScore diamond & add author-risk gate policy",
 		Requirement: "Split numeric AuthorRiskScore (0–100) out of trust derivation and enforce a prod gate policy blocking score >= 50. Both author-trust and author-risk must share a single Directory.LookupAuthor RPC per request.",
-		HonestTakeaway: "In Conventional Go, sharing a newly extracted intermediate value across two consumers means manually wiring local variables inside evaluateGate and widening GateEvalInput again. In godi, extracting AuthorRiskScore creates a singleflight diamond automatically AND gives tests a new 1-line fx.Replace cutoff.",
-		WinnerBadge: "godi: automatic diamond + shallow test cutoff",
+		HonestTakeaway: "Again, godi writes more prod lines (+113 vs. +33), yet 21/22 existing unit tests remain untouched — only author_trust_test.go changes, and it actually gets simpler (cuts off at AuthorRiskScore instead of AuthorProfile). Meanwhile risk_policy_test.go verifies real fx wiring with 0 collaborators.",
+		WinnerBadge: "godi: 21/22 unit tests untouched",
 		WinnerSide:  "godi",
+		CollabTestGodi: "0 collaborators (pure fx unit test)",
+		CollabTestConv: "6 collaborators + signed artifacts",
 		HighlightsGodi: []string{
-			"Add author_risk.go + risk_policy.go; author_trust.go switches its single injected Source from AuthorProfile to AuthorRiskScore.",
-			"author_trust_test.go gets simpler (cuts off directly at AuthorRiskScore — no AuthorProfile fixture needed).",
-			"Singleflight diamond guarantees 1 LookupAuthor RPC shared between authorTrust and author-risk automatically.",
+			"21/22 existing unit tests untouched; author_trust_test.go simplifies by cutting off at AuthorRiskScore.",
+			"risk_policy_test.go and author_risk_test.go wire 0 collaborators — zero mocks, zero artifacts, zero HTTP.",
+			"Singleflight diamond guarantees 1 LookupAuthor RPC shared across authorTrust and author-risk structurally.",
 		},
 		HighlightsConv: []string{
-			"Must edit evaluateGate to compute risk before trust, hold risk in a local variable, and pass it into GateEvalInput.",
-			"Must widen GateEvalInput again (Risk field) and register AuthorRiskPolicy in DefaultGatePolicies.",
-			"Author risk and trust remain coupled to the same goroutine inside service.go.",
+			"Smaller prod diff (+33/-5 LOC), but modifies evaluateGate, GateEvalInput, DefaultGatePolicies, and service_test.go.",
+			"To verify risk+trust share 1 LookupAuthor call, TestService_authorRiskDiamond wires all 6 collaborators + signed artifacts.",
+			"Author risk and trust remain coupled inside the same goroutine in service.go.",
 		},
 	},
 	{
@@ -236,18 +277,20 @@ var stepDefinitions = []stepMeta{
 		ShortTitle:  "Step 3: Lazy Ticket Routing",
 		Title:       "Step 3 — Make Promote destination.env optional (lazy ticket routing)",
 		Requirement: "Allow POST /v1/releases/{ticket_id}/promote to omit destination.env; when omitted, lazily resolve the target environment via Directory.LookupTicketEnv(ticket_id) once per request in parallel with author/artifact lookups. DryRun stays synchronous.",
-		HonestTakeaway: "The abstraction leak appears in Conventional Go: making ONE endpoint's Environment input async forces evaluateInput.env to become a resolveEnv closure, forces a new goroutine in evaluateGate, and forces editing handleDryRun even though DryRun's spec did not change. In godi, dry_run_* and gate_decision.go have 0 lines changed.",
-		WinnerBadge: "godi: DryRun & core graph 100% untouched",
+		HonestTakeaway: "Conventional Go's smaller prod diff (+34/-19) leaks across boundaries: handleDryRun must be edited even though DryRun did not change, and testing lazy ticket routing wires all 6 collaborators + signed artifacts. In godi, 23/24 existing unit tests stay untouched (dry_run_* has 0 edits) and promote_env_test.go wires ONLY directorytest.",
+		WinnerBadge: "godi: 1 collaborator to test routing",
 		WinnerSide:  "godi",
+		CollabTestGodi: "1 (directorytest only)",
+		CollabTestConv: "6 collaborators + signed artifacts",
 		HighlightsGodi: []string{
-			"Add promote_env.go and switch PromoteScope's GateScope Environment case from sync field extraction to RequestedEnv -> LookupTicketEnv.",
-			"dry_run_inputs.go, dry_run_handler.go, gate_decision.go, http.go, and all 7 policies have 0 lines changed.",
-			"fxscope.ProvideCase makes sync-vs-async resolution invisible to every downstream consumer.",
+			"23/24 existing unit tests untouched (only promote_inputs_test.go updates for optional destination.env).",
+			"promote_env_test.go wires ONLY directorytest + 2 fakesources — tests explicit skip, lazy lookup, 404, and backend errors cleanly.",
+			"dry_run_inputs.go, dry_run_handler.go, gate_decision.go, and all 7 policies have 0 lines changed.",
 		},
 		HighlightsConv: []string{
-			"Must change evaluateInput.env from domain.Environment to resolveEnv func(context.Context) (domain.Environment, error).",
-			"Must add a new errGroup goroutine in Service.evaluateGate to invoke in.resolveEnv(ctx) concurrently.",
-			"Must edit handleDryRun (whose requirements did not change!) just to wrap its sync env in a trivial closure.",
+			"Must change evaluateInput.env into a resolveEnv closure and launch a new errGroup goroutine in evaluateGate.",
+			"Must edit handleDryRun (whose requirements did not change!) just to wrap its sync env in a closure.",
+			"TestService_promoteOptionalEnvRoutesLazily wires all 6 collaborators and seeds unrelated author + signed artifact + vuln report.",
 		},
 	},
 	{
@@ -256,18 +299,20 @@ var stepDefinitions = []stepMeta{
 		ShortTitle:  "Step 4: Git-Tag Webhook",
 		Title:       "Step 4 — Add POST /webhooks/git-tag with parallel git + directory chain",
 		Requirement: "Accept third-party permissive JSON webhooks with no author field, environment embedded in refs/tags/<env>/<tag>, and ticket ID in X-Webhook-Delivery. Resolve AuthorHandle via real git show -> Directory.LookupAuthorByEmail in parallel with artifact/Ed25519/vuln fan-out.",
-		HonestTakeaway: "Full payoff: Conventional Go widens Config/Service again, converts evaluateInput.author to a resolveAuthor closure, and edits BOTH handleDryRun and handlePromote alongside evaluateGate. godi adds CommitPromoteScope + 4 additive files while DryRun, Promote, gateDecision, and all 8 policies stay 100% untouched.",
-		WinnerBadge: "godi: 0 edits to DryRun, Promote, or any policy",
+		HonestTakeaway: "Full verifiability payoff: godi writes more prod code (+330 vs. +137), but 23/25 existing unit tests stay 100% untouched (0 edits to DryRun, Promote, gateDecision, or ANY of the 8 policies or their unit tests), and each new async hop (commitRecord, authorByEmail) gets a ~90-line hermetic unit test wiring exactly 1 collaborator.",
+		WinnerBadge: "godi: 23/25 unit tests untouched",
 		WinnerSide:  "godi",
+		CollabTestGodi: "1 per hop (gitrepo / directory)",
+		CollabTestConv: "7 collaborators + full HTTP handler",
 		HighlightsGodi: []string{
-			"Add commit_record.go, author_by_email.go, commit_promote_inputs.go, commit_promote_handler.go + register CommitPromoteScope.",
-			"DryRun, Promote, promote_env, gate_decision, author_profile, author_risk, author_trust, and all 8 policies: 0 lines changed.",
-			"Honest trade-off visible in diff: adding required *gitrepo.Client to ServiceModule updates full-ServiceModule integration tests (while all 20+ isolated unit tests stay untouched).",
+			"23/25 existing unit tests untouched — only scopes_test.go & http_test.go (plus integration_test.go) change for the new route.",
+			"commit_record_test.go wires ONLY gitrepotest; author_by_email_test.go wires ONLY directorytest.",
+			"DryRun, Promote, promote_env, gate_decision, and all 8 policies & their unit tests have 0 lines changed.",
 		},
 		HighlightsConv: []string{
-			"Must expand Config, Service, and NewService to carry *gitrepo.Client.",
-			"Must change evaluateInput.author into resolveAuthor func(context.Context) (domain.AuthorHandle, error) and edit evaluateGate.",
-			"Must modify BOTH handleDryRun AND handlePromote (neither endpoint changed!) to wrap their sync author in closures.",
+			"Must widen Config/Service with *gitrepo.Client, convert evaluateInput.author into a closure, and edit BOTH handleDryRun & handlePromote.",
+			"Cannot unit-test the git show -> LookupAuthorByEmail closure independently without running handleCommitPromote + evaluateGate.",
+			"Existing tests in service_test.go must update Config{} with GitRepo alongside adding webhook scenarios.",
 		},
 	},
 }
@@ -309,6 +354,8 @@ func main() {
 			WinnerSide:     def.WinnerSide,
 			HighlightsGodi: def.HighlightsGodi,
 			HighlightsConv: def.HighlightsConv,
+			CollabTestGodi: def.CollabTestGodi,
+			CollabTestConv: def.CollabTestConv,
 			Godi:           godiCommits[i],
 			Conventional:   convCommits[i],
 		}
@@ -316,6 +363,11 @@ func main() {
 
 	gLast := godiCommits[len(godiCommits)-1].Metrics
 	cLast := convCommits[len(convCommits)-1].Metrics
+
+	testability, err := buildTestabilityData(absRepo, godiCommits)
+	if err != nil {
+		log.Fatalf("build testability data: %v", err)
+	}
 
 	traces, err := captureLiveTraces()
 	if err != nil {
@@ -344,8 +396,9 @@ func main() {
 				Coverage:  "100.0%",
 			},
 		},
-		Steps:  steps,
-		Traces: traces,
+		Testability: testability,
+		Steps:       steps,
+		Traces:      traces,
 	}
 
 	rawJSON, err := json.MarshalIndent(payload, "", "  ")
@@ -355,8 +408,8 @@ func main() {
 
 	var buf bytes.Buffer
 	buf.WriteString("// Auto-generated by `cd demo && go run ./tools/gencompare`.\n")
-	buf.WriteString("// Contains real git diffs from evolution/godi & evolution/conventional plus\n")
-	buf.WriteString("// real live scope.Recorder traces from gatekeeper.ServiceModule().\n")
+	buf.WriteString("// Contains real git diffs from evolution/godi & evolution/conventional,\n")
+	buf.WriteString("// real side-by-side unit tests, and live scope.Recorder traces.\n")
 	buf.WriteString("window.COMPARISON_DATA = ")
 	buf.Write(rawJSON)
 	buf.WriteString(";\n")
@@ -367,8 +420,297 @@ func main() {
 	if err := os.WriteFile(*outPath, buf.Bytes(), 0o644); err != nil {
 		log.Fatalf("write %s: %v", *outPath, err)
 	}
-	fmt.Printf("Wrote %s (%d bytes, %d evolution steps, %d live trace scenarios x 16 cutoff states)\n",
-		*outPath, buf.Len(), len(steps), len(traces))
+	fmt.Printf("Wrote %s (%d bytes, %d evolution steps, %d preserved unit tests, %d live trace scenarios x 16 cutoff states)\n",
+		*outPath, buf.Len(), len(steps), len(testability.PreservedGodiUnitTests), len(traces))
+}
+
+// =============================================================================
+// TESTABILITY & BEHAVIOR-PRESERVATION EXTRACTION
+// =============================================================================
+
+func isIntegrationOrHelperTest(name string) bool {
+	return name == "integration_test.go" || name == "contract_test.go" || name == "testhelpers_test.go"
+}
+
+func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilityData, error) {
+	// Identify all Step 0 godi unit test files that stayed 100% untouched across Steps 1..4.
+	step0UnitTests := make(map[string]bool)
+	for _, f := range godiCommits[0].Files {
+		if f.IsTest && !f.IsIntegrationTest {
+			step0UnitTests[f.Name] = true
+		}
+	}
+	modifiedLater := make(map[string]bool)
+	for i := 1; i < len(godiCommits); i++ {
+		for _, f := range godiCommits[i].Files {
+			if f.Status != "untouched" {
+				modifiedLater[f.Name] = true
+			}
+		}
+	}
+	var preserved []string
+	for name := range step0UnitTests {
+		if !modifiedLater[name] {
+			preserved = append(preserved, name)
+		}
+	}
+	sort.Strings(preserved)
+
+	convTestPath := filepath.Join(repoDir, "demo/conventional/service_test.go")
+	contractPath := filepath.Join(repoDir, "demo/contracttest/contract.go")
+	freezeTestPath := filepath.Join(repoDir, "demo/gatekeeper/freeze_policy_test.go")
+	riskTestPath := filepath.Join(repoDir, "demo/gatekeeper/risk_policy_test.go")
+	promoteEnvTestPath := filepath.Join(repoDir, "demo/gatekeeper/promote_env_test.go")
+	authorByEmailTestPath := filepath.Join(repoDir, "demo/gatekeeper/author_by_email_test.go")
+
+	convFreezeCode, err := extractGoFunc(convTestPath, "func TestService_freezeWindowPolicy(")
+	if err != nil {
+		return testabilityData{}, err
+	}
+	godiFreezeCode, err := extractGoSlice(freezeTestPath, "type freezePolicyController struct", "func TestFreezeWindowPolicy_timeWindowAndEnvironment(")
+	if err != nil {
+		return testabilityData{}, err
+	}
+
+	convRiskCode, err := extractGoFunc(convTestPath, "func TestService_authorRiskDiamond(")
+	if err != nil {
+		return testabilityData{}, err
+	}
+	godiRiskCode, err := extractGoSlice(riskTestPath, "type riskPolicyController struct", "func TestAuthorRiskPolicy_propagatesUpstreamErrors(")
+	if err != nil {
+		return testabilityData{}, err
+	}
+
+	convPromoteEnvCode, err := extractGoFunc(convTestPath, "func TestService_promoteOptionalEnvRoutesLazily(")
+	if err != nil {
+		return testabilityData{}, err
+	}
+	godiPromoteEnvCode, err := extractGoSlice(promoteEnvTestPath, "type promoteEnvController struct", "func TestPromoteEnvSource_notFoundWhenTicketHasNoRoute(")
+	if err != nil {
+		return testabilityData{}, err
+	}
+
+	convWebhookCode, err := extractGoBlock(contractPath, `t.Run("CommitPromote_runsAuthorAndArtifactBranchesInParallelWithSingleflight"`, "\t})")
+	if err != nil {
+		return testabilityData{}, err
+	}
+	godiAuthorByEmailCode, err := extractGoSlice(authorByEmailTestPath, "type authorByEmailController struct", "func TestAuthorByEmailSource_propagatesDirectoryBackendError(")
+	if err != nil {
+		return testabilityData{}, err
+	}
+
+	return testabilityData{
+		PreservedGodiUnitTests:  preserved,
+		TotalStep0GodiUnitTests: len(step0UnitTests),
+		FeatureTests: []featureTestPair{
+			{
+				StepIndex: 1,
+				Title:     "Step 1: Verifying freeze-window policy wiring & behavior",
+				Summary:   "Testing FreezeWindowPolicy as a bare pure function doesn't prove evaluateGate reads freeze.json once, wires Caller/Now/Trust/Env, or propagates errors. Conventional Go must stand up the whole service with 7 collaborators and seed unrelated Ed25519-signed artifacts; godi tests real fx wiring with 0 collaborators.",
+				Conventional: featureTestSide{
+					File:          "demo/conventional/service_test.go",
+					FuncName:      "TestService_freezeWindowPolicy",
+					Collaborators: 7,
+					CollaboratorList: []string{
+						"artifacts", "directory", "gitrepo", "keystore", "policyfile", "ledger", "clock",
+					},
+					UnrelatedFixtures: []string{
+						"dirCtrl.SeedAuthor(\"alice\")",
+						"ksCtrl.Sign(...) real Ed25519 signatures",
+						"artCtrl.SeedArtifact(...) x2",
+						"artCtrl.SeedVulnReport(...) x2",
+						"Raw HTTP POST /v1/dry-run + JSON unmarshal",
+					},
+					Verifies: "End-to-end freeze block + oncall override + 1 policyfile read, coupled to the entire HTTP & artifact pipeline.",
+					Code:     convFreezeCode,
+				},
+				Godi: featureTestSide{
+					File:             "demo/gatekeeper/freeze_policy_test.go",
+					FuncName:         "setUpFreezePolicy + TestFreezeWindowPolicy_*",
+					Collaborators:    0,
+					CollaboratorList: []string{},
+					UnrelatedFixtures: []string{
+						"None — only the 5 direct Source/Ambient inputs via fakesource",
+					},
+					Verifies: "Real fx wiring (buildGatePolicyWithFx), concurrent source.Group fetch, window/override rules, and all 5 upstream error paths.",
+					Code:     godiFreezeCode,
+				},
+			},
+			{
+				StepIndex: 2,
+				Title:     "Step 2: Verifying AuthorRiskScore diamond & author-risk policy",
+				Summary:   "To prove author-risk and author-trust share one LookupAuthor call in conventional Go, the test wires all 7 collaborators and seeds signed artifacts. In godi, risk_policy_test.go wires 0 collaborators and author_trust_test.go actually gets simpler by cutting off at AuthorRiskScore.",
+				Conventional: featureTestSide{
+					File:          "demo/conventional/service_test.go",
+					FuncName:      "TestService_authorRiskDiamond",
+					Collaborators: 7,
+					CollaboratorList: []string{
+						"artifacts", "directory", "gitrepo", "keystore", "policyfile", "ledger", "clock",
+					},
+					UnrelatedFixtures: []string{
+						"ksCtrl.Sign(...) Ed25519 signature",
+						"artCtrl.SeedArtifact(\"api@v1\")",
+						"artCtrl.SeedVulnReport(\"sha256:api\")",
+						"Raw HTTP POST /v1/dry-run + headers",
+					},
+					Verifies: "High-risk author blocked in prod with 1 directory lookup, coupled to artifact/signature/vuln setup.",
+					Code:     convRiskCode,
+				},
+				Godi: featureTestSide{
+					File:             "demo/gatekeeper/risk_policy_test.go",
+					FuncName:         "setUpRiskPolicy + TestAuthorRiskPolicy_evaluatesVerdict",
+					Collaborators:    0,
+					CollaboratorList: []string{},
+					UnrelatedFixtures: []string{
+						"None — only AuthorRiskScore and Environment via fakesource",
+					},
+					Verifies: "Real fx MultiBinder wiring, prod/staging/dev threshold boundaries (49 vs 50), and upstream error propagation.",
+					Code:     godiRiskCode,
+				},
+			},
+			{
+				StepIndex: 3,
+				Title:     "Step 3: Verifying optional destination.env -> lazy ticket routing",
+				Summary:   "Because resolveEnv is an inline closure inside handlePromote passed into evaluateGate, conventional Go has to stand up all 7 collaborators and seed an author + signed artifact + vuln report just to verify LookupTicketEnv. godi's promote_env_test.go wires ONLY directorytest.",
+				Conventional: featureTestSide{
+					File:          "demo/conventional/service_test.go",
+					FuncName:      "TestService_promoteOptionalEnvRoutesLazily",
+					Collaborators: 7,
+					CollaboratorList: []string{
+						"artifacts", "directory", "gitrepo", "keystore", "policyfile", "ledger", "clock",
+					},
+					UnrelatedFixtures: []string{
+						"dirCtrl.SeedAuthor(\"alice\")",
+						"ksCtrl.Sign(...) Ed25519 signature",
+						"artCtrl.SeedArtifact(\"api@v1\")",
+						"artCtrl.SeedVulnReport(\"sha256:api\")",
+						"Ledger writes + HTTP auth headers",
+					},
+					Verifies: "Explicit env skips ticket lookup, omitted env routes via Directory, unknown ticket -> 404 — through the whole HTTP stack.",
+					Code:     convPromoteEnvCode,
+				},
+				Godi: featureTestSide{
+					File:             "demo/gatekeeper/promote_env_test.go",
+					FuncName:         "setUpPromoteEnv + TestPromoteEnvSource_*",
+					Collaborators:    1,
+					CollaboratorList: []string{"directory (directorytest)"},
+					UnrelatedFixtures: []string{
+						"None — no artifacts, no keystore, no ledger, no clock, no HTTP, no policies",
+					},
+					Verifies: "Real fx wiring + real HTTP+JSON *directory.Client: explicit skip (0 calls), lazy ticket lookup, 404, upstream & backend error propagation.",
+					Code:     godiPromoteEnvCode,
+				},
+			},
+			{
+				StepIndex: 4,
+				Title:     "Step 4: Verifying webhook git show -> email -> author resolution",
+				Summary:   "In conventional Go, the 2-hop resolveAuthor closure lives inside handleCommitPromote and runs inside evaluateGate, so verifying it requires the full 7-collaborator HTTP stack. In godi, commit_record_test.go (gitrepotest only) and author_by_email_test.go (directorytest only) isolate each hop cleanly.",
+				Conventional: featureTestSide{
+					File:          "demo/contracttest/contract.go",
+					FuncName:      "CommitPromote_runsAuthorAndArtifactBranchesInParallelWithSingleflight",
+					Collaborators: 7,
+					CollaboratorList: []string{
+						"artifacts", "directory", "gitrepo", "keystore", "policyfile", "ledger", "clock",
+					},
+					UnrelatedFixtures: []string{
+						"Full 3-artifact Ed25519-signed bundle + VulnReports",
+						"AuthorProfile seeding + freeze.json + JSONL ledger",
+						"Webhook JSON body + X-Webhook-Delivery + X-Caller-* headers",
+					},
+					Verifies: "End-to-end webhook parallel timing and lookup counts, coupled to every collaborator in the service.",
+					Code:     convWebhookCode,
+				},
+				Godi: featureTestSide{
+					File:             "demo/gatekeeper/author_by_email_test.go",
+					FuncName:         "setUpAuthorByEmail + TestAuthorByEmailSource_*",
+					Collaborators:    1,
+					CollaboratorList: []string{"directory (directorytest)"},
+					UnrelatedFixtures: []string{
+						"None — commitRecord_test.go similarly wires ONLY gitrepotest",
+					},
+					Verifies: "Real fx wiring + real HTTP+JSON *directory.Client email lookup, 404 mapping, and zero-call short-circuit on upstream git errors.",
+					Code:     godiAuthorByEmailCode,
+				},
+			},
+		},
+	}, nil
+}
+
+func extractGoFunc(path, prefix string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	lines := strings.Split(string(raw), "\n")
+	start := -1
+	for i, l := range lines {
+		if strings.HasPrefix(l, prefix) {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		return "", fmt.Errorf("%s: prefix %q not found", path, prefix)
+	}
+	end := len(lines)
+	for i := start + 1; i < len(lines); i++ {
+		if lines[i] == "}" {
+			end = i + 1
+			break
+		}
+	}
+	return strings.TrimSpace(strings.Join(lines[start:end], "\n")), nil
+}
+
+func extractGoSlice(path, startPrefix, stopBeforePrefix string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	lines := strings.Split(string(raw), "\n")
+	start, end := -1, len(lines)
+	for i, l := range lines {
+		if start < 0 && strings.HasPrefix(l, startPrefix) {
+			start = i
+		} else if start >= 0 && strings.HasPrefix(l, stopBeforePrefix) {
+			end = i
+			break
+		}
+	}
+	if start < 0 {
+		return "", fmt.Errorf("%s: start %q not found", path, startPrefix)
+	}
+	return strings.TrimSpace(strings.Join(lines[start:end], "\n")), nil
+}
+
+func extractGoBlock(path, startSubstr, endLineExact string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	lines := strings.Split(string(raw), "\n")
+	start := -1
+	for i, l := range lines {
+		if strings.Contains(l, startSubstr) {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		return "", fmt.Errorf("%s: substring %q not found", path, startSubstr)
+	}
+	end := len(lines)
+	for i := start + 1; i < len(lines); i++ {
+		if lines[i] == endLineExact {
+			end = i + 1
+			break
+		}
+	}
+	out := make([]string, 0, end-start)
+	for _, l := range lines[start:end] {
+		out = append(out, strings.TrimPrefix(l, "\t"))
+	}
+	return strings.TrimSpace(strings.Join(out, "\n")), nil
 }
 
 // =============================================================================
@@ -467,6 +809,7 @@ func extractCommit(repoDir, sha, pkgPrefix string) (trackCommit, error) {
 		lineCount := countLines(content)
 		name := filepath.Base(p)
 		isTest := strings.HasSuffix(name, "_test.go")
+		isInteg := isTest && isIntegrationOrHelperTest(name)
 		st := statusByPath[p]
 		if st == "" {
 			st = "untouched"
@@ -486,10 +829,21 @@ func extractCommit(repoDir, sha, pkgPrefix string) (trackCommit, error) {
 			metrics.TotalTestLines += lineCount
 			metrics.TestLinesAdded += c.added
 			metrics.TestLinesRemoved += c.removed
+			if !isInteg {
+				metrics.TotalUnitTestFiles++
+			}
 			if st == "added" {
 				metrics.NewTestFiles++
+				if !isInteg {
+					metrics.NewUnitTestFiles++
+				}
 			} else if st == "modified" {
 				metrics.ExistingTestsModified++
+				if isInteg {
+					metrics.ExistingIntegrationTestsModified++
+				} else {
+					metrics.ExistingUnitTestsModified++
+				}
 			}
 		} else {
 			metrics.TotalProdFiles++
@@ -504,19 +858,20 @@ func extractCommit(repoDir, sha, pkgPrefix string) (trackCommit, error) {
 		}
 
 		files = append(files, fileEntry{
-			Path:     p,
-			Name:     name,
-			Category: categorizeFile(name, isTest),
-			IsTest:   isTest,
-			Status:   st,
-			Added:    c.added,
-			Removed:  c.removed,
-			Lines:    lineCount,
-			Diff:     diffText,
+			Path:              p,
+			Name:              name,
+			Category:          categorizeFile(name, isTest),
+			IsTest:            isTest,
+			IsIntegrationTest: isInteg,
+			Status:            st,
+			Added:             c.added,
+			Removed:           c.removed,
+			Lines:             lineCount,
+			Diff:              diffText,
 		})
 	}
 
-	// Sort: changed prod first, changed tests next, untouched prod, untouched tests.
+	// Sort: changed prod first, changed unit tests, changed integration tests, untouched prod, untouched tests.
 	sort.Slice(files, func(i, j int) bool {
 		ri, rj := fileSortRank(files[i]), fileSortRank(files[j])
 		if ri != rj {
@@ -539,14 +894,16 @@ func fileSortRank(f fileEntry) int {
 		return 0
 	case !f.IsTest && f.Status == "added":
 		return 1
-	case f.IsTest && f.Status == "modified":
+	case f.IsTest && !f.IsIntegrationTest && f.Status == "modified":
 		return 2
-	case f.IsTest && f.Status == "added":
+	case f.IsTest && !f.IsIntegrationTest && f.Status == "added":
 		return 3
-	case !f.IsTest:
+	case f.IsTest && f.IsIntegrationTest && f.Status != "untouched":
 		return 4
-	default:
+	case !f.IsTest:
 		return 5
+	default:
+		return 6
 	}
 }
 
@@ -628,7 +985,7 @@ var liveScenarios = []scenarioSpec{
 			auth.HeaderCallerSubject: "ci-runner",
 			auth.HeaderCallerTeam:    "platform",
 		},
-		Description: "Inbound wire validation fails on target_track='production' -> 400 Bad Request. Notice how boundary errors propagate cleanly through source.Group with zero ledger writes.",
+		Description: "Inbound wire validation fails on target_track='production' -> 400 Bad Request. Notice how boundary errors propagate cleanly through source.Group with zero outbound I/O or ledger writes.",
 	},
 	{
 		ID:     "promote-routed",
@@ -717,7 +1074,6 @@ func runTraceScenario(sc scenarioSpec, cutoffMask int) (traceRun, error) {
 	led, ledCtrl := ledgertest.New(tb)
 	clk, _ := clocktest.New(tb, baseTime)
 
-	// Small realistic latency so concurrent goroutines visibly coalesce on shared nodes.
 	artCtrl.SetLookupDelay(2 * time.Millisecond)
 	dirCtrl.SetLookupDelay(2 * time.Millisecond)
 	gitCtrl.SetLookupDelay(2 * time.Millisecond)
@@ -848,10 +1204,7 @@ func (t *toolTB) TempDir() string {
 	return dir
 }
 
-func (t *toolTB) Cleanup(fn func()) {
-	// Executed via defer cleanupAll in caller if needed.
-	_ = fn
-}
+func (t *toolTB) Cleanup(fn func()) { _ = fn }
 
 func (t *toolTB) Fatalf(format string, args ...any) {
 	log.Fatalf(format, args...)

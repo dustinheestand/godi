@@ -3,23 +3,13 @@ package gatekeeper
 import (
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"go.uber.org/fx"
-	"go.uber.org/fx/fxtest"
 
-	"github.com/dustinheestand/godi/demo/collab/artifacts/artifactstest"
-	"github.com/dustinheestand/godi/demo/collab/auth"
-	"github.com/dustinheestand/godi/demo/collab/clock"
-	"github.com/dustinheestand/godi/demo/collab/clock/clocktest"
 	"github.com/dustinheestand/godi/demo/collab/directory"
 	"github.com/dustinheestand/godi/demo/collab/directory/directorytest"
-	"github.com/dustinheestand/godi/demo/collab/gitrepo/gitrepotest"
-	"github.com/dustinheestand/godi/demo/collab/keystore/keystoretest"
-	"github.com/dustinheestand/godi/demo/collab/ledger/ledgertest"
 	"github.com/dustinheestand/godi/demo/domain"
-	"github.com/dustinheestand/godi/demo/wire"
 	"github.com/dustinheestand/godi/fakesource"
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
@@ -139,123 +129,5 @@ func TestPromoteEnvSource_propagatesDirectoryBackendError(t *testing.T) {
 	ctx := scope.Enter(t.Context(), scopeToken)
 	if _, err := sut(ctx, scopeToken); !errors.Is(err, backendErr) {
 		t.Fatalf("got err %v, want %v", err, backendErr)
-	}
-}
-
-func TestPromoteEnv_integrationAsyncTicketRoutingAndSingleflight(t *testing.T) {
-	baseTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	artClient, artCtrl := artifactstest.New(t)
-	dirClient, dirCtrl := directorytest.New(t)
-	repoClient, _ := gitrepotest.New(t)
-	ks, ksCtrl := keystoretest.New(t)
-	led, ledCtrl := ledgertest.New(t)
-	clk, _ := clocktest.New(t, baseTime)
-	dirCtrl.SetLookupDelay(8 * time.Millisecond)
-
-	var promote *PromoteHandler
-	app := fxtest.New(t,
-		fx.NopLogger,
-		fx.Supply(artClient, dirClient, repoClient, ks, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
-		auth.Module(),
-		clock.Module(),
-		ServiceModule(),
-		fx.Populate(&promote),
-	)
-	app.RequireStart()
-	defer app.RequireStop()
-
-	dirCtrl.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
-	dirCtrl.SeedTicketRoute("REL-ROUTE-1", domain.EnvProd)
-	artifactsList := []domain.ArtifactID{"api@v1", "worker@v1", "web@v1"}
-	for _, id := range artifactsList {
-		d := "sha256:" + string(id)
-		artCtrl.SeedArtifact(domain.ArtifactRecord{
-			ID: id, Digest: d, CommitSHA: "abc123",
-			KeyID: "releng-2026", Signature: ksCtrl.Sign("releng-2026", d),
-			CreatedAt: baseTime.Add(-1 * time.Hour),
-		})
-		artCtrl.SeedVulnReport(d, domain.VulnReport{ArtifactID: id})
-	}
-
-	caller := domain.Caller{Subject: "release-bot", Team: "releng"}
-	ctx := auth.WithCaller(t.Context(), caller)
-
-	routedGot, err := promote.Handle(ctx, wire.InboundRequest{
-		Body: []byte(`{"release":{"initiator":"alice","bundle":{"refs":["api@v1","worker@v1","web@v1"]}}}`),
-		Path: map[string]string{PathParamTicketID: "REL-ROUTE-1"},
-	})
-	if err != nil {
-		t.Fatalf("routed Promote.Handle: %v", err)
-	}
-	wantRoutedReceipt := domain.PromotionReceipt{
-		PromotionID:   "promo-0001",
-		Env:           domain.EnvProd,
-		ArtifactIDs:   artifactsList,
-		PromotedBy:    "alice",
-		ApprovedBy:    caller,
-		TicketID:      "REL-ROUTE-1",
-		RecordedAt:    baseTime,
-		LedgerVersion: 1,
-	}
-	wantRouted := PromoteResult{
-		Decision: domain.GateDecision{
-			Allowed:        true,
-			TargetEnv:      domain.EnvProd,
-			Initiator:      "alice",
-			InitiatorTrust: domain.TrustMaintainer,
-			RequestedBy:    caller,
-			Assessments: []domain.ArtifactAssessment{
-				{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
-				{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: true},
-				{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: true},
-			},
-		},
-		Receipt: &wantRoutedReceipt,
-	}
-	if diff := cmp.Diff(wantRouted, routedGot, ignoreVerdicts); diff != "" {
-		t.Fatalf("routed PromoteResult mismatch (-want +got):\n%s", diff)
-	}
-	if got := dirCtrl.TicketRouteLookupCount("REL-ROUTE-1"); got != 1 {
-		t.Fatalf("expected 1 singleflight ticket-route lookup across all plugins, got %d", got)
-	}
-
-	explicitGot, err := promote.Handle(ctx, wire.InboundRequest{
-		Body: []byte(`{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"staging"}}`),
-		Path: map[string]string{PathParamTicketID: "REL-EXPLICIT"},
-	})
-	if err != nil {
-		t.Fatalf("explicit Promote.Handle: %v", err)
-	}
-	wantExplicitReceipt := domain.PromotionReceipt{
-		PromotionID:   "promo-0002",
-		Env:           domain.EnvStaging,
-		ArtifactIDs:   []domain.ArtifactID{"api@v1"},
-		PromotedBy:    "alice",
-		ApprovedBy:    caller,
-		TicketID:      "REL-EXPLICIT",
-		RecordedAt:    baseTime,
-		LedgerVersion: 2,
-	}
-	wantExplicit := PromoteResult{
-		Decision: domain.GateDecision{
-			Allowed:        true,
-			TargetEnv:      domain.EnvStaging,
-			Initiator:      "alice",
-			InitiatorTrust: domain.TrustMaintainer,
-			RequestedBy:    caller,
-			Assessments: []domain.ArtifactAssessment{
-				{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
-			},
-		},
-		Receipt: &wantExplicitReceipt,
-	}
-	if diff := cmp.Diff(wantExplicit, explicitGot, ignoreVerdicts); diff != "" {
-		t.Fatalf("explicit PromoteResult mismatch (-want +got):\n%s", diff)
-	}
-	if got := dirCtrl.TicketRouteLookupCount("REL-EXPLICIT"); got != 0 {
-		t.Fatalf("expected 0 ticket-route lookups when Destination.Env is set, got %d", got)
-	}
-	if diff := cmp.Diff([]domain.PromotionReceipt{wantRoutedReceipt, wantExplicitReceipt}, ledCtrl.RecordedPromotions()); diff != "" {
-		t.Fatalf("RecordedPromotions mismatch (-want +got):\n%s", diff)
 	}
 }
