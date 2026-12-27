@@ -525,11 +525,11 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 	if err != nil {
 		return testabilityData{}, err
 	}
-	godiHarnessFull, err := extractGoSlice(godiIntegPath, "type integrationApp struct", "type noSnapshotPluginModule struct")
+	godiHarnessFull, err := extractGoSlice(godiIntegPath, "type integrationController struct", "func TestIntegration_DryRunPromoteAndPolicies(")
 	if err != nil {
 		return testabilityData{}, err
 	}
-	godiHarnessSnippet, err := extractGoSlice(godiIntegPath, "type integrationApp struct", "func doJSONRequest(")
+	godiHarnessSnippet, err := extractGoSlice(godiIntegPath, "type integrationController struct", "func doJSONRequest(")
 	if err != nil {
 		return testabilityData{}, err
 	}
@@ -603,11 +603,11 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 			},
 			Godi: harnessSide{
 				File:       "demo/gatekeeper/integration_test.go",
-				Summary:    "Shared setUpIntegration helper with zero bespoke HTTP servers, zero PEM generation, and zero git init scaffolding. Simply wires the 7 behavioral *test fakes already owned by each outside-world collaborator package into the unmodified ServiceModule().",
+				Summary:    "External package gatekeeper_test using a shared setUpIntegration helper: zero internal scopes/handlers, zero bespoke HTTP servers, zero PEM generation, zero git init scaffolding. Simply wires the 7 behavioral *test fakes into the unmodified gatekeeper.ServiceModule().",
 				HarnessLOC: countLines(godiHarnessFull),
 				Bullets: []string{
 					"7 one-line calls inside setUpIntegration: artifactstest, directorytest, gitrepotest, keystoretest, policyfiletest, ledgertest, clocktest.",
-					"Zero internal edge cutoffs (no fx.Replace) — runs the full real production graph from wire input to outside-world fakes, with extra ...fx.Option for custom plugins/scopes.",
+					"External package gatekeeper_test: tests strictly over http.Handler with zero internal scopes, zero internal handlers, and zero fx.Replace cutoffs.",
 					"Step 1 adds 1 policyfiletest.New(t) call, Steps 2–3 change 0 lines of setUpIntegration (SeedTicketRoute is already in directorytest), and Step 4 adds 1 gitrepotest.New(t) call.",
 				},
 				Code: godiHarnessSnippet,
