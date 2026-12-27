@@ -1,0 +1,584 @@
+// Package contracttest defines a shared black-box HTTP contract test suite for
+// any Release Gatekeeper implementation.
+//
+// In addition to verifying HTTP status codes and JSON responses, the suite
+// enforces production invariants—singleflight/deduplication counts, parallel
+// branch execution, lazy skipping of unused lookups, live filesystem policy
+// reloads, and real Ed25519 signature checks—so implementations can be compared
+// apples-to-apples without shortcuts.
+package contracttest
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+
+	"github.com/dustinheestand/godi/demo/collab/artifacts"
+	"github.com/dustinheestand/godi/demo/collab/artifacts/artifactstest"
+	"github.com/dustinheestand/godi/demo/collab/auth"
+	"github.com/dustinheestand/godi/demo/collab/clock"
+	"github.com/dustinheestand/godi/demo/collab/clock/clocktest"
+	"github.com/dustinheestand/godi/demo/collab/directory"
+	"github.com/dustinheestand/godi/demo/collab/directory/directorytest"
+	"github.com/dustinheestand/godi/demo/collab/gitrepo"
+	"github.com/dustinheestand/godi/demo/collab/gitrepo/gitrepotest"
+	"github.com/dustinheestand/godi/demo/collab/keystore"
+	"github.com/dustinheestand/godi/demo/collab/keystore/keystoretest"
+	"github.com/dustinheestand/godi/demo/collab/ledger"
+	"github.com/dustinheestand/godi/demo/collab/ledger/ledgertest"
+	"github.com/dustinheestand/godi/demo/collab/policyfile"
+	"github.com/dustinheestand/godi/demo/collab/policyfile/policyfiletest"
+	"github.com/dustinheestand/godi/demo/domain"
+	"github.com/dustinheestand/godi/demo/wire"
+)
+
+// Deps provides all real outbound collaborators and static configuration for
+// building an http.Handler under test.
+type Deps struct {
+	Artifacts    *artifacts.Client
+	Directory    *directory.Client
+	GitRepo      *gitrepo.Client
+	Keystore     *keystore.Store
+	PolicyFile   *policyfile.Store
+	Ledger       *ledger.Ledger
+	Clock        *clock.Clock
+	MaxProdAge   time.Duration
+	MaxBodyBytes int64
+}
+
+// Factory constructs a Release Gatekeeper http.Handler wired with deps.
+type Factory func(t *testing.T, deps Deps) http.Handler
+
+type harness struct {
+	handler http.Handler
+	now     time.Time
+	art     *artifactstest.Controller
+	dir     *directorytest.Controller
+	git     *gitrepotest.Controller
+	ks      *keystoretest.Controller
+	pf      *policyfiletest.Controller
+	led     *ledgertest.Controller
+	clk     *clocktest.Controller
+}
+
+func newHarness(t *testing.T, newHandler Factory, maxBody int64) *harness {
+	t.Helper()
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	artClient, artCtrl := artifactstest.New(t)
+	dirClient, dirCtrl := directorytest.New(t)
+	gitClient, gitCtrl := gitrepotest.New(t)
+	ks, ksCtrl := keystoretest.New(t)
+	pf, pfCtrl := policyfiletest.New(t)
+	led, ledCtrl := ledgertest.New(t)
+	clk, clkCtrl := clocktest.New(t, now)
+
+	h := newHandler(t, Deps{
+		Artifacts:    artClient,
+		Directory:    dirClient,
+		GitRepo:      gitClient,
+		Keystore:     ks,
+		PolicyFile:   pf,
+		Ledger:       led,
+		Clock:        clk,
+		MaxProdAge:   24 * time.Hour,
+		MaxBodyBytes: maxBody,
+	})
+	return &harness{
+		handler: h,
+		now:     now,
+		art:     artCtrl,
+		dir:     dirCtrl,
+		git:     gitCtrl,
+		ks:      ksCtrl,
+		pf:      pfCtrl,
+		led:     ledCtrl,
+		clk:     clkCtrl,
+	}
+}
+
+func (h *harness) post(t *testing.T, path, body string, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func (h *harness) seedSignedBundle(ids ...domain.ArtifactID) {
+	for _, id := range ids {
+		d := "sha256:" + string(id)
+		h.art.SeedArtifact(domain.ArtifactRecord{
+			ID:        id,
+			Digest:    d,
+			CommitSHA: "abc1234",
+			BuiltBy:   "alice",
+			KeyID:     "releng-2026",
+			Signature: h.ks.Sign("releng-2026", d),
+			CreatedAt: h.now.Add(-2 * time.Hour),
+		})
+		h.art.SeedVulnReport(d, domain.VulnReport{ArtifactID: id, High: 1})
+	}
+}
+
+var ignoreVerdicts = cmp.Options{
+	cmpopts.IgnoreFields(wire.ArtifactAssessmentJSON{}, "Verdicts"),
+	cmpopts.IgnoreFields(wire.GateDecisionJSON{}, "GateVerdicts"),
+}
+
+// Run executes the complete black-box HTTP contract suite against newHandler.
+func Run(t *testing.T, newHandler Factory) {
+	t.Run("DryRun_evaluatesAllowedAndBlockedArtifactsWithDedup", func(t *testing.T) {
+		h := newHarness(t, newHandler, 0)
+		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+		h.seedSignedBundle("api@v1", "worker@v1", "web@v1")
+
+		headers := map[string]string{
+			auth.HeaderCallerSubject: "ci-runner",
+			auth.HeaderCallerTeam:    "platform",
+			auth.HeaderCallerBot:     "true",
+		}
+		rec := h.post(t, "/v1/dry-run",
+			`{"change":{"author":"alice","artifacts":["api@v1","worker@v1","web@v1"]},"target_track":"prod"}`,
+			headers,
+		)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		var got wire.DryRunResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		want := wire.NewDryRunResponse(domain.GateDecision{
+			Allowed:        true,
+			TargetEnv:      domain.EnvProd,
+			Initiator:      "alice",
+			InitiatorTrust: domain.TrustMaintainer,
+			RequestedBy:    domain.Caller{Subject: "ci-runner", Team: "platform", IsBot: true},
+			Assessments: []domain.ArtifactAssessment{
+				{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
+				{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: true},
+				{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: true},
+			},
+		})
+		if diff := cmp.Diff(want, got, ignoreVerdicts); diff != "" {
+			t.Fatalf("DryRunResponse mismatch (-want +got):\n%s", diff)
+		}
+		if h.dir.AuthorLookupCount("alice") != 1 {
+			t.Fatalf("expected 1 author lookup across 3 artifacts, got %d", h.dir.AuthorLookupCount("alice"))
+		}
+		if h.pf.ReadCount() != 1 {
+			t.Fatalf("expected 1 freeze.json read across 3 artifacts, got %d", h.pf.ReadCount())
+		}
+		if h.led.CommitCount() != 0 {
+			t.Fatalf("expected 0 ledger commits on dry-run, got %d", h.led.CommitCount())
+		}
+
+		// Artifact failing all 5 artifact policies produces deterministic sorted blockers.
+		h.art.SeedArtifact(domain.ArtifactRecord{
+			ID:        "bad@v1-dev",
+			Digest:    "sha256:bad",
+			CommitSHA: "wip-001",
+			CreatedAt: h.now.Add(-48 * time.Hour),
+		})
+		h.art.SeedVulnReport("sha256:bad", domain.VulnReport{ArtifactID: "bad@v1-dev", Critical: 1})
+
+		badRec := h.post(t, "/v1/dry-run",
+			`{"change":{"author":"alice","artifacts":["bad@v1-dev"]},"target_track":"prod"}`,
+			headers,
+		)
+		if badRec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", badRec.Code, badRec.Body.String())
+		}
+		var badGot wire.DryRunResponse
+		if err := json.Unmarshal(badRec.Body.Bytes(), &badGot); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		wantReasons := []string{
+			"bad@v1-dev [freshness]: artifact age 48h0m0s exceeds max 24h0m0s",
+			"bad@v1-dev [no-dev-artifacts]: dev-tagged artifacts cannot be promoted",
+			"bad@v1-dev [no-wip-commits]: artifacts built from WIP commits cannot be promoted",
+			"bad@v1-dev [signature]: prod requires signed artifacts",
+			"bad@v1-dev [vulnerabilities]: 1 critical vulnerabilities found",
+		}
+		if badGot.Decision.Allowed {
+			t.Fatal("expected bad artifact to be blocked")
+		}
+		if diff := cmp.Diff(wantReasons, badGot.Decision.BlockingReasons); diff != "" {
+			t.Fatalf("BlockingReasons mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("GatePolicies_blockOncePerRequestAndReadLiveFreezeFile", func(t *testing.T) {
+		h := newHarness(t, newHandler, 0)
+		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "bob", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1})
+		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "eve", TenureDays: 10, SecurityTrained: false, RecentIncidents: 2})
+		h.seedSignedBundle("api@v1", "worker@v1", "web@v1")
+		h.pf.SetFreezeWindow(domain.FreezeWindow{
+			Start:  h.now.Add(-1 * time.Hour),
+			End:    h.now.Add(3 * time.Hour),
+			Reason: "holiday prod freeze",
+		})
+
+		platformHeaders := map[string]string{
+			auth.HeaderCallerSubject: "releng-bot",
+			auth.HeaderCallerTeam:    "platform",
+		}
+		rec := h.post(t, "/v1/releases/REL-1/promote",
+			`{"release":{"initiator":"alice","bundle":{"refs":["api@v1","worker@v1","web@v1"]}},"destination":{"env":"prod"}}`,
+			platformHeaders,
+		)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		var frozen wire.PromoteResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &frozen); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if frozen.Decision.Allowed || frozen.Receipt != nil {
+			t.Fatalf("expected frozen promotion to be blocked without receipt: %+v", frozen)
+		}
+		wantFreezeReasons := []string{
+			"[freeze-window]: holiday prod freeze (requires maintainer trust and oncall caller, got maintainer/platform)",
+		}
+		if diff := cmp.Diff(wantFreezeReasons, frozen.Decision.BlockingReasons); diff != "" {
+			t.Fatalf("freeze BlockingReasons mismatch (-want +got):\n%s", diff)
+		}
+		for _, a := range frozen.Decision.Assessments {
+			if !a.Allowed {
+				t.Fatalf("expected artifact %s Allowed=true when only gate freeze blocked", a.ArtifactID)
+			}
+		}
+		if h.pf.ReadCount() != 1 {
+			t.Fatalf("expected 1 freeze.json read across 3 artifacts, got %d", h.pf.ReadCount())
+		}
+		if h.led.CommitCount() != 0 {
+			t.Fatalf("expected 0 ledger commits when blocked, got %d", h.led.CommitCount())
+		}
+
+		// Oncall maintainer overrides active freeze.
+		oncallRec := h.post(t, "/v1/dry-run",
+			`{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"prod"}`,
+			map[string]string{auth.HeaderCallerSubject: "sre-alice", auth.HeaderCallerTeam: "oncall"},
+		)
+		var oncallGot wire.DryRunResponse
+		if err := json.Unmarshal(oncallRec.Body.Bytes(), &oncallGot); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if !oncallGot.Decision.Allowed {
+			t.Fatalf("expected oncall maintainer to override freeze, blockers=%v", oncallGot.Decision.BlockingReasons)
+		}
+
+		// Clearing freeze.json live on disk unblocks immediately on the next request.
+		h.pf.Clear()
+		clearRec := h.post(t, "/v1/dry-run",
+			`{"change":{"author":"bob","artifacts":["api@v1","worker@v1","web@v1"]},"target_track":"prod"}`,
+			platformHeaders,
+		)
+		var bobGot wire.DryRunResponse
+		if err := json.Unmarshal(clearRec.Body.Bytes(), &bobGot); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if bobGot.Decision.Allowed {
+			t.Fatal("expected high-risk bob to be blocked in prod")
+		}
+		wantBobReasons := []string{
+			"[author-risk]: author risk score 75 meets or exceeds prod limit 50",
+			"api@v1 [vulnerabilities]: 1 high vulnerabilities exceed prod limit 0 for standard",
+			"worker@v1 [vulnerabilities]: 1 high vulnerabilities exceed prod limit 0 for standard",
+			"web@v1 [vulnerabilities]: 1 high vulnerabilities exceed prod limit 0 for standard",
+		}
+		if diff := cmp.Diff(wantBobReasons, bobGot.Decision.BlockingReasons); diff != "" {
+			t.Fatalf("bob BlockingReasons mismatch (-want +got):\n%s", diff)
+		}
+		if h.dir.AuthorLookupCount("bob") != 1 {
+			t.Fatalf("expected 1 author lookup for bob, got %d", h.dir.AuthorLookupCount("bob"))
+		}
+
+		// Untrusted author triggers both [author-risk] and [author-trust] once each.
+		h.art.SeedVulnReport("sha256:api@v1", domain.VulnReport{ArtifactID: "api@v1"})
+		eveRec := h.post(t, "/v1/dry-run",
+			`{"change":{"author":"eve","artifacts":["api@v1"]},"target_track":"prod"}`,
+			platformHeaders,
+		)
+		var eveGot wire.DryRunResponse
+		if err := json.Unmarshal(eveRec.Body.Bytes(), &eveGot); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		wantEveReasons := []string{
+			"[author-risk]: author risk score 100 meets or exceeds prod limit 50",
+			`[author-trust]: author "eve" has untrusted standing for prod`,
+		}
+		if diff := cmp.Diff(wantEveReasons, eveGot.Decision.BlockingReasons); diff != "" {
+			t.Fatalf("eve BlockingReasons mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("Promote_explicitEnvSkipsTicketLookupAndOmittedEnvRoutesLazily", func(t *testing.T) {
+		h := newHarness(t, newHandler, 0)
+		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+		h.dir.SeedTicketRoute("REL-ROUTED", domain.EnvProd)
+		h.seedSignedBundle("api@v1", "worker@v1", "web@v1")
+		headers := map[string]string{auth.HeaderCallerSubject: "releng-bot", auth.HeaderCallerTeam: "release"}
+
+		// Explicit env must NOT query ticket routing.
+		expRec := h.post(t, "/v1/releases/REL-EXPLICIT/promote",
+			`{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"staging"}}`,
+			headers,
+		)
+		if expRec.Code != http.StatusOK {
+			t.Fatalf("explicit promote status = %d, body = %s", expRec.Code, expRec.Body.String())
+		}
+		var expGot wire.PromoteResponse
+		if err := json.Unmarshal(expRec.Body.Bytes(), &expGot); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if expGot.Receipt == nil || expGot.Receipt.Env != "staging" || expGot.Receipt.TicketID != "REL-EXPLICIT" {
+			t.Fatalf("unexpected explicit receipt: %+v", expGot.Receipt)
+		}
+		if h.dir.TicketRouteLookupCount("REL-EXPLICIT") != 0 {
+			t.Fatalf("expected 0 ticket-route lookups when env is explicit, got %d", h.dir.TicketRouteLookupCount("REL-EXPLICIT"))
+		}
+
+		// Omitted destination.env lazily routes once across all 3 artifacts.
+		routeRec := h.post(t, "/v1/releases/REL-ROUTED/promote",
+			`{"release":{"initiator":"alice","bundle":{"refs":["api@v1","worker@v1","web@v1"]}}}`,
+			headers,
+		)
+		if routeRec.Code != http.StatusOK {
+			t.Fatalf("routed promote status = %d, body = %s", routeRec.Code, routeRec.Body.String())
+		}
+		var routeGot wire.PromoteResponse
+		if err := json.Unmarshal(routeRec.Body.Bytes(), &routeGot); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if routeGot.Receipt == nil || routeGot.Receipt.Env != "prod" || routeGot.Receipt.LedgerVersion != 2 {
+			t.Fatalf("unexpected routed receipt: %+v", routeGot.Receipt)
+		}
+		if h.dir.TicketRouteLookupCount("REL-ROUTED") != 1 {
+			t.Fatalf("expected 1 deduplicated ticket-route lookup, got %d", h.dir.TicketRouteLookupCount("REL-ROUTED"))
+		}
+
+		// Re-promoting to prod returns 409 Conflict.
+		dupRec := h.post(t, "/v1/releases/REL-DUP/promote",
+			`{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"prod"}}`,
+			headers,
+		)
+		if dupRec.Code != http.StatusConflict {
+			t.Fatalf("duplicate status = %d, want 409 (body=%s)", dupRec.Code, dupRec.Body.String())
+		}
+	})
+
+	t.Run("CommitPromote_runsAuthorAndArtifactBranchesInParallelWithSingleflight", func(t *testing.T) {
+		h := newHarness(t, newHandler, 0)
+		h.git.SeedCommit(domain.CommitRecord{SHA: "cafe123", AuthorEmail: "alice@example.com"})
+		h.dir.SeedEmail("alice@example.com", "alice")
+		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+		ids := []domain.ArtifactID{"api@v1", "worker@v1", "web@v1"}
+		h.seedSignedBundle(ids...)
+
+		const delay = 25 * time.Millisecond
+		h.git.SetLookupDelay(delay)
+		h.dir.SetLookupDelay(delay)
+		h.art.SetLookupDelay(delay)
+
+		start := time.Now()
+		rec := h.post(t, "/webhooks/git-tag",
+			`{"ref":"refs/tags/prod/v1.0.0","head_commit":{"id":"cafe123"},"artifacts":["api@v1","worker@v1","web@v1"],"repository":"acme/payments","pusher":{"name":"ci"}}`,
+			map[string]string{
+				auth.HeaderCallerSubject: "git-webhook",
+				auth.HeaderCallerTeam:    "ci",
+				auth.HeaderCallerBot:     "true",
+				"X-Webhook-Delivery":     "CI-99",
+			},
+		)
+		elapsed := time.Since(start)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+
+		// Sequential time would be ~75ms (git+email+author) + 3*50ms (artifacts+scans) = ~225ms.
+		// Parallel execution runs both branches concurrently in ~75-100ms.
+		if elapsed > 180*time.Millisecond {
+			t.Fatalf("expected parallel execution (<180ms), took %v", elapsed)
+		}
+
+		var got wire.PromoteResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if !got.Decision.Allowed || got.Decision.Initiator != "alice" || got.Receipt == nil || got.Receipt.TicketID != "CI-99" {
+			t.Fatalf("unexpected webhook response: %+v", got)
+		}
+
+		if h.git.CommitLookupCount("cafe123") != 1 {
+			t.Fatalf("expected 1 git lookup, got %d", h.git.CommitLookupCount("cafe123"))
+		}
+		if h.dir.EmailLookupCount("alice@example.com") != 1 {
+			t.Fatalf("expected 1 email lookup, got %d", h.dir.EmailLookupCount("alice@example.com"))
+		}
+		if h.dir.AuthorLookupCount("alice") != 1 {
+			t.Fatalf("expected 1 author lookup, got %d", h.dir.AuthorLookupCount("alice"))
+		}
+		if h.pf.ReadCount() != 1 {
+			t.Fatalf("expected 1 freeze.json read, got %d", h.pf.ReadCount())
+		}
+		for _, id := range ids {
+			if h.art.ArtifactLookupCount(id) != 1 {
+				t.Fatalf("artifact %s: expected 1 lookup, got %d", id, h.art.ArtifactLookupCount(id))
+			}
+			if h.art.VulnLookupCount("sha256:"+string(id)) != 1 {
+				t.Fatalf("vuln %s: expected 1 lookup, got %d", id, h.art.VulnLookupCount("sha256:"+string(id)))
+			}
+		}
+	})
+
+	t.Run("SignatureVerification_rejectsTamperedAndUntrustedKeysEvenInDev", func(t *testing.T) {
+		h := newHarness(t, newHandler, 0)
+		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+		h.art.SeedArtifact(domain.ArtifactRecord{
+			ID: "tampered@v1", Digest: "sha256:tampered", CommitSHA: "abc",
+			KeyID: "releng-2026", Signature: h.ks.Sign("releng-2026", "sha256:original"),
+			CreatedAt: h.now.Add(-1 * time.Hour),
+		})
+		h.art.SeedVulnReport("sha256:tampered", domain.VulnReport{ArtifactID: "tampered@v1"})
+		h.art.SeedArtifact(domain.ArtifactRecord{
+			ID: "rogue@v1", Digest: "sha256:rogue", CommitSHA: "abc",
+			KeyID: "rogue-key", Signature: "AAAA",
+			CreatedAt: h.now.Add(-1 * time.Hour),
+		})
+		h.art.SeedVulnReport("sha256:rogue", domain.VulnReport{ArtifactID: "rogue@v1"})
+
+		headers := map[string]string{auth.HeaderCallerSubject: "ci", auth.HeaderCallerTeam: "eng"}
+		rec := h.post(t, "/v1/dry-run",
+			`{"change":{"author":"alice","artifacts":["tampered@v1","rogue@v1"]},"target_track":"dev"}`,
+			headers,
+		)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		var got wire.DryRunResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		wantReasons := []string{
+			`tampered@v1 [signature]: invalid ed25519 signature for key "releng-2026"`,
+			`rogue@v1 [signature]: untrusted signing key "rogue-key"`,
+		}
+		if got.Decision.Allowed {
+			t.Fatal("expected tampered and rogue-key artifacts to be blocked even in dev")
+		}
+		if diff := cmp.Diff(wantReasons, got.Decision.BlockingReasons); diff != "" {
+			t.Fatalf("BlockingReasons mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("ErrorStatusMapping_handlesInboundAndOutboundFailures", func(t *testing.T) {
+		h := newHarness(t, newHandler, 0)
+		h.git.SeedCommit(domain.CommitRecord{SHA: "deadbeef", AuthorEmail: "alice@example.com"})
+		h.dir.SeedEmail("alice@example.com", "alice")
+		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+		h.seedSignedBundle("api@v1")
+		authed := map[string]string{auth.HeaderCallerSubject: "ci-runner", auth.HeaderCallerTeam: "platform"}
+
+		cases := []struct {
+			name       string
+			path       string
+			body       string
+			headers    map[string]string
+			wantStatus int
+		}{
+			{
+				name:       "malformed JSON -> 400",
+				path:       "/v1/dry-run",
+				body:       `{"change":`,
+				headers:    authed,
+				wantStatus: http.StatusBadRequest,
+			},
+			{
+				name:       "unknown field on strict API -> 400",
+				path:       "/v1/dry-run",
+				body:       `{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"prod","extra":1}`,
+				headers:    authed,
+				wantStatus: http.StatusBadRequest,
+			},
+			{
+				name:       "invalid env -> 400",
+				path:       "/v1/dry-run",
+				body:       `{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"production"}`,
+				headers:    authed,
+				wantStatus: http.StatusBadRequest,
+			},
+			{
+				name:       "invalid webhook ref -> 400",
+				path:       "/webhooks/git-tag",
+				body:       `{"ref":"refs/heads/main","head_commit":{"id":"deadbeef"},"artifacts":["api@v1"]}`,
+				headers:    map[string]string{auth.HeaderCallerSubject: "ci", "X-Webhook-Delivery": "CI-1"},
+				wantStatus: http.StatusBadRequest,
+			},
+			{
+				name:       "missing webhook delivery header -> 400",
+				path:       "/webhooks/git-tag",
+				body:       `{"ref":"refs/tags/prod/v1.0.0","head_commit":{"id":"deadbeef"},"artifacts":["api@v1"]}`,
+				headers:    authed,
+				wantStatus: http.StatusBadRequest,
+			},
+			{
+				name:       "missing auth header -> 401",
+				path:       "/v1/dry-run",
+				body:       `{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"prod"}`,
+				headers:    nil,
+				wantStatus: http.StatusUnauthorized,
+			},
+			{
+				name:       "unknown artifact -> 404",
+				path:       "/v1/dry-run",
+				body:       `{"change":{"author":"alice","artifacts":["missing@v1"]},"target_track":"prod"}`,
+				headers:    authed,
+				wantStatus: http.StatusNotFound,
+			},
+			{
+				name:       "unknown commit -> 404",
+				path:       "/webhooks/git-tag",
+				body:       `{"ref":"refs/tags/prod/v1.0.0","head_commit":{"id":"0000000"},"artifacts":["api@v1"]}`,
+				headers:    map[string]string{auth.HeaderCallerSubject: "ci", "X-Webhook-Delivery": "CI-2"},
+				wantStatus: http.StatusNotFound,
+			},
+			{
+				name:       "unknown ticket route -> 404",
+				path:       "/v1/releases/REL-MISSING/promote",
+				body:       `{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}}}`,
+				headers:    authed,
+				wantStatus: http.StatusNotFound,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				rec := h.post(t, tc.path, tc.body, tc.headers)
+				if rec.Code != tc.wantStatus {
+					t.Fatalf("status = %d, want %d (body=%s)", rec.Code, tc.wantStatus, rec.Body.String())
+				}
+			})
+		}
+		if h.led.CommitCount() != 0 {
+			t.Fatalf("expected 0 ledger commits across error cases, got %d", h.led.CommitCount())
+		}
+
+		// Oversized body -> 413.
+		smallH := newHarness(t, newHandler, 4)
+		bigRec := smallH.post(t, "/v1/dry-run", `{"change":{"author":"alice"}}`, authed)
+		if bigRec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("oversized status = %d, want 413", bigRec.Code)
+		}
+	})
+}

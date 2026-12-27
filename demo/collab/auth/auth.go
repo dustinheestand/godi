@@ -49,16 +49,22 @@ func HTTPMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-type callerModule struct {
-	fx.In
-}
-
-func (callerModule) produce(ctx context.Context) (domain.Caller, error) {
+// CallerFromContext extracts an authenticated Caller attached by WithCaller or
+// HTTPMiddleware, returning ErrUnauthenticated when missing or empty.
+func CallerFromContext(ctx context.Context) (domain.Caller, error) {
 	c, ok := ctx.Value(callerKey{}).(domain.Caller)
 	if !ok || c.Subject == "" {
 		return domain.Caller{}, ErrUnauthenticated
 	}
 	return c, nil
+}
+
+type callerModule struct {
+	fx.In
+}
+
+func (callerModule) produce(ctx context.Context) (domain.Caller, error) {
+	return CallerFromContext(ctx)
 }
 
 // Module provides source.Ambient[domain.Caller].
