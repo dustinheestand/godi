@@ -13,13 +13,13 @@ import (
 
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi-demo/collab/auth"
-	"github.com/dustinheestand/godi-demo/collab/clock"
-	"github.com/dustinheestand/godi-demo/collab/clock/clocktest"
-	"github.com/dustinheestand/godi-demo/collab/ledger"
-	"github.com/dustinheestand/godi-demo/collab/ledger/ledgertest"
-	"github.com/dustinheestand/godi-demo/collab/registry/registrytest"
-	"github.com/dustinheestand/godi-demo/domain"
+	"github.com/dustinheestand/godi/demo/collab/auth"
+	"github.com/dustinheestand/godi/demo/collab/clock"
+	"github.com/dustinheestand/godi/demo/collab/clock/clocktest"
+	"github.com/dustinheestand/godi/demo/collab/ledger"
+	"github.com/dustinheestand/godi/demo/collab/ledger/ledgertest"
+	"github.com/dustinheestand/godi/demo/collab/registry/registrytest"
+	"github.com/dustinheestand/godi/demo/domain"
 )
 
 type noSnapshotPluginModule struct {

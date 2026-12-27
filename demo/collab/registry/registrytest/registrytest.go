@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dustinheestand/godi-demo/collab/registry"
-	"github.com/dustinheestand/godi-demo/domain"
+	"github.com/dustinheestand/godi/demo/collab/registry"
+	"github.com/dustinheestand/godi/demo/domain"
 )
 
 // Controller exposes a domain-level API for driving and observing a real

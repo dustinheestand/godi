@@ -9,7 +9,7 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/dustinheestand/godi/fakesource"
-	"github.com/dustinheestand/godi-demo/domain"
+	"github.com/dustinheestand/godi/demo/domain"
 )
 
 type commitPromoteHandlerController struct {

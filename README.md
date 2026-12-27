@@ -233,6 +233,22 @@ func TestAuthorTrust(t *testing.T) {
 - **Subscope entry & fan-out verification:** For code that actually constructs and enters a scope (RPC handlers calling `scope.Enter` or parent modules fanning out via `scope.Map`), `fakesource.ProducingEntries(t, &ctrl.entries)` matches each constructed scope against a late-bound `[]fakesource.Entry[S, T]`, verifies `scope.Enter` was called on `ctx`, and fails if two distinct child scopes accidentally share one entered cache.
 - **Stateful collaborators:** Collaborator packages provide `New(t) (*Thing, *Controller)` returning a *real* test-configured instance alongside a behavioral controller (`SeedAuthor`, `FailAuthorLookups`, etc.) embedded in the local `testController`—so tests express how a collaborator should behave without ever knowing about its internals or its dependencies' dependencies.
 
+---
+
+## Sample App (`demo/`)
+
+A complete Release Gatekeeper reference service lives in [`demo/`](demo/README.md) as a nested Go module (`github.com/dustinheestand/godi/demo`), keeping demo-only dependencies out of the root `go.mod`:
+
+- **[`demo/README.md`](demo/README.md)** — architecture overview, package layout, and CLI demo (`DryRunEvaluate`, `PromoteRelease`, `CommitPromote`).
+- **[`demo/EVOLUTION.md`](demo/EVOLUTION.md)** — commit-by-commit walkthrough of adding plugins, splitting nodes, and converting sync fields to lazy async lookups.
+- **[`demo/TESTING.md`](demo/TESTING.md)** — `fx`-wired unit testing philosophy, opaque `scopeToken` doubles, and `fakesource` patterns.
+
+```bash
+cd demo
+go run ./cmd/demo
+go test -v -race -cover ./...
+```
+
 ## License
 
 [MIT](LICENSE)

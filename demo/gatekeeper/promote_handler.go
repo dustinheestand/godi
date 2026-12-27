@@ -8,7 +8,7 @@ import (
 
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi-demo/domain"
+	"github.com/dustinheestand/godi/demo/domain"
 )
 
 // PromoteHandler serves PromoteRelease, evaluating the shared GateScope graph

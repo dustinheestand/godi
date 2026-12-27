@@ -8,8 +8,8 @@ import (
 
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi-demo/collab/registry"
-	"github.com/dustinheestand/godi-demo/domain"
+	"github.com/dustinheestand/godi/demo/collab/registry"
+	"github.com/dustinheestand/godi/demo/domain"
 )
 
 func provideArtifactRecord() fx.Option {

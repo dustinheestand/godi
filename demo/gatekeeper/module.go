@@ -7,7 +7,7 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/dustinheestand/godi/scope"
-	"github.com/dustinheestand/godi-demo/domain"
+	"github.com/dustinheestand/godi/demo/domain"
 )
 
 // artifactPoliciesGroupTag keeps the fx MultiBinder group tag confined to one

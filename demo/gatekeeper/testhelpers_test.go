@@ -8,7 +8,7 @@ import (
 	"go.uber.org/fx/fxtest"
 
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi-demo/domain"
+	"github.com/dustinheestand/godi/demo/domain"
 )
 
 // ignoreVerdicts decouples full-graph integration assertions from the exact list

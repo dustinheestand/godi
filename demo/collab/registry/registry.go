@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/dustinheestand/godi-demo/domain"
+	"github.com/dustinheestand/godi/demo/domain"
 )
 
 var ErrNotFound = errors.New("registry: not found")

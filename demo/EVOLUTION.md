@@ -4,23 +4,23 @@ In a static snapshot, a scoped functional data-graph architecture can look like 
 
 Where the architecture actually earns its keep is **when requirements change**.
 
-This repository's git history is structured as a realistic sequence of four follow-up changes on top of a baseline Release Gatekeeper ([`c70898e`](https://github.com/dustinheestand/godi-demo/commit/c70898e0b94838aa729f3c9db87ffa7e33bb82f2)) where **every module lives in its own file with `fx`-wired unit tests and 100.0% statement coverage** across all five production packages (`gatekeeper`, `collab/auth`, `collab/clock`, `collab/ledger`, and `collab/registry`; see [`TESTING.md`](TESTING.md) for the test design principles that keep this suite modifiable alongside the production graph). Inspect any commit directly to see the exact blast radius of each change.
+This repository's git history is structured as a realistic sequence of four follow-up changes on top of a baseline Release Gatekeeper ([`c70898e`](https://github.com/dustinheestand/godi/commit/c70898e0b94838aa729f3c9db87ffa7e33bb82f2)) where **every module lives in its own file with `fx`-wired unit tests and 100.0% statement coverage** across all five production packages (`gatekeeper`, `collab/auth`, `collab/clock`, `collab/ledger`, and `collab/registry`; see [`TESTING.md`](TESTING.md) for the test design principles that keep this suite modifiable alongside the production graph). Inspect any commit directly to see the exact blast radius of each change.
 
 ## Summary
 
 | Step | Commit | Change | Existing prod files touched | Existing tests touched |
 |---|---|---|---|---|
-| **Baseline** | [`c70898e`](https://github.com/dustinheestand/godi-demo/commit/c70898e0b94838aa729f3c9db87ffa7e33bb82f2) | Release Gatekeeper (1 module per file, `fx`-wired unit tests, 100% coverage) | — | — |
-| **Change 1** | [`435b743`](https://github.com/dustinheestand/godi-demo/commit/435b743881620ab0c74e23c239dec11d122b932c) | Add a production freeze-window policy plugin | **1** (`module.go`: +1 line) | **0** |
-| **Change 2a** | [`f2c751d`](https://github.com/dustinheestand/godi-demo/commit/f2c751d0323f8833a4d4c82f7235f4be6a62350f) | Prefactor: split `authorRiskScoreModule` out of `authorTrustModule` | **3** (`domain/types.go`, `author_trust.go`, `module.go`: +1 line) | **1** (`author_trust_test.go`) |
-| **Change 2b** | [`adeb833`](https://github.com/dustinheestand/godi-demo/commit/adeb8334df05584295b3de1ea86ca2905c4ce830) | Add an author-risk policy plugin consuming `AuthorRiskScore` | **1** (`module.go`: +1 line) | **2** (1-line `fx.Replace` cutoff move each) |
-| **Change 3** | [`7118ccd`](https://github.com/dustinheestand/godi-demo/commit/7118ccd79a5c71773f42bee890126f30cb79756d) | Make `PromoteScope`'s `Environment` lazily async via ticket routing | **3** (`registry.go`, `scopes.go`, `module.go`: +1 line) | **3** (`registry_test.go`, `registrytest.go`, `scopes_test.go`) — **0** policy or evaluator tests |
+| **Baseline** | [`c70898e`](https://github.com/dustinheestand/godi/commit/c70898e0b94838aa729f3c9db87ffa7e33bb82f2) | Release Gatekeeper (1 module per file, `fx`-wired unit tests, 100% coverage) | — | — |
+| **Change 1** | [`435b743`](https://github.com/dustinheestand/godi/commit/435b743881620ab0c74e23c239dec11d122b932c) | Add a production freeze-window policy plugin | **1** (`module.go`: +1 line) | **0** |
+| **Change 2a** | [`f2c751d`](https://github.com/dustinheestand/godi/commit/f2c751d0323f8833a4d4c82f7235f4be6a62350f) | Prefactor: split `authorRiskScoreModule` out of `authorTrustModule` | **3** (`domain/types.go`, `author_trust.go`, `module.go`: +1 line) | **1** (`author_trust_test.go`) |
+| **Change 2b** | [`adeb833`](https://github.com/dustinheestand/godi/commit/adeb8334df05584295b3de1ea86ca2905c4ce830) | Add an author-risk policy plugin consuming `AuthorRiskScore` | **1** (`module.go`: +1 line) | **2** (1-line `fx.Replace` cutoff move each) |
+| **Change 3** | [`7118ccd`](https://github.com/dustinheestand/godi/commit/7118ccd79a5c71773f42bee890126f30cb79756d) | Make `PromoteScope`'s `Environment` lazily async via ticket routing | **3** (`registry.go`, `scopes.go`, `module.go`: +1 line) | **3** (`registry_test.go`, `registrytest.go`, `scopes_test.go`) — **0** policy or evaluator tests |
 
 At every commit in this history, `go vet ./...` and `go test -count=1 -race -cover ./...` pass with **100.0% statement coverage** across all five production packages (`gatekeeper`, `collab/auth`, `collab/clock`, `collab/ledger`, `collab/registry`).
 
 ---
 
-## Change 1: Add a cross-cutting policy plugin ([`435b743`](https://github.com/dustinheestand/godi-demo/commit/435b743881620ab0c74e23c239dec11d122b932c))
+## Change 1: Add a cross-cutting policy plugin ([`435b743`](https://github.com/dustinheestand/godi/commit/435b743881620ab0c74e23c239dec11d122b932c))
 
 ### The requirement
 During a configured production deployment freeze window (`FreezeWindowConfig`), block all `prod` promotions across every RPC (`DryRunEvaluate`, `PromoteRelease`, `CommitPromote`) unless the release initiator has `TrustMaintainer` **and** the authenticated caller belongs to team `"oncall"`.
@@ -52,7 +52,7 @@ Sometimes a new requirement needs an intermediate value that is currently buried
 1. **Prefactor commit** (behavior-preserving): split the existing module into two nodes and verify every existing test stays green.
 2. **Feature commit**: add the new consumer pointing at the newly exposed `source.Source`.
 
-### Change 2a — Prefactor: split `authorRiskScoreModule` out of `authorTrustModule` ([`f2c751d`](https://github.com/dustinheestand/godi-demo/commit/f2c751d0323f8833a4d4c82f7235f4be6a62350f))
+### Change 2a — Prefactor: split `authorRiskScoreModule` out of `authorTrustModule` ([`f2c751d`](https://github.com/dustinheestand/godi/commit/f2c751d0323f8833a4d4c82f7235f4be6a62350f))
 
 #### The requirement
 `authorTrustModule` currently maps `AuthorProfile -> TrustLevel` directly, mixing numeric risk heuristics with trust-tier bucketing. Extract an explicit `AuthorRiskScore` (0–100) node so both `authorTrustModule` and future policies can consume the score directly.
@@ -73,7 +73,7 @@ Sometimes a new requirement needs an intermediate value that is currently buried
 - `authorTrustModule` ([`gatekeeper/author_trust.go`](gatekeeper/author_trust.go)) now depends on `source.Source[AuthorScope, domain.AuthorRiskScore]` instead of `AuthorProfile`—shrinking its unit test ([`gatekeeper/author_trust_test.go`](gatekeeper/author_trust_test.go)) because it only tests risk-threshold bucketing.
 - **Zero downstream callers changed**: `gateDecisionModule`, `vulnPolicyPluginModule`, `freshnessPluginModule`, `freezeWindowPluginModule`, all three RPC handlers, and all integration tests were completely untouched.
 
-### Change 2b — Add `author-risk` policy plugin consuming `AuthorRiskScore` ([`adeb833`](https://github.com/dustinheestand/godi-demo/commit/adeb8334df05584295b3de1ea86ca2905c4ce830))
+### Change 2b — Add `author-risk` policy plugin consuming `AuthorRiskScore` ([`adeb833`](https://github.com/dustinheestand/godi/commit/adeb8334df05584295b3de1ea86ca2905c4ce830))
 
 #### The requirement
 Block `prod` promotions whenever the initiator's `AuthorRiskScore >= 50`, even before trust-tier rules run, without fetching `AuthorProfile` or recomputing the risk score more than once per request.
@@ -104,7 +104,7 @@ Block `prod` promotions whenever the initiator's `AuthorRiskScore >= 50`, even b
 
 ---
 
-## Change 3: Turn a synchronous request field into a lazy async lookup ([`7118ccd`](https://github.com/dustinheestand/godi-demo/commit/7118ccd79a5c71773f42bee890126f30cb79756d))
+## Change 3: Turn a synchronous request field into a lazy async lookup ([`7118ccd`](https://github.com/dustinheestand/godi/commit/7118ccd79a5c71773f42bee890126f30cb79756d))
 
 ### The requirement
 Callers of `PromoteRelease` can now omit `Destination.Env`. When `Destination.Env` is empty, `PromoteScope` must asynchronously resolve the target `Environment` from a release-ticket routing table in `Registry` using `Release.Metadata.TicketID`—while `DryRunScope` and `CommitPromoteScope` keep resolving `Environment` synchronously from their request structs with zero extra wiring.
@@ -144,9 +144,11 @@ In a traditional codebase where `GateScope.Environment()` was called directly as
 
 ## Inspecting the history yourself
 
+The original commit sequence from `godi-demo` is preserved in this repository's git history:
+
 ```bash
-# View the commit sequence
-git log --oneline --reverse
+# View the demo commit sequence
+git log --oneline --reverse 5cab8d8
 
 # Inspect any individual change
 git show --stat 435b743
@@ -155,6 +157,7 @@ git show --stat adeb833
 git show --stat 7118ccd
 
 # Run the full test suite with race detection and coverage
+cd demo
 go test -count=1 -race -cover ./...
 
 # Run the CLI demo to see freeze-window blocking, ticket-routed staging promotion,

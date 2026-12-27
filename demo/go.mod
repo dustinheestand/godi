@@ -1,4 +1,4 @@
-module github.com/dustinheestand/godi-demo
+module github.com/dustinheestand/godi/demo
 
 go 1.25
 
@@ -14,3 +14,5 @@ require (
 	go.uber.org/zap v1.26.0 // indirect
 	golang.org/x/sys v0.0.0-20220412211240-33da011f77ad // indirect
 )
+
+replace github.com/dustinheestand/godi => ..

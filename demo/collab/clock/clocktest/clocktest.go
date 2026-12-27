@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dustinheestand/godi-demo/collab/clock"
+	"github.com/dustinheestand/godi/demo/collab/clock"
 )
 
 // Controller drives a deterministic *clock.Clock in tests.

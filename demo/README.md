@@ -1,6 +1,6 @@
-# godi-demo
+# Release Gatekeeper Demo (`godi/demo`)
 
-A Release Gatekeeper reference service demonstrating [github.com/dustinheestand/godi](https://github.com/dustinheestand/godi) (`v0.7.0`) with [Uber `fx`](https://github.com/uber-go/fx).
+A Release Gatekeeper reference service (nested Go module `github.com/dustinheestand/godi/demo`) demonstrating [github.com/dustinheestand/godi](https://github.com/dustinheestand/godi) with [Uber `fx`](https://github.com/uber-go/fx).
 
 > **Looking for why this architecture pays off in real codebases?**
 > - Read **[`EVOLUTION.md`](EVOLUTION.md)** for a commit-by-commit walkthrough showing the exact diff and test blast radius of four realistic changes—adding a cross-cutting policy plugin, splitting an intermediate node via a single prefactor, sharing that node across a diamond, and converting a synchronous request field into a lazy async lookup.
@@ -31,7 +31,10 @@ Each module is paired with its own `<name>_test.go`:
 
 ## Run it
 
+From the `demo/` directory:
+
 ```bash
+cd demo
 go run ./cmd/demo
 go test -v -race -cover ./...
 ```

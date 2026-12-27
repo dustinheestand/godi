@@ -9,8 +9,8 @@ import (
 	"go.uber.org/fx/fxtest"
 
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi-demo/collab/clock"
-	"github.com/dustinheestand/godi-demo/collab/clock/clocktest"
+	"github.com/dustinheestand/godi/demo/collab/clock"
+	"github.com/dustinheestand/godi/demo/collab/clock/clocktest"
 )
 
 func TestClock_systemClockReturnsCurrentTime(t *testing.T) {

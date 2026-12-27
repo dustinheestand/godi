@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dustinheestand/godi-demo/domain"
+	"github.com/dustinheestand/godi/demo/domain"
 )
 
 var ErrAlreadyPromoted = errors.New("ledger: artifact already promoted to environment")

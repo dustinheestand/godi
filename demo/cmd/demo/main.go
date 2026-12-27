@@ -9,12 +9,12 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/dustinheestand/godi/scope"
-	"github.com/dustinheestand/godi-demo/collab/auth"
-	"github.com/dustinheestand/godi-demo/collab/clock"
-	"github.com/dustinheestand/godi-demo/collab/ledger"
-	"github.com/dustinheestand/godi-demo/collab/registry"
-	"github.com/dustinheestand/godi-demo/domain"
-	"github.com/dustinheestand/godi-demo/gatekeeper"
+	"github.com/dustinheestand/godi/demo/collab/auth"
+	"github.com/dustinheestand/godi/demo/collab/clock"
+	"github.com/dustinheestand/godi/demo/collab/ledger"
+	"github.com/dustinheestand/godi/demo/collab/registry"
+	"github.com/dustinheestand/godi/demo/domain"
+	"github.com/dustinheestand/godi/demo/gatekeeper"
 )
 
 func main() {

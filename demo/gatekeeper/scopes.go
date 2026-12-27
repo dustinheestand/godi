@@ -14,7 +14,7 @@ import (
 
 	"github.com/dustinheestand/godi/fxscope"
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi-demo/domain"
+	"github.com/dustinheestand/godi/demo/domain"
 )
 
 // AuthorScope is any scope that can produce an AuthorHandle—either

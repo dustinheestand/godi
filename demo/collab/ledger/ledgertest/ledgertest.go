@@ -8,8 +8,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dustinheestand/godi-demo/collab/ledger"
-	"github.com/dustinheestand/godi-demo/domain"
+	"github.com/dustinheestand/godi/demo/collab/ledger"
+	"github.com/dustinheestand/godi/demo/domain"
 )
 
 // Controller drives and inspects a real *ledger.Ledger during tests.

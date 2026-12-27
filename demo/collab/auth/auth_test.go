@@ -9,7 +9,7 @@ import (
 	"go.uber.org/fx/fxtest"
 
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi-demo/domain"
+	"github.com/dustinheestand/godi/demo/domain"
 )
 
 func setUpCallerAmbient(t *testing.T) source.Ambient[domain.Caller] {

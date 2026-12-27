@@ -11,7 +11,7 @@ import (
 	"github.com/dustinheestand/godi/fxscope"
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi-demo/domain"
+	"github.com/dustinheestand/godi/demo/domain"
 )
 
 type unhandledAuthorScope struct{}
