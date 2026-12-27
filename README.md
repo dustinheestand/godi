@@ -239,10 +239,13 @@ func TestAuthorTrust(t *testing.T) {
 
 ---
 
-## Sample App (`demo/`)
+## Sample App (`demo/`) & Interactive Comparison (`docs/`)
 
-A working HTTP+JSON Release Gatekeeper service lives in [`demo/`](demo/README.md) as a nested Go module (`github.com/dustinheestand/godi/demo`), keeping demo-only dependencies out of the root `go.mod` and exercising real inbound HTTP+JSON alongside real outbound HTTP+JSON RPCs, `fs.FS` filesystem reads (`freeze.json` + Ed25519 `.pub` keys), `git` subprocess execution, and durable append-only JSONL writes:
+In steady state, a scoped data graph can look like YAGNI compared to conventional Go. To evaluate the trade-offs honestly—including where conventional Go wins—the repository ships **both** implementations side by side against the same black-box HTTP contract test suite and a verified 5-step parallel evolution history (`Step 0 → Step 4`):
 
+- **[`docs/index.html`](docs/index.html)** — Zero-install interactive comparison web app (works directly via `file://` or GitHub Pages from `/docs`): step through `Step 0 → Step 4` with real side-by-side `git diff`s and blast-radius file maps, and toggle live `fx.Replace` cutoffs over real captured `scope.Recorder` traces.
+- **`demo/gatekeeper/` vs. `demo/conventional/`** — Both implementations share `demo/domain`, `demo/wire`, `demo/collab/*`, and pass the exact same black-box HTTP contract suite ([`demo/contracttest/`](demo/contracttest/contract.go)) at **100.0% statement coverage** (checking HTTP outputs, singleflight lookup counts, parallel branch latency, live `freeze.json` reloads, real Ed25519 verification, and error status mapping).
+- **`evolution/godi` & `evolution/conventional`** — Parallel 5-commit branches implementing the exact same incremental requirements (`Step 0` baseline → `Step 1` live freeze policy → `Step 2` `AuthorRiskScore` diamond → `Step 3` lazy ticket routing → `Step 4` git-tag webhook), verified compiling and passing `-race` at 100.0% coverage at every commit. Regenerate `docs/data.js` anytime with `cd demo && go run ./tools/gencompare`.
 - **[`demo/README.md`](demo/README.md)** — inbound HTTP+JSON endpoints (`POST /v1/dry-run`, `POST /v1/releases/{ticket_id}/promote`, `POST /webhooks/git-tag`), outbound I/O collaborators, and how to run the server & client.
 - **[`demo/EVOLUTION.md`](demo/EVOLUTION.md)** — commit-by-commit walkthrough of adding plugins, splitting nodes, converting sync fields to lazy async lookups, adopting real HTTP+JSON inbound I/O, and replacing in-memory fakes with real domain outbound collaborators.
 - **[`demo/TESTING.md`](demo/TESTING.md)** — `fx`-wired unit testing philosophy, opaque `scopeToken` doubles, and mock-free real collaborator testing.

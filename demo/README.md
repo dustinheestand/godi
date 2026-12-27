@@ -2,7 +2,8 @@
 
 A working Release Gatekeeper HTTP+JSON server (nested Go module `github.com/dustinheestand/godi/demo`) demonstrating [github.com/dustinheestand/godi](https://github.com/dustinheestand/godi) with [Uber `fx`](https://github.com/uber-go/fx) and **real inbound and outbound I/O** using only the Go standard library.
 
-> **Looking for why this architecture pays off in real codebases?**
+> **Looking for why this architecture pays off (and when it doesn't)?**
+> - Open **[`../docs/index.html`](../docs/index.html)** (no build step—works via `file://` or GitHub Pages from `/docs`) for an interactive Step 0 &rarr; Step 4 comparison against steel-manned conventional Go ([`conventional/`](conventional/service.go)) with real unified diffs, blast-radius maps, and live `scope.Recorder` + `fx.Replace` cutoff traces.
 > - Read **[`EVOLUTION.md`](EVOLUTION.md)** for a commit-by-commit walkthrough of adding cross-cutting policy plugins, prefactoring intermediate nodes, switching sync fields to lazy async lookups, replacing bare Go structs with real HTTP+JSON inbound I/O, and splitting fake in-memory storage into real domain outbound collaborators.
 > - Read **[`TESTING.md`](TESTING.md)** for the Go testing philosophy used throughout this demo: focused behavioral tests, `fx`-wired unit tests, zero-default `setUp*` helpers, opaque `scopeToken` doubles, and mock-free real collaborator testing.
 
@@ -40,7 +41,10 @@ Instead of one monolithic in-memory fake, outbound dependencies are split into f
 - **`domain/`**: Pure validated domain value types and sentinels (`ErrInvalidRequest`, `ErrNotFound`, `ParseEnvironment`).
 - **`wire/`**: Immutable `InboundRequest` snapshot, strict/permissive JSON decoders, and snake_case JSON response DTOs.
 - **`collab/`**: Domain-specific real I/O collaborators (`artifacts`, `directory`, `gitrepo`, `policyfile`, `keystore`, `ledger`, `auth`, `clock`) and their `*test` controller packages.
-- **`gatekeeper/`**: Scopes (`scopes.go`), wiring (`module.go`), HTTP router (`http.go`), per-RPC boundary parsers (`*_inputs.go`), pure derived DAG nodes (including `signature_check.go`, `freeze_window.go`, and parallel `artifact_assessments.go`), two scoped MultiBinder policy groups (`gate_policies` at `GateScope`: `freeze-window`, `author-risk`, `author-trust`; `artifact_policies` at `ArtifactScope`: `signature`, `vulnerabilities`, `freshness`, `no-wip-commits`, `no-dev-artifacts`), and RPC handlers—with **100.0% statement coverage** across all **11** production packages in `demo/`.
+- **`gatekeeper/`**: Scopes (`scopes.go`), wiring (`module.go`), HTTP router (`http.go`), per-RPC boundary parsers (`*_inputs.go`), pure derived DAG nodes (including `signature_check.go`, `freeze_window.go`, and parallel `artifact_assessments.go`), two scoped MultiBinder policy groups (`gate_policies` at `GateScope`: `freeze-window`, `author-risk`, `author-trust`; `artifact_policies` at `ArtifactScope`: `signature`, `vulnerabilities`, `freshness`, `no-wip-commits`, `no-dev-artifacts`), and RPC handlers.
+- **`conventional/`**: A steel-manned idiomatic conventional Go implementation (`Service`, `GateEvalInput`/`ArtifactEvalInput`, stdlib `errGroup`, lazy resolver closures) sharing `domain/`, `wire/`, and `collab/*`.
+- **`contracttest/`**: Shared black-box HTTP contract suite verifying both `gatekeeper/` and `conventional/` produce identical outputs, deduplication counts, parallel branch timing, live `freeze.json` reloads, and Ed25519 verification—with **100.0% statement coverage** across all **12** production packages in `demo/`.
+- **`tools/gencompare/`**: Extracts real Step 0 &rarr; Step 4 diffs from `evolution/godi` & `evolution/conventional` and captures live `scope.Recorder` + `fx.Replace` traces into `../docs/data.js`.
 
 ## Run it
 

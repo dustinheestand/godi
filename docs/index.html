@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>godi vs. Conventional Go — Interactive Evolution &amp; Live DAG Explorer</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <h1>
+          <span class="pill-logo">godi</span>
+          godi vs. Conventional Go
+        </h1>
+        <p>Release Gatekeeper — Verified Step 0 &rarr; Step 4 parallel commit histories, real unified diffs, and live <code class="mono">scope.Recorder</code> traces.</p>
+      </div>
+      <div class="topbar-right">
+        <span class="meta-chip">Contract suite: <strong>Identical HTTP black-box</strong></span>
+        <span class="meta-chip">Coverage (both): <strong>100.0%</strong></span>
+        <span class="meta-chip" id="meta-go-version">Go</span>
+        <button class="btn btn-sm" id="theme-toggle" type="button" title="Toggle Light / Dark Theme">Light mode</button>
+      </div>
+    </header>
+
+    <nav class="nav-tabs" role="tablist">
+      <button class="nav-tab active" data-tab="evolution" role="tab" aria-selected="true" type="button">
+        1. Step-by-Step Evolution (Step 0 &rarr; 4)
+      </button>
+      <button class="nav-tab" data-tab="dag" role="tab" aria-selected="false" type="button">
+        2. Live DAG &amp; fx.Replace Cutoff Explorer
+      </button>
+      <button class="nav-tab" data-tab="tradeoffs" role="tab" aria-selected="false" type="button">
+        3. Honest Tradeoffs &amp; Invariants Matrix
+      </button>
+    </nav>
+
+    <!-- ================================================================
+         TAB 1: STEP-BY-STEP EVOLUTION
+         ================================================================ -->
+    <section class="tab-panel active" id="tab-evolution">
+      <div class="timeline" id="step-timeline" aria-label="Evolution Steps"></div>
+
+      <div class="card step-brief" id="step-brief"></div>
+
+      <div class="filter-bar">
+        <div class="filter-pills" id="file-filter-pills">
+          <button class="btn btn-sm active" data-filter="all" type="button">All files</button>
+          <button class="btn btn-sm" data-filter="changed" type="button">Changed only</button>
+          <button class="btn btn-sm" data-filter="prod" type="button">Production only</button>
+          <button class="btn btn-sm" data-filter="test" type="button">Tests only</button>
+        </div>
+        <div class="legend">
+          <span><i class="dot dot-modified"></i> Existing file modified</span>
+          <span><i class="dot dot-added"></i> New file added</span>
+          <span><i class="dot dot-untouched"></i> Untouched (0 lines changed)</span>
+          <span style="color:var(--text-dim);">Tip: click any colored file chip to inspect its real <code class="mono">git diff</code> &middot; &larr;/&rarr; switches steps</span>
+        </div>
+      </div>
+
+      <div class="metrics-compare">
+        <div class="track-panel track-conv" id="panel-conv"></div>
+        <div class="track-panel track-godi" id="panel-godi"></div>
+      </div>
+
+      <div class="diff-split">
+        <div class="diff-box" id="diff-conv"></div>
+        <div class="diff-box" id="diff-godi"></div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         TAB 2: LIVE DAG & FX.REPLACE CUTOFF EXPLORER
+         ================================================================ -->
+    <section class="tab-panel" id="tab-dag">
+      <div class="dag-controls">
+        <div class="card">
+          <div class="section-header">
+            <h3 class="section-title">Inbound HTTP+JSON Request Scenario</h3>
+          </div>
+          <div class="scenario-list" id="scenario-list"></div>
+          <p id="scenario-desc" style="margin:10px 0 0;font-size:0.84rem;color:var(--text-muted);"></p>
+        </div>
+
+        <div class="card">
+          <div class="section-header">
+            <h3 class="section-title">Live <code class="mono">fx.Replace</code> Test Cutoffs</h3>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-sm" id="preset-none" type="button">Reset (Production)</button>
+              <button class="btn btn-sm" id="preset-author" type="button">Cut off Author Branch</button>
+              <button class="btn btn-sm" id="preset-all" type="button">Cut off All 4</button>
+            </div>
+          </div>
+          <div class="cutoff-grid" id="cutoff-grid"></div>
+        </div>
+      </div>
+
+      <div class="io-strip" id="io-strip"></div>
+
+      <div class="dag-canvas-wrap">
+        <div class="section-header" style="margin-bottom:8px;">
+          <h3 class="section-title">Executed Data Graph (Measured via <code class="mono">scope.NewRecorder()</code>)</h3>
+          <div class="legend">
+            <span><i class="dot" style="background:var(--godi)"></i> Executed (shows computes &middot; singleflight hits)</span>
+            <span><i class="dot" style="background:var(--cutoff)"></i> Replaced via <code class="mono">fx.Replace</code></span>
+            <span><i class="dot" style="background:var(--removed)"></i> Boundary error</span>
+            <span><i class="dot dot-untouched"></i> Pruned / never called</span>
+          </div>
+        </div>
+        <svg id="dag-svg" class="dag-svg" viewBox="0 0 1120 460" role="img" aria-label="godi Data Graph DAG"></svg>
+        <div id="node-inspector" style="margin-top:8px;font-size:0.82rem;color:var(--text-muted);min-height:22px;">
+          Click any node in the graph to inspect its scope, I/O modality, and exact captured execution stats.
+        </div>
+      </div>
+
+      <div class="dag-bottom-grid">
+        <div class="card">
+          <div class="section-header">
+            <h3 class="section-title">Live <code class="mono">scope.Recorder.Stats()</code> Table</h3>
+            <span class="meta-chip" id="trace-totals"></span>
+          </div>
+          <div class="trace-table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Node</th>
+                  <th>Scope</th>
+                  <th class="num">Computes</th>
+                  <th class="num">Cache Hits</th>
+                  <th class="num">Coalesced</th>
+                  <th class="num">Errors</th>
+                </tr>
+              </thead>
+              <tbody id="trace-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-header">
+            <h3 class="section-title">Real HTTP Request &amp; Response</h3>
+            <span id="http-status-pill" class="status-pill status-200">200 OK</span>
+          </div>
+          <div class="http-box" id="http-inspector"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         TAB 3: HONEST TRADEOFFS & MATRIX
+         ================================================================ -->
+    <section class="tab-panel" id="tab-tradeoffs">
+      <div class="steady-grid" id="steady-grid"></div>
+
+      <div class="verdict-columns">
+        <div class="card" style="border-top:3px solid var(--conv);">
+          <h3 class="section-title" style="display:flex;align-items:center;gap:8px;">
+            <i class="dot dot-conv"></i> When Conventional Go Wins (godi IS YAGNI)
+          </h3>
+          <ul class="verdict-list">
+            <li><strong>Simple CRUD or 1&ndash;2 stable endpoints:</strong> As Step 0 proves, a clean Go <code class="mono">Service</code> struct fits in 3 files (~650 LOC) with zero framework indirection.</li>
+            <li><strong>Shallow, fixed dependency trees:</strong> When every endpoint takes the same inputs synchronously and policies rarely need new outbound I/O, passing an explicit struct is faster to read and write.</li>
+            <li><strong>Small single-owner services:</strong> When one developer owns the entire service and can safely refactor <code class="mono">evaluateGate</code> + <code class="mono">GateEvalInput</code> whenever requirements shift.</li>
+            <li><strong>Zero tolerance for DI container ceremony:</strong> <code class="mono">godi</code> uses Uber <code class="mono">fx</code> wiring; if your team prefers plain constructors, you pay a real upfront learning and file-count cost.</li>
+          </ul>
+        </div>
+
+        <div class="card" style="border-top:3px solid var(--godi);">
+          <h3 class="section-title" style="display:flex;align-items:center;gap:8px;">
+            <i class="dot dot-godi"></i> When godi Pays Off (Steps 1 &rarr; 4)
+          </h3>
+          <ul class="verdict-list">
+            <li><strong>Cross-cutting plugins &amp; policies:</strong> Adding <code class="mono">freeze-window</code> (with live disk I/O + caller + clock + trust) touches zero existing business logic or tests.</li>
+            <li><strong>Heterogeneous inbound I/O:</strong> First-party strict JSON APIs, optional ticket-routed fields, and permissive third-party webhooks share one graph without leaking resolver closures into unrelated endpoints.</li>
+            <li><strong>Non-trivial diamonds &amp; fan-out:</strong> Singleflight memoization and concurrency are enforced structurally by <code class="mono">scope.Scoped</code> + <code class="mono">source.Group</code>, eliminating whole classes of silent duplicate-RPC regressions.</li>
+            <li><strong>Shallow, refactor-proof testing:</strong> One-line <code class="mono">fx.Replace(source.Const[AuthorScope](AuthorRiskScore(0)))</code> cuts off arbitrarily deep subgraphs without mocking 5 downstream clients.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-header">
+          <h3 class="section-title">Architectural Invariants: Structural vs. Manual Discipline</h3>
+        </div>
+        <div class="trace-table-wrap" style="max-height:none;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Engineering Concern</th>
+                <th>Conventional Go (<code class="mono">demo/conventional</code>)</th>
+                <th>godi (<code class="mono">demo/gatekeeper</code>)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Baseline Simplicity (Step 0)</strong></td>
+                <td><span class="matrix-tag tag-win-conv">Winner</span> 3 prod files, plain structs, top-to-bottom readable in 5 minutes.</td>
+                <td>21 prod files, <code class="mono">fx</code> wiring, marker interfaces &amp; scope lifecycle to learn first.</td>
+              </tr>
+              <tr>
+                <td><strong>Request-Scoped Deduplication</strong></td>
+                <td><span class="matrix-tag tag-manual">Manual</span> Pre-fetch everything centrally in <code class="mono">evaluateGate</code> and pass via <code class="mono">GateEvalInput</code>; easy to accidentally double-fetch when a helper calls a client directly.</td>
+                <td><span class="matrix-tag tag-structural">Structural</span> Every <code class="mono">scope.Scoped</code> node is singleflight-memoized per scope instance automatically.</td>
+              </tr>
+              <tr>
+                <td><strong>Parallel Branch Scheduling</strong></td>
+                <td><span class="matrix-tag tag-manual">Manual</span> Hand-coded <code class="mono">errGroup</code> goroutines in <code class="mono">evaluateGate</code> + <code class="mono">fetchArtifactData</code>; adding a new async dependency means editing goroutine orchestration.</td>
+                <td><span class="matrix-tag tag-structural">Structural</span> Local <code class="mono">source.Group</code> declarations automatically parallelize independent branches and coalesce concurrent diamonds.</td>
+              </tr>
+              <tr>
+                <td><strong>Sync &rarr; Async Boundary Evolution</strong></td>
+                <td><span class="matrix-tag tag-manual">Leaky</span> Making Promote&rsquo;s env or Webhook&rsquo;s author async forces changing <code class="mono">evaluateInput</code> into closures and editing untouched <code class="mono">handleDryRun</code> / <code class="mono">handlePromote</code>.</td>
+                <td><span class="matrix-tag tag-structural">Polymorphic</span> <code class="mono">fxscope.ProvideCase</code> hides sync vs. async behind <code class="mono">Source[GateScope, Environment]</code>; untouched endpoints have 0 lines changed.</td>
+              </tr>
+              <tr>
+                <td><strong>Untrusted Inbound Wire Safety</strong></td>
+                <td><span class="matrix-tag tag-manual">Convention</span> Handler parses wire JSON upfront into arguments; easy to forget validation or over-parse fields unused on error paths.</td>
+                <td><span class="matrix-tag tag-structural">Compile-Time</span> Opaque marker interfaces (<code class="mono">AuthorScope</code>, <code class="mono">GateScope</code>) make it impossible for downstream modules to read raw <code class="mono">wire.InboundRequest</code>.</td>
+              </tr>
+              <tr>
+                <td><strong>Deep Integration Test Cutoffs</strong></td>
+                <td><span class="matrix-tag tag-manual">Fixture Heavy</span> Must seed git repo, directory email, directory author, artifacts, vulns, and keystore (or build custom seams/mocks).</td>
+                <td><span class="matrix-tag tag-structural">Flat 1-Line</span> <code class="mono">fx.Replace(source.Const[Scope](val))</code> prunes any intermediate subgraph cleanly without editing production code.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer-note">
+      <span>Every diff, metric, and trace above is auto-generated from verified commits (<code class="mono">evolution/godi</code> &amp; <code class="mono">evolution/conventional</code>) and live <code class="mono">gatekeeper.ServiceModule()</code> execution via <code class="mono">cd demo &amp;&amp; go run ./tools/gencompare</code>.</span>
+      <span>Works offline via <code class="mono">file://</code> or GitHub Pages &middot; Zero build tools / zero external JS dependencies.</span>
+    </footer>
+  </div>
+
+  <script src="./data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

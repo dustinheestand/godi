@@ -1,0 +1,963 @@
+(() => {
+  "use strict";
+
+  const DATA = window.COMPARISON_DATA;
+  if (!DATA) {
+    document.body.innerHTML =
+      '<div style="padding:32px;font-family:monospace;color:#f87171;">Missing window.COMPARISON_DATA (run `cd demo && go run ./tools/gencompare` to generate docs/data.js).</div>';
+    return;
+  }
+
+  // =========================================================================
+  // STATE
+  // =========================================================================
+  const state = {
+    activeTab: "evolution",
+    stepIndex: 0,
+    fileFilter: "all", // "all" | "changed" | "prod" | "test"
+    selectedFile: {
+      conventional: null,
+      godi: null,
+    },
+    traceIndex: 3, // default to webhook-git-tag (most dramatic DAG + cutoffs!)
+    cutoffs: {
+      authorHandle: false,
+      authorRiskScore: false,
+      freezeWindow: false,
+      signatureCheck: false,
+    },
+    selectedDagNode: null,
+  };
+
+  const CUTOFF_DEFS = [
+    {
+      key: "authorHandle",
+      code: 'fx.Replace(AuthorHandle("alice"))',
+      desc: "Skips webhook git show + directory email lookup",
+    },
+    {
+      key: "authorRiskScore",
+      code: "fx.Replace(AuthorRiskScore(0))",
+      desc: "Skips directory LookupAuthor across trust & risk diamond",
+    },
+    {
+      key: "freezeWindow",
+      code: "fx.Replace(FreezeWindow{})",
+      desc: "Skips live fs.FS freeze.json read",
+    },
+    {
+      key: "signatureCheck",
+      code: "fx.Replace(SignatureCheck{Valid})",
+      desc: "Skips all 3 Ed25519 keystore verifications",
+    },
+  ];
+
+  const IO_CARDS = [
+    { key: "artifactsLookup", kind: "HTTP+JSON", name: "Artifacts API" },
+    { key: "vulnLookup", kind: "HTTP+JSON", name: "Vuln Scanner" },
+    { key: "keystoreVerify", kind: "fs.FS + Ed25519", name: "Keystore Verify" },
+    { key: "directoryAuthor", kind: "HTTP+JSON", name: "Dir: Author" },
+    { key: "directoryEmail", kind: "HTTP+JSON", name: "Dir: Email" },
+    { key: "directoryTicket", kind: "HTTP+JSON", name: "Dir: Ticket Env" },
+    { key: "gitCommit", kind: "exec: git show", name: "Git Repo CLI" },
+    { key: "freezeFileRead", kind: "fs.FS (live)", name: "freeze.json" },
+    { key: "ledgerCommit", kind: "JSONL append", name: "Promo Ledger" },
+  ];
+
+  // =========================================================================
+  // HELPERS
+  // =========================================================================
+  function esc(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function currentStep() {
+    return DATA.steps[state.stepIndex];
+  }
+
+  function currentTrace() {
+    return DATA.traces[state.traceIndex];
+  }
+
+  function currentCutoffKey() {
+    const active = CUTOFF_DEFS.filter((d) => state.cutoffs[d.key]).map((d) => d.key);
+    return active.length === 0 ? "none" : active.join("+");
+  }
+
+  function pickDefaultFile(track) {
+    const changed = track.files.filter((f) => f.status !== "untouched");
+    if (changed.length === 0) return null;
+    const modProd = changed.find((f) => !f.isTest && f.status === "modified");
+    if (modProd) return modProd.path;
+    const addProd = changed.find((f) => !f.isTest && f.status === "added");
+    if (addProd) return addProd.path;
+    return changed[0].path;
+  }
+
+  function selectStep(idx) {
+    state.stepIndex = Math.max(0, Math.min(DATA.steps.length - 1, idx));
+    const step = currentStep();
+    state.selectedFile.conventional = pickDefaultFile(step.conventional);
+    state.selectedFile.godi = pickDefaultFile(step.godi);
+    renderEvolution();
+  }
+
+  // =========================================================================
+  // THEME & TABS
+  // =========================================================================
+  function initTheme() {
+    const btn = document.getElementById("theme-toggle");
+    let saved = "dark";
+    try {
+      saved = localStorage.getItem("godi-compare-theme") || "dark";
+    } catch (_) {}
+    applyTheme(saved);
+
+    btn.addEventListener("click", () => {
+      const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      applyTheme(next);
+      try {
+        localStorage.setItem("godi-compare-theme", next);
+      } catch (_) {}
+    });
+  }
+
+  function applyTheme(theme) {
+    document.documentElement.setAttribute("data-theme", theme);
+    const btn = document.getElementById("theme-toggle");
+    btn.textContent = theme === "dark" ? "Light mode" : "Dark mode";
+  }
+
+  function initTabs() {
+    const buttons = document.querySelectorAll(".nav-tab");
+    buttons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = btn.getAttribute("data-tab");
+        state.activeTab = target;
+        buttons.forEach((b) => {
+          const isAct = b === btn;
+          b.classList.toggle("active", isAct);
+          b.setAttribute("aria-selected", String(isAct));
+        });
+        document.querySelectorAll(".tab-panel").forEach((p) => {
+          p.classList.toggle("active", p.id === "tab-" + target);
+        });
+      });
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (state.activeTab !== "evolution") return;
+      if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+      if (e.key === "ArrowRight") selectStep(state.stepIndex + 1);
+      if (e.key === "ArrowLeft") selectStep(state.stepIndex - 1);
+    });
+  }
+
+  // =========================================================================
+  // TAB 1: STEP-BY-STEP EVOLUTION
+  // =========================================================================
+  function initEvolutionControls() {
+    const filterBar = document.getElementById("file-filter-pills");
+    filterBar.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-filter]");
+      if (!btn) return;
+      state.fileFilter = btn.getAttribute("data-filter");
+      filterBar.querySelectorAll("button").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+      });
+      renderEvolution();
+    });
+  }
+
+  function renderEvolution() {
+    renderTimeline();
+    renderStepBrief();
+    renderTrackPanel("conventional", "panel-conv", "Conventional Go (demo/conventional/)");
+    renderTrackPanel("godi", "panel-godi", "godi Data Graph (demo/gatekeeper/)");
+    renderDiffBox("conventional", "diff-conv", "Conventional Go");
+    renderDiffBox("godi", "diff-godi", "godi");
+  }
+
+  function renderTimeline() {
+    const el = document.getElementById("step-timeline");
+    el.innerHTML = DATA.steps
+      .map((s, idx) => {
+        const active = idx === state.stepIndex ? "active" : "";
+        const badgeCls = s.winnerSide === "conventional" ? "badge-conv" : "badge-godi";
+        return `
+          <button class="step-btn ${active}" data-step="${idx}" type="button">
+            <div class="step-kicker">
+              <span>Step ${s.index}</span>
+              <span>${s.godi.commitSHA} / ${s.conventional.commitSHA}</span>
+            </div>
+            <div class="step-name">${esc(s.shortTitle.replace(/^Step \d+:\s*/, ""))}</div>
+            <div class="step-badge ${badgeCls}">${esc(s.winnerBadge)}</div>
+          </button>
+        `;
+      })
+      .join("");
+
+    el.querySelectorAll("button[data-step]").forEach((btn) => {
+      btn.addEventListener("click", () => selectStep(Number(btn.getAttribute("data-step"))));
+    });
+  }
+
+  function renderStepBrief() {
+    const s = currentStep();
+    const takeawayCls = s.winnerSide === "conventional" ? "conv-wins" : "godi-wins";
+    const el = document.getElementById("step-brief");
+    el.innerHTML = `
+      <div>
+        <h2>${esc(s.title)}</h2>
+        <p class="step-req"><strong>Requirement:</strong> ${esc(s.requirement)}</p>
+        <div class="takeaway-box ${takeawayCls}">
+          <strong>Honest Engineering Takeaway</strong>
+          ${esc(s.honestTakeaway)}
+        </div>
+      </div>
+      <div class="highlights-grid">
+        <div class="highlight-card">
+          <h4><i class="dot dot-conv"></i> Conventional Go</h4>
+          <ul>${s.highlightsConv.map((h) => `<li>${esc(h)}</li>`).join("")}</ul>
+        </div>
+        <div class="highlight-card">
+          <h4><i class="dot dot-godi"></i> godi</h4>
+          <ul>${s.highlightsGodi.map((h) => `<li>${esc(h)}</li>`).join("")}</ul>
+        </div>
+      </div>
+    `;
+  }
+
+  function filterFiles(files) {
+    switch (state.fileFilter) {
+      case "changed":
+        return files.filter((f) => f.status !== "untouched");
+      case "prod":
+        return files.filter((f) => !f.isTest);
+      case "test":
+        return files.filter((f) => f.isTest);
+      default:
+        return files;
+    }
+  }
+
+  function renderTrackPanel(side, containerId, heading) {
+    const step = currentStep();
+    const track = step[side];
+    const m = track.metrics;
+    const isBaseline = step.index === 0;
+    const prevProdTotal = Math.max(1, m.totalProdFiles - m.newProdFiles);
+    const modPct = Math.round((m.existingProdModified / prevProdTotal) * 100);
+
+    const modProdDisplay = isBaseline
+      ? `${m.newProdFiles} new`
+      : `${m.existingProdModified} / ${prevProdTotal}`;
+    const modProdSub = isBaseline
+      ? "initial baseline"
+      : `${modPct}% of existing prod`;
+
+    const modTestPrev = Math.max(1, m.totalTestFiles - m.newTestFiles);
+    const modTestDisplay = isBaseline
+      ? `${m.newTestFiles} new`
+      : `${m.existingTestsModified} / ${modTestPrev}`;
+    const modTestSub = isBaseline
+      ? "100% covered"
+      : `${m.newTestFiles} new test file${m.newTestFiles === 1 ? "" : "s"}`;
+
+    const prodWarnClass =
+      !isBaseline && side === "conventional" && m.existingProdModified >= 2
+        ? "kpi-warn"
+        : !isBaseline && side === "godi" && m.existingProdModified <= 3
+          ? "kpi-good"
+          : "";
+
+    const visibleFiles = filterFiles(track.files);
+    const selectedPath = state.selectedFile[side];
+
+    const chipsHTML = visibleFiles
+      .map((f) => {
+        const clickable = f.status !== "untouched";
+        const isSel = selectedPath === f.path ? "selected" : "";
+        const tag =
+          f.status === "added"
+            ? `+${f.added}`
+            : f.status === "modified"
+              ? `+${f.added}/-${f.removed}`
+              : `${f.lines}L`;
+        return `
+          <span class="file-chip status-${f.status} ${clickable ? "clickable" : ""} ${isSel}"
+                data-side="${side}" data-path="${esc(f.path)}"
+                title="${esc(f.path)} (${f.status}, ${f.lines} lines)">
+            ${esc(f.name)}
+            <span class="tag">${tag}</span>
+          </span>
+        `;
+      })
+      .join("");
+
+    const dotCls = side === "godi" ? "dot-godi" : "dot-conv";
+    const el = document.getElementById(containerId);
+    el.innerHTML = `
+      <div class="track-head">
+        <h3><i class="dot ${dotCls}"></i> ${esc(heading)}</h3>
+        <span class="commit-pill" title="${esc(track.commitMessage)}">${esc(track.commitSHA)} &middot; cov ${esc(m.coverage)}</span>
+      </div>
+      <div class="kpi-grid">
+        <div class="kpi ${prodWarnClass}">
+          <div class="kpi-label">${isBaseline ? "Baseline Prod" : "Existing Prod Mod"}</div>
+          <div class="kpi-val">${modProdDisplay}</div>
+          <div class="kpi-sub">${modProdSub}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">${isBaseline ? "Baseline Tests" : "Existing Tests Mod"}</div>
+          <div class="kpi-val">${modTestDisplay}</div>
+          <div class="kpi-sub">${modTestSub}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Prod Diff</div>
+          <div class="kpi-val">+${m.prodLinesAdded} / -${m.prodLinesRemoved}</div>
+          <div class="kpi-sub">${m.newProdFiles} new prod file${m.newProdFiles === 1 ? "" : "s"}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Package Size</div>
+          <div class="kpi-val">${m.totalProdLines} LOC</div>
+          <div class="kpi-sub">${m.totalProdFiles} prod &middot; ${m.totalTestFiles} test</div>
+        </div>
+      </div>
+      <div class="file-grid">${chipsHTML || '<span style="color:var(--text-dim);font-size:0.82rem;">No files match filter.</span>'}</div>
+    `;
+
+    el.querySelectorAll(".file-chip.clickable").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        state.selectedFile[side] = chip.getAttribute("data-path");
+        renderEvolution();
+      });
+    });
+  }
+
+  function renderDiffBox(side, containerId, label) {
+    const step = currentStep();
+    const track = step[side];
+    const changed = track.files.filter((f) => f.status !== "untouched");
+    const box = document.getElementById(containerId);
+
+    if (changed.length === 0) {
+      box.innerHTML = `<div class="diff-empty">No changed files in ${esc(label)} for this step.</div>`;
+      return;
+    }
+
+    let idx = changed.findIndex((f) => f.path === state.selectedFile[side]);
+    if (idx < 0) {
+      idx = 0;
+      state.selectedFile[side] = changed[0].path;
+    }
+    const file = changed[idx];
+
+    const diffLines = (file.diff || "").split("\n");
+    const renderedLines = diffLines
+      .map((line) => {
+        if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff --git") || line.startsWith("index ") || line.startsWith("new file mode")) {
+          return `<div class="diff-line meta">${esc(line)}</div>`;
+        }
+        if (line.startsWith("@@")) {
+          return `<div class="diff-line hunk">${esc(line)}</div>`;
+        }
+        if (line.startsWith("+")) {
+          return `<div class="diff-line add">${esc(line)}</div>`;
+        }
+        if (line.startsWith("-")) {
+          return `<div class="diff-line del">${esc(line)}</div>`;
+        }
+        return `<div class="diff-line">${esc(line)}</div>`;
+      })
+      .join("");
+
+    const badgeColor = file.status === "added" ? "var(--added)" : "var(--modified)";
+    box.innerHTML = `
+      <div class="diff-box-head">
+        <div class="diff-file-title">
+          <span style="color:${badgeColor};text-transform:uppercase;font-size:0.7rem;">${esc(file.status)}</span>
+          <span>${esc(file.path)}</span>
+          <span class="diff-stat-add">+${file.added}</span>
+          <span class="diff-stat-del">-${file.removed}</span>
+        </div>
+        <div class="diff-nav">
+          <span style="font-size:0.73rem;color:#94a3b8;font-family:var(--font-mono);">${idx + 1}/${changed.length}</span>
+          <button type="button" data-dir="-1" title="Previous changed file">&larr;</button>
+          <button type="button" data-dir="1" title="Next changed file">&rarr;</button>
+        </div>
+      </div>
+      <div class="diff-body">${renderedLines}</div>
+    `;
+
+    box.querySelectorAll(".diff-nav button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const delta = Number(btn.getAttribute("data-dir"));
+        const nextIdx = (idx + delta + changed.length) % changed.length;
+        state.selectedFile[side] = changed[nextIdx].path;
+        renderEvolution();
+      });
+    });
+  }
+
+  // =========================================================================
+  // TAB 2: LIVE DAG & FX.REPLACE CUTOFF EXPLORER
+  // =========================================================================
+  function initDagControls() {
+    document.getElementById("preset-none").addEventListener("click", () => {
+      CUTOFF_DEFS.forEach((d) => (state.cutoffs[d.key] = false));
+      renderDagTab();
+    });
+    document.getElementById("preset-author").addEventListener("click", () => {
+      state.cutoffs.authorHandle = true;
+      state.cutoffs.authorRiskScore = true;
+      state.cutoffs.freezeWindow = false;
+      state.cutoffs.signatureCheck = false;
+      renderDagTab();
+    });
+    document.getElementById("preset-all").addEventListener("click", () => {
+      CUTOFF_DEFS.forEach((d) => (state.cutoffs[d.key] = true));
+      renderDagTab();
+    });
+  }
+
+  function renderDagTab() {
+    renderScenarioPicker();
+    renderCutoffToggles();
+    renderIoCounters();
+    renderDagSvg();
+    renderTraceTableAndHttp();
+  }
+
+  function renderScenarioPicker() {
+    const el = document.getElementById("scenario-list");
+    el.innerHTML = DATA.traces
+      .map((tr, idx) => {
+        const act = idx === state.traceIndex ? "active" : "";
+        const shortLabel = tr.label.replace(/^POST\s+/, "");
+        return `
+          <button class="scenario-btn ${act}" data-trace="${idx}" type="button">
+            <div class="sc-method">${esc(tr.method)} ${esc(tr.path)}</div>
+            <div class="sc-title">${esc(shortLabel)}</div>
+          </button>
+        `;
+      })
+      .join("");
+    el.querySelectorAll("button[data-trace]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.traceIndex = Number(btn.getAttribute("data-trace"));
+        state.selectedDagNode = null;
+        renderDagTab();
+      });
+    });
+    document.getElementById("scenario-desc").textContent = currentTrace().description;
+  }
+
+  function renderCutoffToggles() {
+    const el = document.getElementById("cutoff-grid");
+    el.innerHTML = CUTOFF_DEFS.map((d) => {
+      const checked = state.cutoffs[d.key];
+      return `
+        <label class="cutoff-toggle ${checked ? "checked" : ""}">
+          <input type="checkbox" data-cutoff="${d.key}" ${checked ? "checked" : ""}>
+          <div>
+            <div class="ct-code">${esc(d.code)}</div>
+            <div class="ct-desc">${esc(d.desc)}</div>
+          </div>
+        </label>
+      `;
+    }).join("");
+
+    el.querySelectorAll("input[data-cutoff]").forEach((inp) => {
+      inp.addEventListener("change", () => {
+        state.cutoffs[inp.getAttribute("data-cutoff")] = inp.checked;
+        renderDagTab();
+      });
+    });
+  }
+
+  function renderIoCounters() {
+    const tr = currentTrace();
+    const base = tr.cutoffs.none.collaboratorCalls;
+    const cur = tr.cutoffs[currentCutoffKey()].collaboratorCalls;
+    const el = document.getElementById("io-strip");
+
+    el.innerHTML = IO_CARDS.map((card) => {
+      const bVal = base[card.key] || 0;
+      const cVal = cur[card.key] || 0;
+      const saved = bVal - cVal;
+      const cls = saved > 0 ? "io-pruned" : cVal === 0 ? "io-zero" : "";
+      const deltaHTML = saved > 0 ? `<span class="io-delta">-${saved} pruned</span>` : "";
+      return `
+        <div class="io-card ${cls}">
+          <div class="io-kind">${esc(card.kind)}</div>
+          <div class="io-name">${esc(card.name)}</div>
+          <div class="io-count">
+            <span>${cVal}</span>
+            ${deltaHTML}
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  // Layered DAG layout aligned with actual gatekeeper scope.Recorder node names.
+  function buildDagModel(traceId) {
+    const isDry = traceId === "dry-run-ok" || traceId === "dry-run-bad-env";
+    const isProm = traceId === "promote-routed";
+    const isHook = traceId === "webhook-git-tag";
+
+    const nodes = [
+      // Column 1: Inbound Wire Decoding (x=20)
+      {
+        id: "inbound",
+        x: 20, y: 185, w: 175, h: 72,
+        title: isDry ? "DryRunScope" : isProm ? "PromoteScope" : "CommitPromoteScope",
+        sub: isDry ? "strict JSON body" : isProm ? "JSON + {ticket_id}" : "permissive JSON + header",
+        matchNodes: isDry ? ["dryRunPayload"] : isProm ? ["promotePayload"] : ["commitPromotePayload"],
+        io: "Inbound HTTP+JSON",
+      },
+
+      // Column 2: Boundary & Outbound I/O Resolution (x=235)
+      {
+        id: "gitChain",
+        x: 235, y: 24, w: 180, h: 66,
+        title: "commitRecord -> email",
+        sub: "git show + HTTP Dir email",
+        matchNodes: ["commitPromoteSHA", "commitRecord", "authorByEmail"],
+        cutoffKey: "authorHandle",
+        endpointOnly: isHook,
+        io: "exec git + HTTP Directory",
+      },
+      {
+        id: "authorHandle",
+        x: 235, y: 108, w: 180, h: 64,
+        title: "AuthorHandle",
+        sub: isHook ? "AuthorScope (async)" : "AuthorScope (sync JSON)",
+        matchNodes: isDry ? ["dryRunAuthor"] : isProm ? ["promoteAuthor"] : ["authorByEmail"],
+        cutoffKey: "authorHandle",
+        io: "Polymorphic AuthorScope",
+      },
+      {
+        id: "targetEnv",
+        x: 235, y: 190, w: 180, h: 66,
+        title: isProm ? "promoteEnv" : isDry ? "dryRunEnv" : "commitPromoteEnv",
+        sub: isProm ? "lazy HTTP LookupTicketEnv" : isDry ? "target_track parse" : "refs/tags/<env>/<tag>",
+        matchNodes: isDry ? ["dryRunEnv"] : isProm ? ["promoteRequestedEnv", "promoteTicket", "promoteEnv"] : ["commitPromoteEnv"],
+        io: isProm ? "HTTP Directory Ticket" : "Boundary parse",
+      },
+      {
+        id: "freezeWindow",
+        x: 235, y: 274, w: 180, h: 64,
+        title: "freezeWindow",
+        sub: "fs.FS live freeze.json",
+        matchNodes: ["freezeWindow"],
+        cutoffKey: "freezeWindow",
+        io: "fs.FS disk read (1x/req)",
+      },
+      {
+        id: "artifactRecord",
+        x: 235, y: 356, w: 180, h: 68,
+        title: "artifactRecord (x3)",
+        sub: "ArtifactScope HTTP RPC",
+        matchNodes: ["artifactRecord"],
+        io: "HTTP Artifacts API",
+      },
+
+      // Column 3: Shared Domain Graph & Per-Artifact I/O (x=460)
+      {
+        id: "authorProfile",
+        x: 460, y: 40, w: 176, h: 64,
+        title: "authorProfile",
+        sub: "HTTP Dir LookupAuthor",
+        matchNodes: ["authorProfile"],
+        io: "HTTP Directory Author",
+      },
+      {
+        id: "authorRiskScore",
+        x: 460, y: 122, w: 176, h: 64,
+        title: "authorRiskScore",
+        sub: "Singleflight diamond",
+        matchNodes: ["authorRiskScore"],
+        cutoffKey: "authorRiskScore",
+        io: "Pure memoized node",
+      },
+      {
+        id: "authorTrust",
+        x: 460, y: 204, w: 176, h: 64,
+        title: "authorTrust",
+        sub: "TrustLevel (9 consumers)",
+        matchNodes: ["authorTrust"],
+        io: "Pure memoized node",
+      },
+      {
+        id: "signatureCheck",
+        x: 460, y: 294, w: 176, h: 64,
+        title: "signatureCheck (x3)",
+        sub: "fs.FS PEM + Ed25519",
+        matchNodes: ["signatureCheck"],
+        cutoffKey: "signatureCheck",
+        io: "Ed25519 crypto verify",
+      },
+      {
+        id: "vulnReport",
+        x: 460, y: 374, w: 176, h: 64,
+        title: "vulnReport (x3)",
+        sub: "HTTP Scanner RPC",
+        matchNodes: ["vulnReport"],
+        io: "HTTP Vuln Scanner",
+      },
+
+      // Column 4: Pure Policy Plugins (x=685)
+      {
+        id: "gatePolicies",
+        x: 685, y: 95, w: 190, h: 92,
+        title: "group: gate_policies",
+        sub: "freeze, author-risk, trust",
+        matchNodes: ["plugin.freeze-window", "plugin.author-risk", "plugin.author-trust"],
+        io: "3x pure GateScope plugins",
+      },
+      {
+        id: "artifactPolicies",
+        x: 685, y: 285, w: 190, h: 96,
+        title: "group: artifact_policies",
+        sub: "sig, vuln, fresh, wip, dev",
+        matchNodes: [
+          "plugin.signature",
+          "plugin.vulnerabilities",
+          "plugin.freshness",
+          "plugin.no-wip-commits",
+          "plugin.no-dev-artifacts",
+        ],
+        io: "5x pure ArtifactScope plugins",
+      },
+
+      // Column 5: Aggregation & Durable Side Effect (x=920)
+      {
+        id: "gateDecision",
+        x: 920, y: 120, w: 180, h: 80,
+        title: "gateDecision",
+        sub: "source.Group fan-in",
+        matchNodes: ["gateDecision"],
+        io: "GateScope root",
+      },
+      {
+        id: "artifactAssessments",
+        x: 920, y: 240, w: 180, h: 72,
+        title: "artifactAssessments",
+        sub: "parallel x3 fan-out",
+        matchNodes: ["artifactAssessments", "artifactAssessment"],
+        io: "GateScope -> ArtifactScope",
+      },
+      {
+        id: "ledger",
+        x: 920, y: 348, w: 180, h: 72,
+        title: "promotionWriter",
+        sub: "append promotions.jsonl",
+        matchNodes: [], // side effect tracked via collaboratorCalls.ledgerCommit
+        isLedger: true,
+        io: "Durable JSONL file",
+      },
+    ];
+
+    const edges = [
+      ["inbound", "authorHandle"],
+      ["inbound", "targetEnv"],
+      ["inbound", "artifactRecord"],
+      ...(isHook ? [["inbound", "gitChain"], ["gitChain", "authorHandle"]] : []),
+      ["authorHandle", "authorProfile"],
+      ["authorProfile", "authorRiskScore"],
+      ["authorRiskScore", "authorTrust"],
+      ["authorRiskScore", "gatePolicies"],
+      ["authorTrust", "gatePolicies"],
+      ["targetEnv", "gatePolicies"],
+      ["freezeWindow", "gatePolicies"],
+      ["authorTrust", "artifactPolicies"],
+      ["targetEnv", "artifactPolicies"],
+      ["artifactRecord", "signatureCheck"],
+      ["artifactRecord", "vulnReport"],
+      ["artifactRecord", "artifactPolicies"],
+      ["signatureCheck", "artifactPolicies"],
+      ["vulnReport", "artifactPolicies"],
+      ["artifactPolicies", "artifactAssessments"],
+      ["gatePolicies", "gateDecision"],
+      ["artifactAssessments", "gateDecision"],
+      ["gateDecision", "ledger"],
+    ];
+
+    return { nodes, edges };
+  }
+
+  function renderDagSvg() {
+    const tr = currentTrace();
+    const run = tr.cutoffs[currentCutoffKey()];
+    const statsByNode = new Map();
+    for (const st of run.stats) {
+      const prev = statsByNode.get(st.node);
+      if (prev) {
+        prev.computes += st.computes;
+        prev.cacheHits += st.cacheHits;
+        prev.coalesced += st.coalesced;
+        prev.errors += st.errors;
+      } else {
+        statsByNode.set(st.node, { ...st });
+      }
+    }
+
+    const { nodes, edges } = buildDagModel(tr.id);
+    const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+
+    // Determine state and aggregate stats for every node in the DAG.
+    const nodeState = new Map();
+    for (const n of nodes) {
+      let computes = 0;
+      let hits = 0;
+      let coalesced = 0;
+      let errors = 0;
+      for (const mName of n.matchNodes) {
+        const s = statsByNode.get(mName);
+        if (s) {
+          computes += s.computes;
+          hits += s.cacheHits;
+          coalesced += s.coalesced;
+          errors += s.errors;
+        }
+      }
+
+      let st = "inactive";
+      let badge = "pruned / idle";
+      let badgeColor = "var(--text-dim)";
+
+      if (n.isLedger) {
+        const c = run.collaboratorCalls.ledgerCommit || 0;
+        if (c > 0) {
+          st = "active";
+          badge = `${c}x JSONL append`;
+          badgeColor = "var(--godi)";
+        } else {
+          badge = "0 writes";
+        }
+      } else if (n.cutoffKey && state.cutoffs[n.cutoffKey]) {
+        st = "cutoff";
+        badge = "REPLACED (fx.Replace)";
+        badgeColor = "var(--cutoff)";
+      } else if (errors > 0) {
+        st = "error";
+        badge = `${computes}x run · ${errors} err`;
+        badgeColor = "var(--removed)";
+      } else if (computes > 0 || hits > 0) {
+        st = "active";
+        badge = hits > 0 ? `${computes}x compute · ${hits}x hit` : `${computes}x compute`;
+        badgeColor = "var(--godi)";
+      } else if (n.endpointOnly === false) {
+        st = "inactive";
+        badge = "webhook only";
+      }
+
+      nodeState.set(n.id, { state: st, badge, badgeColor, computes, hits, coalesced, errors });
+    }
+
+    const layerHeaders = [
+      { x: 20, label: "1. Inbound Wire" },
+      { x: 235, label: "2. Boundary & I/O" },
+      { x: 460, label: "3. Shared Graph" },
+      { x: 685, label: "4. Pure Policies" },
+      { x: 920, label: "5. Fan-In & Write" },
+    ];
+
+    const headerSVG = layerHeaders
+      .map((h) => `<text class="dag-layer-label" x="${h.x}" y="14">${esc(h.label)}</text>`)
+      .join("");
+
+    const edgesSVG = edges
+      .map(([fromId, toId]) => {
+        const a = nodeMap.get(fromId);
+        const b = nodeMap.get(toId);
+        if (!a || !b) return "";
+        const sa = nodeState.get(fromId).state;
+        const sb = nodeState.get(toId).state;
+        const isActive =
+          (sa === "active" || sa === "cutoff") && (sb === "active" || sb === "error");
+        const x1 = a.x + a.w;
+        const y1 = a.y + a.h / 2;
+        const x2 = b.x;
+        const y2 = b.y + b.h / 2;
+        const cx = (x1 + x2) / 2;
+        return `<path class="dag-edge ${isActive ? "edge-active" : "edge-pruned"}" d="M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}" />`;
+      })
+      .join("");
+
+    const nodesSVG = nodes
+      .map((n) => {
+        const info = nodeState.get(n.id);
+        const selectedStroke =
+          state.selectedDagNode === n.id ? ' style="filter:drop-shadow(0 0 6px var(--accent));"' : "";
+        return `
+          <g class="dag-node state-${info.state}" data-node="${n.id}"${selectedStroke}>
+            <rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="9" ry="9" />
+            <text class="dag-node-title" x="${n.x + 11}" y="${n.y + 21}">${esc(n.title)}</text>
+            <text class="dag-node-sub" x="${n.x + 11}" y="${n.y + 37}">${esc(n.sub)}</text>
+            <text class="dag-node-stat" x="${n.x + 11}" y="${n.y + n.h - 11}" fill="${info.badgeColor}">${esc(info.badge)}</text>
+          </g>
+        `;
+      })
+      .join("");
+
+    const svg = document.getElementById("dag-svg");
+    svg.innerHTML = headerSVG + edgesSVG + nodesSVG;
+
+    svg.querySelectorAll(".dag-node").forEach((g) => {
+      g.addEventListener("click", () => {
+        const id = g.getAttribute("data-node");
+        state.selectedDagNode = id;
+        const n = nodeMap.get(id);
+        const info = nodeState.get(id);
+        document.getElementById("node-inspector").innerHTML = `
+          <strong class="mono">${esc(n.title)}</strong> &mdash;
+          <span>${esc(n.io)}</span> &middot;
+          <span>Mapped nodes: <code class="mono">${esc(n.matchNodes.join(", ") || "promotionWriter (side effect)")}</code></span> &middot;
+          <span>Computes: <strong class="mono">${info.computes}</strong>, Cache hits: <strong class="mono">${info.hits}</strong>, Coalesced: <strong class="mono">${info.coalesced}</strong>, Errors: <strong class="mono">${info.errors}</strong></span>
+        `;
+        renderDagSvg();
+      });
+    });
+  }
+
+  function renderTraceTableAndHttp() {
+    const tr = currentTrace();
+    const run = tr.cutoffs[currentCutoffKey()];
+
+    let totalComputes = 0;
+    let totalHits = 0;
+    let totalCoalesced = 0;
+    for (const st of run.stats) {
+      totalComputes += st.computes;
+      totalHits += st.cacheHits;
+      totalCoalesced += st.coalesced;
+    }
+
+    document.getElementById("trace-totals").innerHTML =
+      `Nodes: <strong>${run.stats.length}</strong> &middot; Computes: <strong>${totalComputes}</strong> &middot; Memoized hits: <strong>${totalHits}</strong> (<strong>${totalCoalesced}</strong> coalesced)`;
+
+    const tbody = document.getElementById("trace-tbody");
+    tbody.innerHTML = run.stats
+      .map((st) => {
+        const hitCell = st.cacheHits > 0 ? `<span class="hit-badge">${st.cacheHits}</span>` : "0";
+        const errCell = st.errors > 0 ? `<span class="err-badge">${st.errors}</span>` : "0";
+        return `
+          <tr>
+            <td class="mono"><strong>${esc(st.node)}</strong></td>
+            <td class="mono" style="color:var(--text-muted);font-size:0.74rem;">${esc(st.scope.replace(/^gatekeeper\./, ""))}</td>
+            <td class="num">${st.computes}</td>
+            <td class="num">${hitCell}</td>
+            <td class="num">${st.coalesced}</td>
+            <td class="num">${errCell}</td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    const statusPill = document.getElementById("http-status-pill");
+    statusPill.textContent = `${run.httpStatus} ${run.httpStatus === 200 ? "OK" : "Bad Request"}`;
+    statusPill.className = "status-pill " + (run.httpStatus === 200 ? "status-200" : "status-400");
+
+    const hdrLines = Object.entries(tr.requestHeaders || {})
+      .map(([k, v]) => `${k}: ${v}`)
+      .join("\n");
+    const httpBox = document.getElementById("http-inspector");
+    httpBox.textContent =
+      `>>> ${tr.method} ${tr.path} HTTP/1.1\n` +
+      `${hdrLines}\n\n` +
+      `${tr.requestBody}\n\n` +
+      `<<< HTTP/1.1 ${run.httpStatus}\n` +
+      `${run.responseBody}`;
+  }
+
+  // =========================================================================
+  // TAB 3: HONEST TRADEOFFS & STEADY-STATE SUMMARY
+  // =========================================================================
+  function renderSteadyState() {
+    const s = DATA.steadyState;
+    const el = document.getElementById("steady-grid");
+    el.innerHTML = `
+      <div class="card" style="border-top:3px solid var(--conv);">
+        <div class="track-head">
+          <h3><i class="dot dot-conv"></i> Conventional Go — Step 4 Steady State</h3>
+          <span class="commit-pill">demo/conventional/</span>
+        </div>
+        <div class="kpi-grid" style="margin-top:12px;">
+          <div class="kpi">
+            <div class="kpi-label">Prod Files</div>
+            <div class="kpi-val">${s.conventional.prodFiles}</div>
+            <div class="kpi-sub">compact layout</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Prod LOC</div>
+            <div class="kpi-val">${s.conventional.prodLines}</div>
+            <div class="kpi-sub">centralized</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Test Files / LOC</div>
+            <div class="kpi-val">${s.conventional.testFiles} / ${s.conventional.testLines}</div>
+            <div class="kpi-sub">+ shared contract</div>
+          </div>
+          <div class="kpi kpi-good">
+            <div class="kpi-label">Coverage</div>
+            <div class="kpi-val">${esc(s.conventional.coverage)}</div>
+            <div class="kpi-sub">-race verified</div>
+          </div>
+        </div>
+      </div>
+      <div class="card" style="border-top:3px solid var(--godi);">
+        <div class="track-head">
+          <h3><i class="dot dot-godi"></i> godi Data Graph — Step 4 Steady State</h3>
+          <span class="commit-pill">demo/gatekeeper/</span>
+        </div>
+        <div class="kpi-grid" style="margin-top:12px;">
+          <div class="kpi">
+            <div class="kpi-label">Prod Files</div>
+            <div class="kpi-val">${s.godi.prodFiles}</div>
+            <div class="kpi-sub">1 file per node</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Prod LOC</div>
+            <div class="kpi-val">${s.godi.prodLines}</div>
+            <div class="kpi-sub">isolated modules</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Test Files / LOC</div>
+            <div class="kpi-val">${s.godi.testFiles} / ${s.godi.testLines}</div>
+            <div class="kpi-sub">isolated fx + contract</div>
+          </div>
+          <div class="kpi kpi-good">
+            <div class="kpi-label">Coverage</div>
+            <div class="kpi-val">${esc(s.godi.coverage)}</div>
+            <div class="kpi-sub">-race verified</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // =========================================================================
+  // BOOT
+  // =========================================================================
+  function boot() {
+    document.getElementById("meta-go-version").innerHTML =
+      `Verified on <strong>${esc(DATA.generatedFrom.goVersion)}</strong>`;
+
+    initTheme();
+    initTabs();
+    initEvolutionControls();
+    initDagControls();
+    renderSteadyState();
+    selectStep(0);
+    renderDagTab();
+  }
+
+  boot();
+})();
