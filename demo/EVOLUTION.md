@@ -16,7 +16,8 @@ This repository's git history is structured as a realistic sequence of four foll
 | **Change 2b** | [`adeb833`](https://github.com/dustinheestand/godi/commit/adeb8334df05584295b3de1ea86ca2905c4ce830) | Add an author-risk policy plugin consuming `AuthorRiskScore` | **1** (`module.go`: +1 line) | **2** (1-line `fx.Replace` cutoff move each) |
 | **Change 3** | [`7118ccd`](https://github.com/dustinheestand/godi/commit/7118ccd79a5c71773f42bee890126f30cb79756d) | Make `PromoteScope`'s `Environment` lazily async via ticket routing | **3** (`registry.go`, `scopes.go`, `module.go`: +1 line) | **3** (`registry_test.go`, `registrytest.go`, `scopes_test.go`) — **0** policy or evaluator tests |
 | **Change 4** | [`04b4877`](https://github.com/dustinheestand/godi/commit/04b4877) | Replace bare Go request structs with real HTTP+JSON server (`main.go`), client (`cmd/client`), and boundary parsers | Boundary + handlers + `wire/` + `auth` HTTP middleware — **0** downstream business modules | **0** downstream business-module unit tests |
-| **Change 5** | *(real outbound I/O)* | Replace monolithic in-memory `registry` & `ledger` with domain HTTP+JSON clients (`artifacts`, `directory`), `git` subprocess (`gitrepo`), live `fs.FS` `freeze.json` (`policyfile`), Ed25519 `.pub` verification (`keystore`), and durable JSONL `ledger` | Only collaborator wrappers + `signature_policy` + `freeze_policy` — **0** pure domain logic modules (`author_risk`, `author_trust`, `vuln_policy`, `freshness_policy`, `risk_policy`, `regex_policy`, `artifact_assessment`, `gate_decision`) | **0** untouched module unit tests |
+| **Change 5** | [`3a6dba5`](https://github.com/dustinheestand/godi/commit/3a6dba5) | Replace monolithic in-memory `registry` & `ledger` with domain HTTP+JSON clients (`artifacts`, `directory`), `git` subprocess (`gitrepo`), live `fs.FS` `freeze.json` (`policyfile`), Ed25519 `.pub` verification (`keystore`), and durable JSONL `ledger` | Only collaborator wrappers + `signature_policy` + `freeze_policy` — **0** pure domain logic modules (`author_risk`, `author_trust`, `vuln_policy`, `freshness_policy`, `risk_policy`, `regex_policy`, `artifact_assessment`, `gate_decision`) | **0** untouched module unit tests |
+| **Change 6** | *(scope & I/O purity polish)* | Extract pure `signatureCheck` I/O node, split request-level `gate_policies` (`GateScope`) from `artifact_policies` (`ArtifactScope`), parallelize `artifactAssessments` in `gateDecision`, and move dev fixtures out of `main.go` | Pure plugin & scope refinement — **0** changes to boundary parsers, handlers, or collaborators | **0** boundary, handler, or collaborator tests |
 
 At every commit in this history, `go vet ./...` and `go test -count=1 -race -cover ./...` pass with **100.0% statement coverage** across all five production packages (`gatekeeper`, `collab/auth`, `collab/clock`, `collab/ledger`, `collab/registry`).
 
@@ -180,6 +181,17 @@ Replace the monolithic in-memory `collab/registry` and `collab/ledger` fakes wit
 
 ### What did NOT change
 Because `godi` isolates outbound I/O cleanly behind focused collaborator clients and memoized `source.Source` nodes, every pure derivation module (`author_risk`, `author_trust`, `vuln_policy`, `freshness_policy`, `risk_policy`, `regex_policy`, `artifact_assessment`, `gate_decision`), every HTTP+JSON inbound boundary module, and every RPC handler remained completely untouched.
+
+---
+
+## Change 6: Scope granularity, pure plugins, and parallel fan-out
+
+A follow-up architectural pass tightened four subtleties:
+
+- **Pure policy plugins:** Extracted [`gatekeeper/signature_check.go`](gatekeeper/signature_check.go) (`signatureCheck`) so `*keystore.Store` I/O sits in its own memoized data node—leaving all 8 policy plugins 100% pure data functions with zero I/O collaborators.
+- **Right-sized MultiBinder scopes:** Split request-level policies (`freeze-window`, `author-risk`, and the newly extracted `author-trust`) into `group:"gate_policies"` at `GateScope` while keeping per-artifact policies in `group:"artifact_policies"` at `ArtifactScope`. Request-level blockers now evaluate once per request instead of duplicating once per artifact.
+- **Parallel author + artifact subgraphs:** Extracted [`gatekeeper/artifact_assessments.go`](gatekeeper/artifact_assessments.go) so `gateDecisionModule` launches `scope.Map` over artifacts in the same `source.Group` as `Author`/`Trust`/`GatePolicies`—running `git show` + `directory` RPCs concurrently with `artifacts` + `scanner` RPCs.
+- **Clean production entrypoint:** Moved local-dev bootstrap scaffolding into `internal/devfixture` so [`main.go`](main.go) reads purely as `fx.New(...)` + `http.Server` wiring.
 
 ---
 

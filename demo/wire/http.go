@@ -138,6 +138,7 @@ type GateDecisionJSON struct {
 	Initiator       string                   `json:"initiator"`
 	InitiatorTrust  string                   `json:"initiator_trust"`
 	RequestedBy     CallerJSON               `json:"requested_by"`
+	GateVerdicts    []PolicyVerdictJSON      `json:"gate_verdicts,omitempty"`
 	Assessments     []ArtifactAssessmentJSON `json:"assessments"`
 	BlockingReasons []string                 `json:"blocking_reasons,omitempty"`
 }
@@ -181,6 +182,17 @@ func NewPromoteResponse(decision domain.GateDecision, receipt *domain.PromotionR
 }
 
 func toGateDecisionJSON(d domain.GateDecision) GateDecisionJSON {
+	var gateVerdicts []PolicyVerdictJSON
+	if len(d.GateVerdicts) > 0 {
+		gateVerdicts = make([]PolicyVerdictJSON, len(d.GateVerdicts))
+		for i, v := range d.GateVerdicts {
+			gateVerdicts[i] = PolicyVerdictJSON{
+				Policy: v.Policy,
+				Passed: v.Passed,
+				Reason: v.Reason,
+			}
+		}
+	}
 	assessments := make([]ArtifactAssessmentJSON, len(d.Assessments))
 	for i, a := range d.Assessments {
 		verdicts := make([]PolicyVerdictJSON, len(a.Verdicts))
@@ -208,6 +220,7 @@ func toGateDecisionJSON(d domain.GateDecision) GateDecisionJSON {
 			Team:    d.RequestedBy.Team,
 			IsBot:   d.RequestedBy.IsBot,
 		},
+		GateVerdicts:    gateVerdicts,
 		Assessments:     assessments,
 		BlockingReasons: d.BlockingReasons,
 	}

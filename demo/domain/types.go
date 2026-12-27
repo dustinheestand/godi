@@ -109,6 +109,22 @@ type ArtifactRecord struct {
 	CreatedAt time.Time
 }
 
+// SignatureState classifies the outcome of verifying an artifact's signature.
+type SignatureState int
+
+const (
+	SignatureUnsigned SignatureState = iota
+	SignatureValid
+	SignatureInvalid
+	SignatureUntrustedKey
+)
+
+// SignatureCheck holds the verified cryptographic signature status of an artifact.
+type SignatureCheck struct {
+	KeyID string
+	State SignatureState
+}
+
 // CommitRecord holds metadata resolved from a git commit SHA.
 type CommitRecord struct {
 	SHA         CommitSHA
@@ -145,6 +161,7 @@ type GateDecision struct {
 	Initiator       AuthorHandle
 	InitiatorTrust  TrustLevel
 	RequestedBy     Caller
+	GateVerdicts    []PolicyVerdict
 	Assessments     []ArtifactAssessment
 	BlockingReasons []string
 }

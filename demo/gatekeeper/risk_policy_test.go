@@ -9,9 +9,6 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/dustinheestand/godi/fakesource"
-	"github.com/dustinheestand/godi/scope"
-	"github.com/dustinheestand/godi/source"
 	"github.com/dustinheestand/godi/demo/collab/artifacts/artifactstest"
 	"github.com/dustinheestand/godi/demo/collab/auth"
 	"github.com/dustinheestand/godi/demo/collab/clock"
@@ -22,6 +19,9 @@ import (
 	"github.com/dustinheestand/godi/demo/collab/ledger/ledgertest"
 	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/demo/wire"
+	"github.com/dustinheestand/godi/fakesource"
+	"github.com/dustinheestand/godi/scope"
+	"github.com/dustinheestand/godi/source"
 )
 
 type riskPolicyController struct {
@@ -31,24 +31,24 @@ type riskPolicyController struct {
 	envErr  error
 }
 
-func setUpRiskPolicy(t *testing.T, scopeToken ArtifactScope) (
-	source.Source[ArtifactScope, domain.PolicyVerdict],
+func setUpRiskPolicy(t *testing.T, scopeToken GateScope) (
+	source.Source[GateScope, domain.PolicyVerdict],
 	*riskPolicyController,
 ) {
 	t.Helper()
 	ctrl := &riskPolicyController{}
-	sut := buildPolicyWithFx(t,
+	sut := buildGatePolicyWithFx(t,
 		provideAuthorRiskPolicy(),
 		fx.Supply(
-			fakesource.Producing[AuthorScope](t, scopeToken.Parent, &ctrl.risk, &ctrl.riskErr),
-			fakesource.Producing[GateScope](t, scopeToken.Parent, &ctrl.env, &ctrl.envErr),
+			fakesource.Producing[AuthorScope](t, scopeToken, &ctrl.risk, &ctrl.riskErr),
+			fakesource.Producing(t, scopeToken, &ctrl.env, &ctrl.envErr),
 		),
 	)
 	return sut, ctrl
 }
 
 func TestAuthorRiskPolicy_evaluatesVerdict(t *testing.T) {
-	scopeToken := ArtifactScope{Parent: opaqueGateScope{}}
+	scopeToken := opaqueGateScope{}
 	cases := []struct {
 		name string
 		risk domain.AuthorRiskScore
@@ -112,7 +112,7 @@ func TestAuthorRiskPolicy_evaluatesVerdict(t *testing.T) {
 }
 
 func TestAuthorRiskPolicy_propagatesUpstreamErrors(t *testing.T) {
-	scopeToken := ArtifactScope{Parent: opaqueGateScope{}}
+	scopeToken := opaqueGateScope{}
 	boom := errors.New("boom")
 	cases := []struct {
 		name    string
@@ -160,7 +160,7 @@ func TestAuthorRiskPolicy_integrationSharesSingleflightRiskScoreWithAuthorTrust(
 	defer app.RequireStop()
 
 	// Risk score = 45 (1 incident) + 30 (untrained) = 75: still TrustStandard,
-	// not TrustUntrusted, yet caught in prod by highRiskPolicyPluginModule.
+	// not TrustUntrusted, yet caught once at GateScope by highRiskPolicyPluginModule.
 	dirCtrl.SeedAuthor(domain.AuthorProfile{Handle: "bob", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1})
 	artifactsList := []domain.ArtifactID{"api@v1", "worker@v1", "web@v1"}
 	for _, id := range artifactsList {
@@ -190,14 +190,12 @@ func TestAuthorRiskPolicy_integrationSharesSingleflightRiskScoreWithAuthorTrust(
 		InitiatorTrust: domain.TrustStandard,
 		RequestedBy:    caller,
 		Assessments: []domain.ArtifactAssessment{
-			{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: false},
-			{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: false},
-			{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: false},
+			{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
+			{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: true},
+			{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: true},
 		},
 		BlockingReasons: []string{
-			"api@v1 [author-risk]: author risk score 75 meets or exceeds prod limit 50",
-			"worker@v1 [author-risk]: author risk score 75 meets or exceeds prod limit 50",
-			"web@v1 [author-risk]: author risk score 75 meets or exceeds prod limit 50",
+			"[author-risk]: author risk score 75 meets or exceeds prod limit 50",
 		},
 	}
 	if diff := cmp.Diff(want, got, ignoreVerdicts); diff != "" {
@@ -208,8 +206,8 @@ func TestAuthorRiskPolicy_integrationSharesSingleflightRiskScoreWithAuthorTrust(
 	for _, st := range rec.Stats() {
 		if st.Node == "authorRiskScore" {
 			found = true
-			if st.Computes != 1 || st.CacheHits != 3 {
-				t.Fatalf("authorRiskScore stats = %+v, want computes=1 hits=3", st)
+			if st.Computes != 1 || st.CacheHits != 1 {
+				t.Fatalf("authorRiskScore stats = %+v, want computes=1 hits=1", st)
 			}
 		}
 	}

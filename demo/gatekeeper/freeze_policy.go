@@ -13,9 +13,11 @@ import (
 )
 
 func provideFreezeWindowPolicy() fx.Option {
-	return ProvideArtifactPolicy(freezeWindowPluginModule.produce, scope.WithName("plugin.freeze-window"))
+	return ProvideGatePolicy(freezeWindowPluginModule.produce, scope.WithName("plugin.freeze-window"))
 }
 
+// freezeWindowPluginModule is a request-level gate policy (GateScope) evaluated
+// once per incoming release request rather than repeated per artifact.
 type freezeWindowPluginModule struct {
 	fx.In
 
@@ -26,7 +28,7 @@ type freezeWindowPluginModule struct {
 	Now    source.Ambient[time.Time]
 }
 
-func (m freezeWindowPluginModule) produce(ctx context.Context, s ArtifactScope) (domain.PolicyVerdict, error) {
+func (m freezeWindowPluginModule) produce(ctx context.Context, s GateScope) (domain.PolicyVerdict, error) {
 	var (
 		env    domain.Environment
 		trust  domain.TrustLevel
@@ -35,9 +37,9 @@ func (m freezeWindowPluginModule) produce(ctx context.Context, s ArtifactScope) 
 		now    time.Time
 	)
 	g := source.NewGroup(ctx)
-	m.Env.Fetch(g, s.Parent, &env)
-	m.Trust.Fetch(g, s.Parent, &trust)
-	m.Freeze.Fetch(g, s.Parent, &freeze)
+	m.Env.Fetch(g, s, &env)
+	m.Trust.Fetch(g, s, &trust)
+	m.Freeze.Fetch(g, s, &freeze)
 	m.Caller.Fetch(g, &caller)
 	m.Now.Fetch(g, &now)
 	if err := g.Wait(); err != nil {

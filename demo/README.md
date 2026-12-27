@@ -35,11 +35,12 @@ Instead of one monolithic in-memory fake, outbound dependencies are split into f
 ## Package layout
 
 - **`main.go`**: The runnable Release Gatekeeper HTTP server (`fx.Lifecycle` + `http.Server`, `-addr`, `-trace`, `-state-dir`, `-artifacts-url`, `-directory-url`).
+- **`internal/devfixture/`**: Local-dev fixture bootstrap (seeded `freeze.json`, Ed25519 keypair, local git repo, and localhost upstream HTTP+JSON server).
 - **`cmd/client/`**: Pure `net/http.Client` walkthrough binary that sends sample HTTP+JSON requests to a running server (`-url`).
 - **`domain/`**: Pure validated domain value types and sentinels (`ErrInvalidRequest`, `ErrNotFound`, `ParseEnvironment`).
 - **`wire/`**: Immutable `InboundRequest` snapshot, strict/permissive JSON decoders, and snake_case JSON response DTOs.
 - **`collab/`**: Domain-specific real I/O collaborators (`artifacts`, `directory`, `gitrepo`, `policyfile`, `keystore`, `ledger`, `auth`, `clock`) and their `*test` controller packages.
-- **`gatekeeper/`**: Scopes (`scopes.go`), wiring (`module.go`), HTTP router (`http.go`), per-RPC boundary parsers (`*_inputs.go`), pure derived DAG modules, 7 MultiBinder policy plugins, and RPC handlers—with **100.0% statement coverage** across all **11** production packages in `demo/`.
+- **`gatekeeper/`**: Scopes (`scopes.go`), wiring (`module.go`), HTTP router (`http.go`), per-RPC boundary parsers (`*_inputs.go`), pure derived DAG nodes (including `signature_check.go`, `freeze_window.go`, and parallel `artifact_assessments.go`), two scoped MultiBinder policy groups (`gate_policies` at `GateScope`: `freeze-window`, `author-risk`, `author-trust`; `artifact_policies` at `ArtifactScope`: `signature`, `vulnerabilities`, `freshness`, `no-wip-commits`, `no-dev-artifacts`), and RPC handlers—with **100.0% statement coverage** across all **11** production packages in `demo/`.
 
 ## Run it
 

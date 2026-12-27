@@ -6,17 +6,20 @@ import (
 
 	"go.uber.org/fx"
 
+	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi/demo/domain"
 )
 
 const maxProdAuthorRiskScore domain.AuthorRiskScore = 50
 
 func provideAuthorRiskPolicy() fx.Option {
-	return ProvideArtifactPolicy(highRiskPolicyPluginModule.produce, scope.WithName("plugin.author-risk"))
+	return ProvideGatePolicy(highRiskPolicyPluginModule.produce, scope.WithName("plugin.author-risk"))
 }
 
+// highRiskPolicyPluginModule is a request-level gate policy (GateScope) that
+// shares AuthorRiskScore with authorTrustModule via AuthorScope's singleflight
+// diamond without repeating evaluation once per artifact.
 type highRiskPolicyPluginModule struct {
 	fx.In
 
@@ -24,14 +27,14 @@ type highRiskPolicyPluginModule struct {
 	Env  source.Source[GateScope, domain.Environment]
 }
 
-func (m highRiskPolicyPluginModule) produce(ctx context.Context, s ArtifactScope) (domain.PolicyVerdict, error) {
+func (m highRiskPolicyPluginModule) produce(ctx context.Context, s GateScope) (domain.PolicyVerdict, error) {
 	var (
 		risk domain.AuthorRiskScore
 		env  domain.Environment
 	)
 	g := source.NewGroup(ctx)
-	m.Risk.Fetch(g, s.Parent, &risk)
-	m.Env.Fetch(g, s.Parent, &env)
+	m.Risk.Fetch(g, s, &risk)
+	m.Env.Fetch(g, s, &env)
 	if err := g.Wait(); err != nil {
 		return domain.PolicyVerdict{}, fmt.Errorf("evaluating author-risk policy: %w", err)
 	}

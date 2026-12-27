@@ -128,6 +128,7 @@ func TestResponseConstructors_convertDomainTypes(t *testing.T) {
 		Initiator:      "alice",
 		InitiatorTrust: domain.TrustMaintainer,
 		RequestedBy:    caller,
+		GateVerdicts:   []domain.PolicyVerdict{{Policy: "freeze-window", Passed: true, Reason: "no active prod freeze"}},
 		Assessments: []domain.ArtifactAssessment{
 			{
 				ArtifactID: "api@v1",
@@ -155,6 +156,7 @@ func TestResponseConstructors_convertDomainTypes(t *testing.T) {
 		Initiator:      "alice",
 		InitiatorTrust: "maintainer",
 		RequestedBy:    CallerJSON{Subject: "releng-bot", Team: "release", IsBot: true},
+		GateVerdicts:   []PolicyVerdictJSON{{Policy: "freeze-window", Passed: true, Reason: "no active prod freeze"}},
 		Assessments: []ArtifactAssessmentJSON{
 			{
 				ArtifactID: "api@v1",

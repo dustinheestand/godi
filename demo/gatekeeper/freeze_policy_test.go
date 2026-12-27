@@ -38,18 +38,18 @@ type freezePolicyController struct {
 	nowErr    error
 }
 
-func setUpFreezePolicy(t *testing.T, scopeToken ArtifactScope) (
-	source.Source[ArtifactScope, domain.PolicyVerdict],
+func setUpFreezePolicy(t *testing.T, scopeToken GateScope) (
+	source.Source[GateScope, domain.PolicyVerdict],
 	*freezePolicyController,
 ) {
 	t.Helper()
 	ctrl := &freezePolicyController{}
-	sut := buildPolicyWithFx(t,
+	sut := buildGatePolicyWithFx(t,
 		provideFreezeWindowPolicy(),
 		fx.Supply(
-			fakesource.Producing[GateScope](t, scopeToken.Parent, &ctrl.env, &ctrl.envErr),
-			fakesource.Producing[AuthorScope](t, scopeToken.Parent, &ctrl.trust, &ctrl.trustErr),
-			fakesource.Producing[GateScope](t, scopeToken.Parent, &ctrl.freeze, &ctrl.freezeErr),
+			fakesource.Producing(t, scopeToken, &ctrl.env, &ctrl.envErr),
+			fakesource.Producing[AuthorScope](t, scopeToken, &ctrl.trust, &ctrl.trustErr),
+			fakesource.Producing(t, scopeToken, &ctrl.freeze, &ctrl.freezeErr),
 			fakesource.Ambient(t, &ctrl.caller, &ctrl.callerErr),
 			fakesource.Ambient(t, &ctrl.now, &ctrl.nowErr),
 		),
@@ -58,7 +58,7 @@ func setUpFreezePolicy(t *testing.T, scopeToken ArtifactScope) (
 }
 
 func TestFreezeWindowPolicy_windowDefaults(t *testing.T) {
-	scopeToken := ArtifactScope{Parent: opaqueGateScope{}}
+	scopeToken := opaqueGateScope{}
 	start := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
 	end := start.Add(6 * time.Hour)
 
@@ -105,7 +105,7 @@ func TestFreezeWindowPolicy_windowDefaults(t *testing.T) {
 }
 
 func TestFreezeWindowPolicy_timeWindowAndEnvironment(t *testing.T) {
-	scopeToken := ArtifactScope{Parent: opaqueGateScope{}}
+	scopeToken := opaqueGateScope{}
 	start := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
 	end := start.Add(6 * time.Hour)
 	window := domain.FreezeWindow{Start: start, End: end, Reason: "holiday freeze"}
@@ -178,7 +178,7 @@ func TestFreezeWindowPolicy_timeWindowAndEnvironment(t *testing.T) {
 }
 
 func TestFreezeWindowPolicy_overrideRequiresMaintainerAndOncall(t *testing.T) {
-	scopeToken := ArtifactScope{Parent: opaqueGateScope{}}
+	scopeToken := opaqueGateScope{}
 	start := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
 	end := start.Add(6 * time.Hour)
 	window := domain.FreezeWindow{Start: start, End: end, Reason: "holiday freeze"}
@@ -243,7 +243,7 @@ func TestFreezeWindowPolicy_overrideRequiresMaintainerAndOncall(t *testing.T) {
 }
 
 func TestFreezeWindowPolicy_propagatesUpstreamErrors(t *testing.T) {
-	scopeToken := ArtifactScope{Parent: opaqueGateScope{}}
+	scopeToken := opaqueGateScope{}
 	boom := errors.New("boom")
 
 	cases := []struct {
@@ -333,10 +333,10 @@ func TestFreezeWindowPolicy_integrationReadsLivePolicyFileOncePerRequest(t *test
 			InitiatorTrust: domain.TrustMaintainer,
 			RequestedBy:    platformCaller,
 			Assessments: []domain.ArtifactAssessment{
-				{ArtifactID: "api@v2", Digest: "sha256:aaa", Allowed: false},
+				{ArtifactID: "api@v2", Digest: "sha256:aaa", Allowed: true},
 			},
 			BlockingReasons: []string{
-				"api@v2 [freeze-window]: Black Friday freeze (requires maintainer trust and oncall caller, got maintainer/platform)",
+				"[freeze-window]: Black Friday freeze (requires maintainer trust and oncall caller, got maintainer/platform)",
 			},
 		},
 	}

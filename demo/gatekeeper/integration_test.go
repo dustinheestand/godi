@@ -30,7 +30,10 @@ import (
 	"github.com/dustinheestand/godi/source"
 )
 
-var ignoreVerdictsJSON = cmpopts.IgnoreFields(wire.ArtifactAssessmentJSON{}, "Verdicts")
+var ignoreVerdictsJSON = cmp.Options{
+	cmpopts.IgnoreFields(wire.ArtifactAssessmentJSON{}, "Verdicts"),
+	cmpopts.IgnoreFields(wire.GateDecisionJSON{}, "GateVerdicts"),
+}
 
 type noSnapshotPluginModule struct {
 	fx.In

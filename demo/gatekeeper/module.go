@@ -10,12 +10,29 @@ import (
 	"github.com/dustinheestand/godi/scope"
 )
 
-// artifactPoliciesGroupTag keeps the fx MultiBinder group tag confined to one
-// constant for ProvideArtifactPolicy and test helpers.
-const artifactPoliciesGroupTag = `group:"artifact_policies"`
+const (
+	gatePoliciesGroupTag     = `group:"gate_policies"`
+	artifactPoliciesGroupTag = `group:"artifact_policies"`
+)
 
-// ProvideArtifactPolicy registers a policy plugin module's produce method into
-// the artifact policies MultiBinder group.
+// ProvideGatePolicy registers a request-level policy plugin module's produce
+// method into the gate policies MultiBinder group (evaluated once per request
+// at GateScope).
+func ProvideGatePolicy[M any](
+	fn func(M, context.Context, GateScope) (domain.PolicyVerdict, error),
+	opts ...scope.Option,
+) fx.Option {
+	return fx.Provide(
+		fx.Annotate(
+			scope.Scoped(fn, opts...),
+			fx.ResultTags(gatePoliciesGroupTag),
+		),
+	)
+}
+
+// ProvideArtifactPolicy registers a per-artifact policy plugin module's produce
+// method into the artifact policies MultiBinder group (fanned out per artifact
+// at ArtifactScope).
 func ProvideArtifactPolicy[M any](
 	fn func(M, context.Context, ArtifactScope) (domain.PolicyVerdict, error),
 	opts ...scope.Option,
@@ -28,15 +45,22 @@ func ProvideArtifactPolicy[M any](
 	)
 }
 
-// DefaultPolicyPlugins registers the built-in policy plugins—including two
-// distinct instances of ProvideRegexPolicy—into the MultiBinder group.
-func DefaultPolicyPlugins() fx.Option {
+// DefaultGatePolicies registers the built-in request-level gate policies.
+func DefaultGatePolicies() fx.Option {
+	return fx.Options(
+		provideFreezeWindowPolicy(),
+		provideAuthorRiskPolicy(),
+		provideAuthorTrustPolicy(),
+	)
+}
+
+// DefaultArtifactPolicies registers the built-in per-artifact policies—including
+// two distinct instances of ProvideRegexPolicy.
+func DefaultArtifactPolicies() fx.Option {
 	return fx.Options(
 		provideSignaturePolicy(),
 		provideVulnPolicy(),
 		provideFreshnessPolicy(),
-		provideFreezeWindowPolicy(),
-		provideAuthorRiskPolicy(),
 		ProvideRegexPolicy(RegexPolicyConfig{
 			PolicyName: "no-wip-commits",
 			Field:      func(a domain.ArtifactRecord) string { return string(a.CommitSHA) },
@@ -52,6 +76,15 @@ func DefaultPolicyPlugins() fx.Option {
 	)
 }
 
+// DefaultPolicyPlugins registers both request-level gate policies and
+// per-artifact policies.
+func DefaultPolicyPlugins() fx.Option {
+	return fx.Options(
+		DefaultGatePolicies(),
+		DefaultArtifactPolicies(),
+	)
+}
+
 // ServiceModule wires the entire data graph ONCE, plus all three HTTP+JSON
 // RPC boundaries, handlers, and the net/http router.
 func ServiceModule() fx.Option {
@@ -64,8 +97,10 @@ func ServiceModule() fx.Option {
 		provideAuthorRiskScore(),
 		provideAuthorTrust(),
 		provideArtifactRecord(),
+		provideSignatureCheck(),
 		provideVulnReport(),
 		provideArtifactAssessment(),
+		provideArtifactAssessments(),
 		provideGateDecision(),
 		provideCommitRecord(),
 		provideAuthorByEmail(),

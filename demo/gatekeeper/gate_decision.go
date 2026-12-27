@@ -1,57 +1,57 @@
 package gatekeeper
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 
 	"go.uber.org/fx"
 
+	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi/demo/domain"
 )
 
 func provideGateDecision() fx.Option {
 	return fx.Provide(scope.Scoped(gateDecisionModule.produce, scope.WithName("gateDecision")))
 }
 
+// gateDecisionModule concurrently gathers request metadata, request-level
+// gate_policies verdicts, and per-artifact assessments in a single source.Group,
+// then aggregates them deterministically into a GateDecision.
 type gateDecisionModule struct {
 	fx.In
 
-	Author    source.Source[AuthorScope, domain.AuthorHandle]
-	Trust     source.Source[AuthorScope, domain.TrustLevel]
-	Env       source.Source[GateScope, domain.Environment]
-	Artifacts source.Source[GateScope, []domain.ArtifactID]
-	Caller    source.Ambient[domain.Caller]
-	Assess    source.Source[ArtifactScope, domain.ArtifactAssessment]
+	Author       source.Source[AuthorScope, domain.AuthorHandle]
+	Trust        source.Source[AuthorScope, domain.TrustLevel]
+	Env          source.Source[GateScope, domain.Environment]
+	Caller       source.Ambient[domain.Caller]
+	GatePolicies source.Sources[GateScope, domain.PolicyVerdict] `group:"gate_policies"`
+	Assessments  source.Source[GateScope, []domain.ArtifactAssessment]
 }
 
 func (m gateDecisionModule) produce(ctx context.Context, s GateScope) (domain.GateDecision, error) {
 	var (
-		author    domain.AuthorHandle
-		trust     domain.TrustLevel
-		env       domain.Environment
-		artifacts []domain.ArtifactID
-		caller    domain.Caller
+		author       domain.AuthorHandle
+		trust        domain.TrustLevel
+		env          domain.Environment
+		caller       domain.Caller
+		gateVerdicts []domain.PolicyVerdict
+		assessments  []domain.ArtifactAssessment
 	)
 	g := source.NewGroup(ctx)
 	m.Author.Fetch(g, s, &author)
 	m.Trust.Fetch(g, s, &trust)
 	m.Env.Fetch(g, s, &env)
-	m.Artifacts.Fetch(g, s, &artifacts)
 	m.Caller.Fetch(g, &caller)
+	m.GatePolicies.Fetch(g, s, &gateVerdicts)
+	m.Assessments.Fetch(g, s, &assessments)
 	if err := g.Wait(); err != nil {
 		return domain.GateDecision{}, fmt.Errorf("producing gateDecision: %w", err)
 	}
 
-	assessments, err := scope.Map(ctx, artifacts, func(id domain.ArtifactID) ArtifactScope {
-		return ArtifactScope{Parent: s, ArtifactID: id}
-	}, m.Assess)
-	if err != nil {
-		return domain.GateDecision{}, fmt.Errorf("assessing artifacts for gateDecision: %w", err)
-	}
-
-	return buildGateDecision(author, trust, env, caller, assessments), nil
+	return buildGateDecision(author, trust, env, caller, gateVerdicts, assessments), nil
 }
 
 func buildGateDecision(
@@ -59,20 +59,28 @@ func buildGateDecision(
 	trust domain.TrustLevel,
 	env domain.Environment,
 	caller domain.Caller,
+	gateVerdicts []domain.PolicyVerdict,
 	assessments []domain.ArtifactAssessment,
 ) domain.GateDecision {
+	slices.SortFunc(gateVerdicts, func(a, b domain.PolicyVerdict) int {
+		return cmp.Compare(a.Policy, b.Policy)
+	})
+
 	decision := domain.GateDecision{
 		Allowed:        true,
 		TargetEnv:      env,
 		Initiator:      author,
 		InitiatorTrust: trust,
 		RequestedBy:    caller,
+		GateVerdicts:   gateVerdicts,
 		Assessments:    assessments,
 	}
-	if trust == domain.TrustUntrusted && env == domain.EnvProd {
-		decision.Allowed = false
-		decision.BlockingReasons = append(decision.BlockingReasons,
-			fmt.Sprintf("author %q has untrusted standing for prod", author))
+	for _, v := range gateVerdicts {
+		if !v.Passed {
+			decision.Allowed = false
+			decision.BlockingReasons = append(decision.BlockingReasons,
+				fmt.Sprintf("[%s]: %s", v.Policy, v.Reason))
+		}
 	}
 	for _, a := range assessments {
 		if !a.Allowed {

@@ -99,8 +99,9 @@ Only per-RPC boundary input modules (`dry_run_inputs.go`, `promote_inputs.go`, `
 
 - `AuthorScope` and `GateScope` are **pure marker interfaces** (`ThisIsAScope`, `IsAuthorScope`, `IsGateScope`) with zero data getters, making it compile-time impossible for downstream modules to bypass `source.Source` and read wire fields directly.
 - Name the scope variable `scopeToken` and leave all its fields zero-valued unless the module under test traverses `s.Parent`:
-  - `ArtifactScope{}` for modules that only pass `s` to `ArtifactScope` sources (`artifact_record`, `vuln_report`, `artifact_assessment`, `regex_policy`).
-  - `ArtifactScope{Parent: opaqueGateScope{}}` only for modules that forward `s.Parent` to `GateScope` / `AuthorScope` sources (`signature_policy`, `vuln_policy`, `freshness_policy`, `freeze_policy`, `risk_policy`).
+  - `ArtifactScope{}` for modules that only pass `s` to `ArtifactScope` sources (`artifact_record`, `signature_check`, `vuln_report`, `artifact_assessment`, `regex_policy`).
+  - `ArtifactScope{Parent: opaqueGateScope{}}` only for per-artifact modules that forward `s.Parent` to `GateScope` / `AuthorScope` sources (`signature_policy`, `vuln_policy`, `freshness_policy`).
+  - `opaqueGateScope{}` for request-level `GateScope` modules and `gate_policies` plugins (`freeze_window`, `freeze_policy`, `risk_policy`, `author_trust_policy`, `artifact_assessments`, `gate_decision`).
   - `DryRunScope{}`, `PromoteScope{}`, and `CommitPromoteScope{}` (completely zero-valued) in boundary field-validator tests, `promote_env_test.go`, `commit_record_test.go`, and `author_by_email_test.go`.
 - `opaqueAuthorScope{}` and `opaqueGateScope{}` are zero-sized marker doubles carrying no data at all.
 

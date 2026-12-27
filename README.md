@@ -79,7 +79,9 @@ Go's method expression `authorTrustModule.produce` matches `scope.Scoped` with z
 
 ```go
 fx.Provide(
-	// Boundary binding: extract AuthorHandle from RequestScope
+	// Boundary binding: extract & validate AuthorHandle from RequestScope
+	// (in real HTTP/JSON or protobuf services, boundary nodes decode and validate
+	// raw wire inputs and return errors; see demo/).
 	func() source.Source[RequestScope, AuthorHandle] {
 		return func(_ context.Context, s RequestScope) (AuthorHandle, error) {
 			return s.Req.Author, nil
@@ -181,7 +183,7 @@ fx.Provide(
 )
 ```
 
-The orchestrator consumes `source.Sources[ArtifactScope, PolicyVerdict]` via `group:"artifact_policies"` and evaluates them concurrently with `m.Policies.Fetch(g, s, &verdicts)` or `m.Policies.FanOut(ctx, s)`. It never needs to know what data any plugin requires, and diamond dependencies across plugins automatically coalesce onto a single in-flight call.
+The orchestrator consumes `source.Sources[ArtifactScope, PolicyVerdict]` via `group:"artifact_policies"` (and request-level policies via `source.Sources[GateScope, PolicyVerdict]` in `group:"gate_policies"`) and evaluates them concurrently with `.Fetch(g, s, &verdicts)` or `.FanOut(ctx, s)`. It never needs to know what data any plugin requires, and diamond dependencies across plugins automatically coalesce onto a single in-flight call.
 
 ### Writes and receipts
 
