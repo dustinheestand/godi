@@ -252,7 +252,7 @@ var stepDefinitions = []stepMeta{
 		ShortTitle:  "Step 1: Freeze Policy",
 		Title:       "Step 1 — Add cross-cutting freeze-window policy reading live freeze.json",
 		Requirement: "Read a live freeze.json file from disk once per request via *policyfile.Store (never cached across requests) and block prod releases during an active freeze unless the author has Maintainer trust AND the caller is in team \"oncall\".",
-		HonestTakeaway: "Yes, godi adds more prod LOC (+115 vs. +48) because freezeWindow and freezeWindowPolicy are explicit nodes. In exchange, 0 existing business files, 0 existing unit tests (20/20 untouched), and 0 integration tests are modified, and freeze_policy_test.go verifies real fx wiring with 0 collaborators.",
+		HonestTakeaway: "Yes, godi adds more prod LOC (+115 vs. +48) because freezeWindow and freezeWindowPolicy are explicit nodes. In exchange, 0 existing business files, 0/20 existing unit tests, and 0 existing integration tests are modified — setUpIntegration adds one policyfiletest.New(t) call and appends the new freeze integration test.",
 		WinnerBadge: "godi: 0 existing tests touched",
 		WinnerSide:  "godi",
 		CollabTestGodi: "0 (policy) / 1 (policyfile)",
@@ -274,13 +274,13 @@ var stepDefinitions = []stepMeta{
 		ShortTitle:  "Step 2: Risk Diamond",
 		Title:       "Step 2 — Extract AuthorRiskScore diamond & add author-risk gate policy",
 		Requirement: "Split numeric AuthorRiskScore (0–100) out of trust derivation and enforce a prod gate policy blocking score >= 50. Both author-trust and author-risk must share a single Directory.LookupAuthor RPC per request.",
-		HonestTakeaway: "godi writes more prod lines (+113 vs. +33), yet 21/22 existing unit tests AND 100% of integration tests stay untouched (0 lines changed in integration_test.go because integration tests drive through outside-world directorytest with zero internal edge cutoffs!). Only author_trust_test.go changes, and it gets simpler.",
-		WinnerBadge: "godi: 21/22 unit + 0 integ tests touched",
+		HonestTakeaway: "godi writes more prod lines (+113 vs. +33), yet 21/22 existing unit tests, setUpIntegration, and 100% of existing integration tests stay untouched (only appending the new AuthorRiskDiamond test). Only author_trust_test.go changes, and it gets simpler.",
+		WinnerBadge: "godi: 21/22 unit tests untouched",
 		WinnerSide:  "godi",
 		CollabTestGodi: "0 collaborators (pure fx unit test)",
 		CollabTestConv: "6 collabs + signed artifacts",
 		HighlightsGodi: []string{
-			"21/22 existing unit tests untouched and 0 integration tests touched — internal DAG refactor is invisible to integration tests.",
+			"21/22 existing unit tests untouched, 0 lines changed in setUpIntegration, and 0 existing integration tests edited — internal DAG refactor is invisible to integration tests.",
 			"risk_policy_test.go and author_risk_test.go wire 0 collaborators — zero mocks, zero artifacts, zero HTTP.",
 			"Singleflight diamond guarantees 1 LookupAuthor RPC shared across authorTrust and author-risk structurally.",
 		},
@@ -296,7 +296,7 @@ var stepDefinitions = []stepMeta{
 		ShortTitle:  "Step 3: Lazy Ticket Routing",
 		Title:       "Step 3 — Make Promote destination.env optional (lazy ticket routing)",
 		Requirement: "Allow POST /v1/releases/{ticket_id}/promote to omit destination.env; when omitted, lazily resolve the target environment via Directory.LookupTicketEnv(ticket_id) once per request in parallel with author/artifact lookups. DryRun stays synchronous.",
-		HonestTakeaway: "Conventional Go's smaller prod diff (+34/-19) leaks across boundaries: handleDryRun must be edited even though DryRun did not change, and integration_test.go's inline fake Directory mux must add a new GET /v1/tickets/{id}/route handler. In godi, 23/24 existing unit tests and 0 integration tests change, and promote_env_test.go wires ONLY directorytest.",
+		HonestTakeaway: "Conventional Go's smaller prod diff (+34/-19) leaks across boundaries: handleDryRun must be edited even though DryRun did not change, and integration_test.go's inline fake Directory mux must add a new GET /v1/tickets/{id}/route handler. In godi, 23/24 existing unit tests stay untouched, setUpIntegration has 0 lines changed (directorytest already owns SeedTicketRoute), and promote_env_test.go wires ONLY directorytest.",
 		WinnerBadge: "godi: 1 collaborator to test routing",
 		WinnerSide:  "godi",
 		CollabTestGodi: "1 (directorytest only)",
@@ -318,7 +318,7 @@ var stepDefinitions = []stepMeta{
 		ShortTitle:  "Step 4: Git-Tag Webhook",
 		Title:       "Step 4 — Add POST /webhooks/git-tag with parallel git + directory chain",
 		Requirement: "Accept third-party permissive JSON webhooks with no author field, environment embedded in refs/tags/<env>/<tag>, and ticket ID in X-Webhook-Delivery. Resolve AuthorHandle via real git show -> Directory.LookupAuthorByEmail in parallel with artifact/Ed25519/vuln fan-out.",
-		HonestTakeaway: "Full verifiability payoff: godi writes more prod code (+330 vs. +137), but 23/25 existing unit tests stay untouched, each new hop gets a 1-collaborator unit test, and integration_test.go simply calls gitrepotest.New(t). Conventional Go edits DryRun, Promote, evaluateGate, AND adds git init/commit + GET /v1/users to its bespoke integration harness.",
+		HonestTakeaway: "Full verifiability payoff: godi writes more prod code (+330 vs. +137), but 23/25 existing unit tests stay untouched, each new hop gets a 1-collaborator unit test, and setUpIntegration simply adds one gitrepotest.New(t) call. Conventional Go edits DryRun, Promote, evaluateGate, AND adds git init/commit + GET /v1/users to its bespoke integration harness.",
 		WinnerBadge: "godi: 23/25 unit tests untouched",
 		WinnerSide:  "godi",
 		CollabTestGodi: "1 per hop (gitrepo / directory)",
@@ -525,11 +525,11 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 	if err != nil {
 		return testabilityData{}, err
 	}
-	godiHarnessSetup, err := extractGoSlice(godiIntegPath, "func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(", "\trepoCtrl.SeedCommit(")
+	godiHarnessFull, err := extractGoSlice(godiIntegPath, "type integrationApp struct", "type noSnapshotPluginModule struct")
 	if err != nil {
 		return testabilityData{}, err
 	}
-	godiHarnessSnippet, err := extractGoSlice(godiIntegPath, "func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(", "\tcaller :=")
+	godiHarnessSnippet, err := extractGoSlice(godiIntegPath, "type integrationApp struct", "func doJSONRequest(")
 	if err != nil {
 		return testabilityData{}, err
 	}
@@ -603,12 +603,12 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 			},
 			Godi: harnessSide{
 				File:       "demo/gatekeeper/integration_test.go",
-				Summary:    "Zero bespoke HTTP servers, zero PEM generation, zero git init scaffolding. Simply reuses the exact behavioral *test fake already owned by each outside-world collaborator package (and already used in 1-node edge unit tests) with the unmodified ServiceModule().",
-				HarnessLOC: countLines(godiHarnessSetup),
+				Summary:    "Shared setUpIntegration helper with zero bespoke HTTP servers, zero PEM generation, and zero git init scaffolding. Simply wires the 7 behavioral *test fakes already owned by each outside-world collaborator package into the unmodified ServiceModule().",
+				HarnessLOC: countLines(godiHarnessFull),
 				Bullets: []string{
-					"7 one-line calls: artifactstest, directorytest, gitrepotest, keystoretest, policyfiletest, ledgertest, clocktest.",
-					"Zero internal edge cutoffs (no fx.Replace) — runs the full real production graph from wire input to outside-world fakes.",
-					"When Step 3 adds ticket routing or Step 4 adds git commits, integration tests just call dirCtrl.SeedTicketRoute(...) and gitCtrl.SeedCommit(...).",
+					"7 one-line calls inside setUpIntegration: artifactstest, directorytest, gitrepotest, keystoretest, policyfiletest, ledgertest, clocktest.",
+					"Zero internal edge cutoffs (no fx.Replace) — runs the full real production graph from wire input to outside-world fakes, with extra ...fx.Option for custom plugins/scopes.",
+					"Step 1 adds 1 policyfiletest.New(t) call, Steps 2–3 change 0 lines of setUpIntegration (SeedTicketRoute is already in directorytest), and Step 4 adds 1 gitrepotest.New(t) call.",
 				},
 				Code: godiHarnessSnippet,
 			},

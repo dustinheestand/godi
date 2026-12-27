@@ -463,7 +463,7 @@
         <h3 class="section-title">
           Behavior Preservation Proof: <span style="color:var(--godi);">${T.preservedGodiUnitTests.length} / ${T.totalStep0GodiUnitTests}</span> Step-0 <code class="mono">godi</code> unit test files had <strong>0 lines changed</strong> across Steps 1 &rarr; 4
         </h3>
-        <span class="meta-chip">Step 2 internal refactor: <strong>0 integration tests touched</strong></span>
+        <span class="meta-chip">Step 2 internal refactor: <strong>0 existing integration tests edited</strong></span>
       </div>
       <p style="margin:0;font-size:0.84rem;color:var(--text-muted);">
         Passing these 16 untouched unit test files after adding a live freeze policy, extracting <code class="mono">AuthorRiskScore</code>, making <code class="mono">destination.env</code> async, and adding <code class="mono">POST /webhooks/git-tag</code> proves existing module contracts never broke.
@@ -576,7 +576,7 @@
         <div class="test-side-card side-conv">
           <div class="test-side-meta">
             <div class="test-side-head">
-              <h3><i class="dot dot-conv"></i> Conventional Go Integration Harness</h3>
+              <h3><i class="dot dot-conv"></i> Conventional Go Shared Harness (<code class="mono">newIntegrationEnv</code>)</h3>
               <span class="collab-badge heavy">${H.conventional.harnessLOC} LOC bespoke harness</span>
             </div>
             <div class="mono" style="font-size:0.78rem;color:var(--text-muted);">${esc(H.conventional.file)}</div>
@@ -591,8 +591,8 @@
         <div class="test-side-card side-godi">
           <div class="test-side-meta">
             <div class="test-side-head">
-              <h3><i class="dot dot-godi"></i> godi Integration Setup (Reusable Edge Fakes)</h3>
-              <span class="collab-badge lean">0 bespoke helpers &middot; ${H.godi.harnessLOC}L inline</span>
+              <h3><i class="dot dot-godi"></i> godi Shared Setup (<code class="mono">setUpIntegration</code>)</h3>
+              <span class="collab-badge lean">${H.godi.harnessLOC} LOC shared setup</span>
             </div>
             <div class="mono" style="font-size:0.78rem;color:var(--text-muted);">${esc(H.godi.file)}</div>
             <div style="font-size:0.82rem;color:var(--text-muted);">${esc(H.godi.summary)}</div>
