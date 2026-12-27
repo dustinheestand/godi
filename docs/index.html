@@ -14,7 +14,7 @@
           <span class="pill-logo">godi</span>
           godi vs. Conventional Go
         </h1>
-        <p>Yes, <code class="mono">godi</code> writes more production code per feature&mdash;what those boundaries buy is tightly scoped, mock-free unit verification and untouched behavior-preservation proofs.</p>
+        <p>Yes, <code class="mono">godi</code> writes more production code per feature&mdash;what those boundaries buy is tightly scoped, mock-free unit verification, untouched behavior-preservation proofs, and integration tests built by reusing outside-world test fakes.</p>
       </div>
       <div class="topbar-right">
         <span class="meta-chip">Contract suite: <strong>Identical HTTP black-box</strong></span>
@@ -29,10 +29,10 @@
         1. Step-by-Step Evolution (Step 0 &rarr; 4)
       </button>
       <button class="nav-tab" data-tab="testing" role="tab" aria-selected="false" type="button">
-        2. Unit Testing &amp; Behavior Preservation
+        2. Unit &amp; Integration Testing
       </button>
       <button class="nav-tab" data-tab="dag" role="tab" aria-selected="false" type="button">
-        3. Live DAG &amp; fx.Replace Cutoffs
+        3. Live DAG &amp; Singleflight Trace Explorer
       </button>
       <button class="nav-tab" data-tab="tradeoffs" role="tab" aria-selected="false" type="button">
         4. Honest Tradeoffs &amp; Matrix
@@ -74,17 +74,16 @@
     </section>
 
     <!-- ================================================================
-         TAB 2: UNIT TESTING & BEHAVIOR PRESERVATION
+         TAB 2: UNIT & INTEGRATION TESTING
          ================================================================ -->
     <section class="tab-panel" id="tab-testing">
       <div class="thesis-banner">
         <div>
-          <h2>Why pay extra production LOC? Surgical, mock-free verifiability.</h2>
+          <h2>Two clean tiers: hermetic unit tests + unmodified integration tests reusing outside-world fakes.</h2>
           <p>
             Every incremental change in <code class="mono">godi</code> writes more production lines because each derived value is an explicit <code class="mono">fx</code>-wired boundary.
-            What you get back is two huge testing advantages: <strong>existing unit tests stay untouched</strong> (proving behavior preservation without rewriting assertions), and
-            <strong>every new feature gets a tiny, hermetic unit test</strong> (0&ndash;1 collaborators, zero mocks)&mdash;whereas conventional Go&rsquo;s central <code class="mono">evaluateGate</code>
-            forces feature-wiring tests to wire all 7 collaborators and seed unrelated Ed25519 artifacts, authors, and HTTP payloads.
+            That structure pays off in both testing tiers: <strong>unit tests stay tiny (0&ndash;1 collaborators) and untouched across refactors</strong>, while
+            <strong>integration tests run the entire unmodified production graph</strong> with zero internal edge cutoffs&mdash;simply reusing the exact behavioral test fakes owned by the modules that directly interface with the outside world.
           </p>
         </div>
       </div>
@@ -92,7 +91,7 @@
       <div class="card preserved-strip" id="preserved-strip"></div>
 
       <div class="section-header">
-        <h3 class="section-title">Real Side-by-Side Test Code: How Do You Verify Each Added Feature?</h3>
+        <h3 class="section-title">Tier 1 &mdash; Real Side-by-Side Unit Tests: How Do You Verify Each Added Feature?</h3>
         <div class="legend">
           <span><i class="dot dot-modified"></i> Highlighted amber = unrelated collaborators / fixtures required by conventional Go</span>
           <span><i class="dot dot-godi"></i> Highlighted emerald = minimal direct inputs wired in <code class="mono">godi</code></span>
@@ -103,33 +102,31 @@
 
       <div class="card" id="feature-test-summary" style="margin-bottom:16px;"></div>
 
-      <div class="test-compare-grid" id="test-compare-grid"></div>
+      <div class="test-compare-grid" id="test-compare-grid" style="margin-bottom:26px;"></div>
+
+      <div class="section-header">
+        <h3 class="section-title">Tier 2 &mdash; Real Side-by-Side Integration Tests: Bespoke Harness vs. Reusable Outside-World Fakes</h3>
+        <div class="legend">
+          <span><i class="dot dot-modified"></i> Highlighted amber = duplicated HTTP muxes &amp; temp-dir scaffolding</span>
+          <span><i class="dot dot-godi"></i> Highlighted emerald = reusable outside-world <code class="mono">*test</code> fakes + unmodified <code class="mono">ServiceModule()</code></span>
+        </div>
+      </div>
+
+      <div class="test-compare-grid" id="integration-harness-grid" style="margin-bottom:18px;"></div>
+
+      <div class="card" id="edge-fakes-card"></div>
     </section>
 
     <!-- ================================================================
-         TAB 3: LIVE DAG & FX.REPLACE CUTOFF EXPLORER
+         TAB 3: LIVE DAG & SINGLEFLIGHT TRACE EXPLORER
          ================================================================ -->
     <section class="tab-panel" id="tab-dag">
-      <div class="dag-controls">
-        <div class="card">
-          <div class="section-header">
-            <h3 class="section-title">Inbound HTTP+JSON Request Scenario</h3>
-          </div>
-          <div class="scenario-list" id="scenario-list"></div>
-          <p id="scenario-desc" style="margin:10px 0 0;font-size:0.84rem;color:var(--text-muted);"></p>
+      <div class="card" style="margin-bottom:16px;">
+        <div class="section-header">
+          <h3 class="section-title">Select a Real Production HTTP+JSON Scenario (Unmodified <code class="mono">ServiceModule()</code>, Zero Internal Cutoffs)</h3>
         </div>
-
-        <div class="card">
-          <div class="section-header">
-            <h3 class="section-title">Live <code class="mono">fx.Replace</code> Test Cutoffs</h3>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button class="btn btn-sm" id="preset-none" type="button">Reset (Production)</button>
-              <button class="btn btn-sm" id="preset-author" type="button">Cut off Author Branch</button>
-              <button class="btn btn-sm" id="preset-all" type="button">Cut off All 4</button>
-            </div>
-          </div>
-          <div class="cutoff-grid" id="cutoff-grid"></div>
-        </div>
+        <div class="scenario-list" id="scenario-list" style="grid-template-columns:repeat(auto-fit, minmax(210px, 1fr));"></div>
+        <p id="scenario-desc" style="margin:10px 0 0;font-size:0.86rem;color:var(--text-muted);"></p>
       </div>
 
       <div class="io-strip" id="io-strip"></div>
@@ -139,9 +136,8 @@
           <h3 class="section-title">Executed Data Graph (Measured via <code class="mono">scope.NewRecorder()</code>)</h3>
           <div class="legend">
             <span><i class="dot" style="background:var(--godi)"></i> Executed (shows computes &middot; singleflight hits)</span>
-            <span><i class="dot" style="background:var(--cutoff)"></i> Replaced via <code class="mono">fx.Replace</code></span>
             <span><i class="dot" style="background:var(--removed)"></i> Boundary error</span>
-            <span><i class="dot dot-untouched"></i> Pruned / never called</span>
+            <span><i class="dot dot-untouched"></i> Unused on this endpoint / short-circuited</span>
           </div>
         </div>
         <svg id="dag-svg" class="dag-svg" viewBox="0 0 1120 460" role="img" aria-label="godi Data Graph DAG"></svg>
@@ -197,7 +193,7 @@
           <ul class="verdict-list">
             <li><strong>Less production code at every step:</strong> Conventional Go is genuinely more compact (~861 prod LOC vs. ~2,058 prod LOC at Step 4) because it skips per-node module structs and <code class="mono">fx</code> wiring.</li>
             <li><strong>Simple CRUD or 1&ndash;2 stable endpoints:</strong> As Step 0 proves, a clean Go <code class="mono">Service</code> struct fits in 3 files (~647 LOC) and reads top-to-bottom in five minutes.</li>
-            <li><strong>Integration tests are cheap enough on their own:</strong> When standing up all collaborators in tests is trivial and you don&rsquo;t mind editing the central test harness on each feature, you don&rsquo;t need graph cutoffs.</li>
+            <li><strong>Integration tests are cheap enough on their own:</strong> When standing up all collaborators in tests is trivial and you don&rsquo;t mind editing the central test harness on each feature, you don&rsquo;t need per-node graph boundaries.</li>
             <li><strong>Zero appetite for DI container conventions:</strong> <code class="mono">godi</code> pairs with Uber <code class="mono">fx</code>; teams that dislike DI containers pay a real learning cost.</li>
           </ul>
         </div>
@@ -207,10 +203,10 @@
             <i class="dot dot-godi"></i> When godi Pays Off (Verifiability &amp; Evolution)
           </h3>
           <ul class="verdict-list">
-            <li><strong>Untouched behavior-preservation proofs:</strong> 16 of 20 Step-0 unit test files had <strong>0 lines modified</strong> across all 4 feature additions&mdash;so passing existing tests genuinely proves existing behavior didn&rsquo;t change.</li>
-            <li><strong>Tightly scoped, mock-free feature unit tests:</strong> Every new node is verified with real <code class="mono">fx</code> wiring and 0&ndash;1 collaborators (<code class="mono">fakesource.Producing</code>), avoiding both 7-collaborator integration harnesses and nominal <code class="mono">*Getter</code> mock sprawl.</li>
-            <li><strong>Cross-cutting plugins &amp; heterogeneous boundaries:</strong> Adding <code class="mono">freeze-window</code>, lazy ticket routing, or a permissive git-tag webhook never edits <code class="mono">DryRun</code>, <code class="mono">gateDecision</code>, or existing policies.</li>
-            <li><strong>Structural concurrency &amp; singleflight:</strong> Shared diamonds and parallel fan-out are enforced by the graph rather than hand-maintained <code class="mono">errGroup</code> orchestration.</li>
+            <li><strong>Untouched behavior-preservation proofs:</strong> 16 of 20 Step-0 unit test files had <strong>0 lines modified</strong> across Steps 1&ndash;4, and extracting <code class="mono">AuthorRiskScore</code> at Step 2 touched <strong>0 integration tests</strong>.</li>
+            <li><strong>Tightly scoped, mock-free feature unit tests:</strong> Every new node is verified with real <code class="mono">fx</code> wiring and 0&ndash;1 collaborators (<code class="mono">fakesource.Producing</code>), avoiding both 7-collaborator harnesses and nominal <code class="mono">*Getter</code> mock sprawl.</li>
+            <li><strong>Reusable outside-world fakes in integration tests:</strong> Each collaborator package that interfaces with the outside world owns ONE behavioral <code class="mono">*test</code> fake, reused verbatim from 1-node unit tests to full unmodified <code class="mono">ServiceModule()</code> integration tests&mdash;with zero internal edge cutoffs.</li>
+            <li><strong>Cross-cutting plugins &amp; structural concurrency:</strong> Adding <code class="mono">freeze-window</code>, lazy ticket routing, or a permissive git-tag webhook never edits <code class="mono">DryRun</code>, <code class="mono">gateDecision</code>, or existing policies; singleflight dedup and fan-out are structural.</li>
           </ul>
         </div>
       </div>
@@ -245,6 +241,11 @@
                 <td><span class="matrix-tag tag-structural">0&ndash;1 Collaborators</span> Every new node gets a hermetic <code class="mono">fx</code>-wired unit test using <code class="mono">fakesource.Producing</code> with zero unrelated fixtures and zero mocks.</td>
               </tr>
               <tr>
+                <td><strong>Integration Testing Strategy</strong></td>
+                <td><span class="matrix-tag tag-manual">Bespoke Harness</span> Must build and evolve its own <code class="mono">integration_test.go</code> harness (~307 LOC: inline fake HTTP muxes for Artifacts &amp; Directory, PEM key generation, <code class="mono">freeze.json</code> writes, <code class="mono">git init</code>/<code class="mono">git commit</code> subprocesses) across Steps 0, 1, 3, and 4.</td>
+                <td><span class="matrix-tag tag-structural">Reusable Edge Fakes</span> Unmodified <code class="mono">ServiceModule()</code> integration tests reuse the exact <code class="mono">*test</code> fake owned by each outside-world collaborator&mdash;0 bespoke HTTP muxes, zero internal cutoffs, and 0 integration test edits when refactoring Step 2&rsquo;s diamond.</td>
+              </tr>
+              <tr>
                 <td><strong>Request-Scoped Deduplication &amp; Parallelism</strong></td>
                 <td><span class="matrix-tag tag-manual">Manual</span> Central <code class="mono">errGroup</code> + <code class="mono">GateEvalInput</code> bag; easy to silently double-fetch or serialize a new lookup.</td>
                 <td><span class="matrix-tag tag-structural">Structural</span> <code class="mono">scope.Scoped</code> + <code class="mono">source.Group</code> guarantee singleflight dedup and parallel fan-out automatically.</td>
@@ -266,7 +267,7 @@
     </section>
 
     <footer class="footer-note">
-      <span>Every diff, metric, unit-test snippet, and trace above is auto-generated from verified commits (<code class="mono">evolution/godi</code> &amp; <code class="mono">evolution/conventional</code>) and live <code class="mono">gatekeeper.ServiceModule()</code> execution via <code class="mono">cd demo &amp;&amp; go run ./tools/gencompare</code>.</span>
+      <span>Every diff, metric, unit-test snippet, and trace above is auto-generated from verified commits (<code class="mono">evolution/godi</code> &amp; <code class="mono">evolution/conventional</code>) and live unmodified <code class="mono">gatekeeper.ServiceModule()</code> execution via <code class="mono">cd demo &amp;&amp; go run ./tools/gencompare</code>.</span>
       <span>Works offline via <code class="mono">file://</code> or GitHub Pages &middot; Zero build tools / zero external JS dependencies.</span>
     </footer>
   </div>

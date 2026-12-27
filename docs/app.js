@@ -20,38 +20,9 @@
       godi: null,
     },
     featureTestIdx: 0, // 0..3 -> Steps 1..4
-    traceIndex: 3, // default to webhook-git-tag
-    cutoffs: {
-      authorHandle: false,
-      authorRiskScore: false,
-      freezeWindow: false,
-      signatureCheck: false,
-    },
+    traceIndex: 0, // default to webhook-git-tag
     selectedDagNode: null,
   };
-
-  const CUTOFF_DEFS = [
-    {
-      key: "authorHandle",
-      code: 'fx.Replace(AuthorHandle("alice"))',
-      desc: "Skips webhook git show + directory email lookup",
-    },
-    {
-      key: "authorRiskScore",
-      code: "fx.Replace(AuthorRiskScore(0))",
-      desc: "Skips directory LookupAuthor across trust & risk diamond",
-    },
-    {
-      key: "freezeWindow",
-      code: "fx.Replace(FreezeWindow{})",
-      desc: "Skips live fs.FS freeze.json read",
-    },
-    {
-      key: "signatureCheck",
-      code: "fx.Replace(SignatureCheck{Valid})",
-      desc: "Skips all 3 Ed25519 keystore verifications",
-    },
-  ];
 
   const IO_CARDS = [
     { key: "artifactsLookup", kind: "HTTP+JSON", name: "Artifacts API" },
@@ -82,11 +53,6 @@
 
   function currentTrace() {
     return DATA.traces[state.traceIndex];
-  }
-
-  function currentCutoffKey() {
-    const active = CUTOFF_DEFS.filter((d) => state.cutoffs[d.key]).map((d) => d.key);
-    return active.length === 0 ? "none" : active.join("+");
   }
 
   function switchTab(target) {
@@ -285,7 +251,7 @@
           ? "kpi-warn"
           : "";
 
-    const collabText = side === "godi" ? step.CollabTestGodi || step.collabTestGodi : step.CollabTestConv || step.collabTestConv;
+    const collabText = side === "godi" ? step.collabTestGodi : step.collabTestConv;
     const collabKpiClass = side === "godi" ? "kpi-good" : "kpi-warn";
 
     const visibleFiles = filterFiles(track.files);
@@ -424,13 +390,16 @@
   }
 
   // =========================================================================
-  // TAB 2: UNIT TESTING & BEHAVIOR PRESERVATION
+  // TAB 2: UNIT & INTEGRATION TESTING
   // =========================================================================
   function isConvNoiseLine(line, stepIndex) {
     const t = line.trim();
     if (!t) return false;
-    // Highlight unrelated collaborator constructors & unrelated artifact/author/signature seeding
     if (
+      t.includes("newIntegrationEnv(") ||
+      t.includes("env.sign(") ||
+      t.includes("env.seedArtifact(") ||
+      t.includes("env.seedVuln(") ||
       t.includes("artifactstest.New") ||
       t.includes("keystoretest.New") ||
       t.includes("ledgertest.New") ||
@@ -444,8 +413,34 @@
     }
     if (stepIndex !== 4 && t.includes("gitrepotest.New")) return true;
     if (stepIndex !== 1 && t.includes("policyfiletest.New")) return true;
-    if ((stepIndex === 1 || stepIndex === 3) && t.includes("SeedAuthor")) return true;
+    if ((stepIndex === 1 || stepIndex === 3) && (t.includes("SeedAuthor") || t.includes("env.seedAuthor("))) return true;
     return false;
+  }
+
+  function isHarnessConvLine(line) {
+    const t = line.trim();
+    return (
+      t.includes("http.NewServeMux") ||
+      t.includes("mux.HandleFunc(") ||
+      t.includes("initGitRepo(") ||
+      t.includes("os.DirFS(") ||
+      t.includes("ledger.OpenFileStore(") ||
+      t.includes("inProcessHTTPClient(")
+    );
+  }
+
+  function isHarnessGodiLine(line) {
+    const t = line.trim();
+    return (
+      t.includes("artifactstest.New(") ||
+      t.includes("directorytest.New(") ||
+      t.includes("gitrepotest.New(") ||
+      t.includes("keystoretest.New(") ||
+      t.includes("policyfiletest.New(") ||
+      t.includes("ledgertest.New(") ||
+      t.includes("clocktest.New(") ||
+      t.includes("ServiceModule()")
+    );
   }
 
   function isGodiCleanLine(line) {
@@ -462,24 +457,22 @@
     const T = DATA.testability;
     if (!T) return;
 
-    // 1. Preserved unit tests banner
     const preservedEl = document.getElementById("preserved-strip");
     preservedEl.innerHTML = `
       <div class="section-header" style="margin-bottom:4px;">
         <h3 class="section-title">
           Behavior Preservation Proof: <span style="color:var(--godi);">${T.preservedGodiUnitTests.length} / ${T.totalStep0GodiUnitTests}</span> Step-0 <code class="mono">godi</code> unit test files had <strong>0 lines changed</strong> across Steps 1 &rarr; 4
         </h3>
-        <span class="meta-chip">Conventional Go: <strong>service_test.go modified in all 4 steps</strong></span>
+        <span class="meta-chip">Step 2 internal refactor: <strong>0 integration tests touched</strong></span>
       </div>
       <p style="margin:0;font-size:0.84rem;color:var(--text-muted);">
-        Passing these 16 untouched test files after adding a live freeze policy, extracting <code class="mono">AuthorRiskScore</code>, making <code class="mono">destination.env</code> async, and adding <code class="mono">POST /webhooks/git-tag</code> proves existing module contracts were never altered.
+        Passing these 16 untouched unit test files after adding a live freeze policy, extracting <code class="mono">AuthorRiskScore</code>, making <code class="mono">destination.env</code> async, and adding <code class="mono">POST /webhooks/git-tag</code> proves existing module contracts never broke.
       </p>
       <div class="preserved-grid">
         ${T.preservedGodiUnitTests.map((name) => `<span class="shield-chip">&#10003; ${esc(name)}</span>`).join("")}
       </div>
     `;
 
-    // 2. Step 1..4 feature test switcher
     const tabsEl = document.getElementById("feature-test-tabs");
     tabsEl.innerHTML = T.featureTests
       .map((ft, idx) => {
@@ -504,7 +497,6 @@
       });
     });
 
-    // 3. Selected feature test summary + side-by-side real Go code
     const ft = T.featureTests[state.featureTestIdx];
     document.getElementById("feature-test-summary").innerHTML = `
       <h3 style="margin:0 0 6px;font-size:1.05rem;">${esc(ft.title)}</h3>
@@ -564,32 +556,102 @@
         <div class="code-block-go">${renderCode(ft.godi.code, "godi")}</div>
       </div>
     `;
+
+    // Tier 2: Side-by-side integration harness comparison + reusable outside-world test fakes
+    const H = T.integrationHarness;
+    const renderHarnessCode = (code, sideKey) =>
+      code
+        .split("\n")
+        .map((line) => {
+          let cls = "code-line";
+          if (sideKey === "conv" && isHarnessConvLine(line)) cls += " hl-noise";
+          if (sideKey === "godi" && isHarnessGodiLine(line)) cls += " hl-clean";
+          return `<div class="${cls}">${esc(line)}</div>`;
+        })
+        .join("");
+
+    const harnessGridEl = document.getElementById("integration-harness-grid");
+    if (H && harnessGridEl) {
+      harnessGridEl.innerHTML = `
+        <div class="test-side-card side-conv">
+          <div class="test-side-meta">
+            <div class="test-side-head">
+              <h3><i class="dot dot-conv"></i> Conventional Go Integration Harness</h3>
+              <span class="collab-badge heavy">${H.conventional.harnessLOC} LOC bespoke harness</span>
+            </div>
+            <div class="mono" style="font-size:0.78rem;color:var(--text-muted);">${esc(H.conventional.file)}</div>
+            <div style="font-size:0.82rem;color:var(--text-muted);">${esc(H.conventional.summary)}</div>
+            <ul class="harness-bullets">
+              ${(H.conventional.bullets || []).map((b) => `<li>${esc(b)}</li>`).join("")}
+            </ul>
+          </div>
+          <div class="code-block-go">${renderHarnessCode(H.conventional.code, "conv")}</div>
+        </div>
+
+        <div class="test-side-card side-godi">
+          <div class="test-side-meta">
+            <div class="test-side-head">
+              <h3><i class="dot dot-godi"></i> godi Integration Setup (Reusable Edge Fakes)</h3>
+              <span class="collab-badge lean">0 bespoke helpers &middot; ${H.godi.harnessLOC}L inline</span>
+            </div>
+            <div class="mono" style="font-size:0.78rem;color:var(--text-muted);">${esc(H.godi.file)}</div>
+            <div style="font-size:0.82rem;color:var(--text-muted);">${esc(H.godi.summary)}</div>
+            <ul class="harness-bullets">
+              ${(H.godi.bullets || []).map((b) => `<li>${esc(b)}</li>`).join("")}
+            </ul>
+          </div>
+          <div class="code-block-go">${renderHarnessCode(H.godi.code, "godi")}</div>
+        </div>
+      `;
+    }
+
+    const edgeEl = document.getElementById("edge-fakes-card");
+    edgeEl.innerHTML = `
+      <div class="section-header">
+        <h3 class="section-title">Outside-World Collaborator Test Fakes: 1-Node Unit Tests &rarr; Full Integration Tests</h3>
+        <span class="meta-chip">Zero internal edge cutoffs &middot; Zero mocks</span>
+      </div>
+      <p style="margin:0 0 12px;font-size:0.86rem;color:var(--text-muted);">
+        Integration tests should test the <strong>entire unmodified production graph</strong> (<code class="mono">ServiceModule()</code>), not prune internal edges with <code class="mono">fx.Replace</code>.
+        Because each package that interfaces directly with the outside world owns ONE behavioral <code class="mono">*test</code> fake wrapping the real client, the exact same fake scales unchanged from 1-node unit tests to full-service integration tests.
+        <em>(In this repo, <code class="mono">demo/conventional/integration_test.go</code> builds its own idiomatic conventional harness shown above; only the shared black-box <code class="mono">demo/contracttest</code> equivalence suite shares <code class="mono">collab/*/*test</code> to verify both implementations behave identically.)</em>
+      </p>
+      <div class="trace-table-wrap" style="max-height:none;">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Outside-World Package</th>
+              <th>Reusable Behavioral Fake</th>
+              <th>I/O Modality</th>
+              <th>Real Production Code Exercised</th>
+              <th>1-Node Unit Test &rarr; Full Integration Reuse</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${(T.reusableEdgeFakes || [])
+              .map(
+                (item) => `
+              <tr>
+                <td class="mono"><strong>${esc(item.collaborator)}</strong></td>
+                <td class="mono" style="color:var(--godi);">${esc(item.fakePackage)}</td>
+                <td>${esc(item.ioModality)}</td>
+                <td style="color:var(--text-muted);">${esc(item.realCodeTested)}</td>
+                <td class="mono" style="font-size:0.75rem;">${esc(item.unitTestFile)} &rarr; <strong>${esc(item.integrationUsed)}</strong></td>
+              </tr>
+            `,
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
   }
 
   // =========================================================================
-  // TAB 3: LIVE DAG & FX.REPLACE CUTOFF EXPLORER
+  // TAB 3: LIVE DAG & SINGLEFLIGHT TRACE EXPLORER (PURE PRODUCTION RUNS)
   // =========================================================================
-  function initDagControls() {
-    document.getElementById("preset-none").addEventListener("click", () => {
-      CUTOFF_DEFS.forEach((d) => (state.cutoffs[d.key] = false));
-      renderDagTab();
-    });
-    document.getElementById("preset-author").addEventListener("click", () => {
-      state.cutoffs.authorHandle = true;
-      state.cutoffs.authorRiskScore = true;
-      state.cutoffs.freezeWindow = false;
-      state.cutoffs.signatureCheck = false;
-      renderDagTab();
-    });
-    document.getElementById("preset-all").addEventListener("click", () => {
-      CUTOFF_DEFS.forEach((d) => (state.cutoffs[d.key] = true));
-      renderDagTab();
-    });
-  }
-
   function renderDagTab() {
     renderScenarioPicker();
-    renderCutoffToggles();
     renderIoCounters();
     renderDagSvg();
     renderTraceTableAndHttp();
@@ -619,56 +681,26 @@
     document.getElementById("scenario-desc").textContent = currentTrace().description;
   }
 
-  function renderCutoffToggles() {
-    const el = document.getElementById("cutoff-grid");
-    el.innerHTML = CUTOFF_DEFS.map((d) => {
-      const checked = state.cutoffs[d.key];
-      return `
-        <label class="cutoff-toggle ${checked ? "checked" : ""}">
-          <input type="checkbox" data-cutoff="${d.key}" ${checked ? "checked" : ""}>
-          <div>
-            <div class="ct-code">${esc(d.code)}</div>
-            <div class="ct-desc">${esc(d.desc)}</div>
-          </div>
-        </label>
-      `;
-    }).join("");
-
-    el.querySelectorAll("input[data-cutoff]").forEach((inp) => {
-      inp.addEventListener("change", () => {
-        state.cutoffs[inp.getAttribute("data-cutoff")] = inp.checked;
-        renderDagTab();
-      });
-    });
-  }
-
   function renderIoCounters() {
     const tr = currentTrace();
-    const base = tr.cutoffs.none.collaboratorCalls;
-    const cur = tr.cutoffs[currentCutoffKey()].collaboratorCalls;
+    const calls = tr.collaboratorCalls;
     const el = document.getElementById("io-strip");
 
     el.innerHTML = IO_CARDS.map((card) => {
-      const bVal = base[card.key] || 0;
-      const cVal = cur[card.key] || 0;
-      const saved = bVal - cVal;
-      const cls = saved > 0 ? "io-pruned" : cVal === 0 ? "io-zero" : "";
-      const deltaHTML = saved > 0 ? `<span class="io-delta">-${saved} pruned</span>` : "";
+      const val = calls[card.key] || 0;
+      const cls = val === 0 ? "io-zero" : "";
       return `
         <div class="io-card ${cls}">
           <div class="io-kind">${esc(card.kind)}</div>
           <div class="io-name">${esc(card.name)}</div>
-          <div class="io-count">
-            <span>${cVal}</span>
-            ${deltaHTML}
-          </div>
+          <div class="io-count"><span>${val}</span></div>
         </div>
       `;
     }).join("");
   }
 
   function buildDagModel(traceId) {
-    const isDry = traceId === "dry-run-ok" || traceId === "dry-run-bad-env";
+    const isDry = traceId.startsWith("dry-run");
     const isProm = traceId === "promote-routed";
     const isHook = traceId === "webhook-git-tag";
 
@@ -687,7 +719,6 @@
         title: "commitRecord -> email",
         sub: "git show + HTTP Dir email",
         matchNodes: ["commitPromoteSHA", "commitRecord", "authorByEmail"],
-        cutoffKey: "authorHandle",
         endpointOnly: isHook,
         io: "exec git + HTTP Directory",
       },
@@ -697,7 +728,6 @@
         title: "AuthorHandle",
         sub: isHook ? "AuthorScope (async)" : "AuthorScope (sync JSON)",
         matchNodes: isDry ? ["dryRunAuthor"] : isProm ? ["promoteAuthor"] : ["authorByEmail"],
-        cutoffKey: "authorHandle",
         io: "Polymorphic AuthorScope",
       },
       {
@@ -714,7 +744,6 @@
         title: "freezeWindow",
         sub: "fs.FS live freeze.json",
         matchNodes: ["freezeWindow"],
-        cutoffKey: "freezeWindow",
         io: "fs.FS disk read (1x/req)",
       },
       {
@@ -739,7 +768,6 @@
         title: "authorRiskScore",
         sub: "Singleflight diamond",
         matchNodes: ["authorRiskScore"],
-        cutoffKey: "authorRiskScore",
         io: "Pure memoized node",
       },
       {
@@ -756,7 +784,6 @@
         title: "signatureCheck (x3)",
         sub: "fs.FS PEM + Ed25519",
         matchNodes: ["signatureCheck"],
-        cutoffKey: "signatureCheck",
         io: "Ed25519 crypto verify",
       },
       {
@@ -846,9 +873,8 @@
 
   function renderDagSvg() {
     const tr = currentTrace();
-    const run = tr.cutoffs[currentCutoffKey()];
     const statsByNode = new Map();
-    for (const st of run.stats) {
+    for (const st of tr.stats) {
       const prev = statsByNode.get(st.node);
       if (prev) {
         prev.computes += st.computes;
@@ -880,11 +906,11 @@
       }
 
       let st = "inactive";
-      let badge = "pruned / idle";
+      let badge = "unused / idle";
       let badgeColor = "var(--text-dim)";
 
       if (n.isLedger) {
-        const c = run.collaboratorCalls.ledgerCommit || 0;
+        const c = tr.collaboratorCalls.ledgerCommit || 0;
         if (c > 0) {
           st = "active";
           badge = `${c}x JSONL append`;
@@ -892,10 +918,6 @@
         } else {
           badge = "0 writes";
         }
-      } else if (n.cutoffKey && state.cutoffs[n.cutoffKey]) {
-        st = "cutoff";
-        badge = "REPLACED (fx.Replace)";
-        badgeColor = "var(--cutoff)";
       } else if (errors > 0) {
         st = "error";
         badge = `${computes}x run · ${errors} err`;
@@ -931,8 +953,7 @@
         if (!a || !b) return "";
         const sa = nodeState.get(fromId).state;
         const sb = nodeState.get(toId).state;
-        const isActive =
-          (sa === "active" || sa === "cutoff") && (sb === "active" || sb === "error");
+        const isActive = sa === "active" && (sb === "active" || sb === "error");
         const x1 = a.x + a.w;
         const y1 = a.y + a.h / 2;
         const x2 = b.x;
@@ -980,22 +1001,21 @@
 
   function renderTraceTableAndHttp() {
     const tr = currentTrace();
-    const run = tr.cutoffs[currentCutoffKey()];
 
     let totalComputes = 0;
     let totalHits = 0;
     let totalCoalesced = 0;
-    for (const st of run.stats) {
+    for (const st of tr.stats) {
       totalComputes += st.computes;
       totalHits += st.cacheHits;
       totalCoalesced += st.coalesced;
     }
 
     document.getElementById("trace-totals").innerHTML =
-      `Nodes: <strong>${run.stats.length}</strong> &middot; Computes: <strong>${totalComputes}</strong> &middot; Memoized hits: <strong>${totalHits}</strong> (<strong>${totalCoalesced}</strong> coalesced)`;
+      `Nodes: <strong>${tr.stats.length}</strong> &middot; Computes: <strong>${totalComputes}</strong> &middot; Memoized hits: <strong>${totalHits}</strong> (<strong>${totalCoalesced}</strong> coalesced)`;
 
     const tbody = document.getElementById("trace-tbody");
-    tbody.innerHTML = run.stats
+    tbody.innerHTML = tr.stats
       .map((st) => {
         const hitCell = st.cacheHits > 0 ? `<span class="hit-badge">${st.cacheHits}</span>` : "0";
         const errCell = st.errors > 0 ? `<span class="err-badge">${st.errors}</span>` : "0";
@@ -1013,8 +1033,8 @@
       .join("");
 
     const statusPill = document.getElementById("http-status-pill");
-    statusPill.textContent = `${run.httpStatus} ${run.httpStatus === 200 ? "OK" : "Bad Request"}`;
-    statusPill.className = "status-pill " + (run.httpStatus === 200 ? "status-200" : "status-400");
+    statusPill.textContent = `${tr.httpStatus} ${tr.httpStatus === 200 ? "OK" : "Bad Request"}`;
+    statusPill.className = "status-pill " + (tr.httpStatus === 200 ? "status-200" : "status-400");
 
     const hdrLines = Object.entries(tr.requestHeaders || {})
       .map(([k, v]) => `${k}: ${v}`)
@@ -1024,8 +1044,8 @@
       `>>> ${tr.method} ${tr.path} HTTP/1.1\n` +
       `${hdrLines}\n\n` +
       `${tr.requestBody}\n\n` +
-      `<<< HTTP/1.1 ${run.httpStatus}\n` +
-      `${run.responseBody}`;
+      `<<< HTTP/1.1 ${tr.httpStatus}\n` +
+      `${tr.responseBody}`;
   }
 
   // =========================================================================
@@ -1104,7 +1124,6 @@
     initTheme();
     initTabs();
     initEvolutionControls();
-    initDagControls();
     renderSteadyState();
     renderTestingTab();
     selectStep(0);

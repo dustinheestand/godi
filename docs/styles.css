@@ -15,8 +15,6 @@
   --godi-soft: rgba(52, 211, 153, 0.14);
   --conv: #f59e0b;
   --conv-soft: rgba(245, 158, 11, 0.14);
-  --cutoff: #a78bfa;
-  --cutoff-soft: rgba(167, 139, 250, 0.16);
 
   --added: #22c55e;
   --added-bg: rgba(34, 197, 94, 0.13);
@@ -51,8 +49,6 @@
   --godi-soft: rgba(5, 150, 105, 0.1);
   --conv: #d97706;
   --conv-soft: rgba(217, 119, 6, 0.11);
-  --cutoff: #7c3aed;
-  --cutoff-soft: rgba(124, 58, 237, 0.11);
 
   --added: #15803d;
   --added-bg: rgba(22, 163, 74, 0.1);
@@ -732,21 +728,8 @@ a:hover {
 }
 
 /* ============================================================
-   TAB 2: LIVE DAG & FX.REPLACE CUTOFF EXPLORER
+   TAB 3: LIVE DAG & SINGLEFLIGHT TRACE EXPLORER
    ============================================================ */
-
-.dag-controls {
-  display: grid;
-  grid-template-columns: 1.15fr 1fr;
-  gap: 16px;
-  margin-bottom: 16px;
-}
-
-@media (max-width: 960px) {
-  .dag-controls {
-    grid-template-columns: 1fr;
-  }
-}
 
 .scenario-list {
   display: grid;
@@ -794,53 +777,6 @@ a:hover {
   margin-top: 2px;
 }
 
-.cutoff-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-@media (max-width: 600px) {
-  .cutoff-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.cutoff-toggle {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 9px 11px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--bg-subtle);
-  cursor: pointer;
-  transition: all 0.14s;
-  user-select: none;
-}
-
-.cutoff-toggle.checked {
-  border-color: var(--cutoff);
-  background: var(--cutoff-soft);
-}
-
-.cutoff-toggle input {
-  margin-top: 3px;
-  accent-color: var(--cutoff);
-}
-
-.cutoff-toggle .ct-code {
-  font-family: var(--font-mono);
-  font-size: 0.77rem;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.cutoff-toggle .ct-desc {
-  font-size: 0.73rem;
-  color: var(--text-muted);
-}
-
 /* Collaborator IO Counters */
 .io-strip {
   display: grid;
@@ -861,11 +797,6 @@ a:hover {
   border-radius: var(--radius-sm);
   padding: 9px 10px;
   transition: all 0.18s;
-}
-
-.io-card.io-pruned {
-  border-color: var(--cutoff);
-  background: var(--cutoff-soft);
 }
 
 .io-card.io-zero {
@@ -898,12 +829,6 @@ a:hover {
   gap: 6px;
 }
 
-.io-card .io-delta {
-  font-size: 0.72rem;
-  color: var(--cutoff);
-  font-weight: 600;
-}
-
 /* SVG DAG Canvas */
 .dag-canvas-wrap {
   background: var(--bg-elev);
@@ -934,12 +859,6 @@ a:hover {
   fill: var(--bg-card);
   stroke: var(--godi);
   stroke-width: 1.8;
-}
-
-.dag-node.state-cutoff rect {
-  fill: var(--cutoff-soft);
-  stroke: var(--cutoff);
-  stroke-width: 2.2;
 }
 
 .dag-node.state-error rect {
@@ -1099,7 +1018,7 @@ table.data-table td.num, table.data-table th.num {
 .status-400 { background: var(--removed-bg); color: var(--removed); }
 
 /* ============================================================
-   TAB 3: HONEST TRADEOFFS & MATRIX
+   TAB 4: HONEST TRADEOFFS & MATRIX
    ============================================================ */
 
 .steady-grid {
@@ -1349,6 +1268,17 @@ table.data-table td.num, table.data-table th.num {
   background: var(--godi-soft);
   border-color: rgba(52, 211, 153, 0.35);
   color: var(--godi);
+}
+
+.harness-bullets {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 0.79rem;
+  color: var(--text-muted);
+}
+
+.harness-bullets li + li {
+  margin-top: 3px;
 }
 
 .code-block-go {

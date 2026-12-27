@@ -70,7 +70,7 @@ func doJSONRequest(t *testing.T, h http.Handler, path, body string, headers map[
 	return rec
 }
 
-func TestIntegration_FlatFxReplaceAndMultiInstancePlugins(t *testing.T) {
+func TestIntegration_CustomAndMultiInstancePlugins(t *testing.T) {
 	baseTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	artClient, artCtrl := artifactstest.New(t)
 	dirClient, dirCtrl := directorytest.New(t)
@@ -88,12 +88,12 @@ func TestIntegration_FlatFxReplaceAndMultiInstancePlugins(t *testing.T) {
 		clock.Module(),
 		ServiceModule(),
 		customNoSnapshotPlugin(),
-		fx.Replace(source.Const[AuthorScope](domain.AuthorRiskScore(0))),
 		fx.Populate(&handler),
 	)
 	app.RequireStart()
 	defer app.RequireStop()
 
+	dirCtrl.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
 	artCtrl.SeedArtifact(domain.ArtifactRecord{
 		ID:        "api@v2",
 		Digest:    "sha256:aaa",
@@ -145,26 +145,26 @@ func TestIntegration_FlatFxReplaceAndMultiInstancePlugins(t *testing.T) {
 	if diff := cmp.Diff(want, got, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
 	}
-	if dirCtrl.AuthorLookupCount("alice") != 0 {
-		t.Fatalf("expected 0 author lookups when AuthorRiskScore overridden, got %d", dirCtrl.AuthorLookupCount("alice"))
+	if dirCtrl.AuthorLookupCount("alice") != 1 {
+		t.Fatalf("expected 1 singleflight author lookup, got %d", dirCtrl.AuthorLookupCount("alice"))
 	}
 	if diff := cmp.Diff([]domain.PromotionReceipt{wantReceipt}, ledCtrl.RecordedPromotions()); diff != "" {
 		t.Fatalf("RecordedPromotions mismatch (-want +got):\n%s", diff)
 	}
 
-	// Verify both instances of multi-instance ProvideRegexPolicy fire independently.
+	// Verify both instances of multi-instance ProvideRegexPolicy and customNoSnapshotPlugin fire independently.
 	artCtrl.SeedArtifact(domain.ArtifactRecord{
-		ID:        "api@v3-dev",
+		ID:        "api@v3-snapshot-dev",
 		Digest:    "sha256:wip",
 		CommitSHA: "wip-999",
 		KeyID:     "releng-2026",
 		Signature: ksCtrl.Sign("releng-2026", "sha256:wip"),
 		CreatedAt: baseTime.Add(-1 * time.Hour),
 	})
-	artCtrl.SeedVulnReport("sha256:wip", domain.VulnReport{ArtifactID: "api@v3-dev"})
+	artCtrl.SeedVulnReport("sha256:wip", domain.VulnReport{ArtifactID: "api@v3-snapshot-dev"})
 
 	wipRec := doJSONRequest(t, handler, "/v1/releases/REL-502/promote",
-		`{"release":{"initiator":"alice","bundle":{"refs":["api@v3-dev"]}},"destination":{"env":"prod"}}`,
+		`{"release":{"initiator":"alice","bundle":{"refs":["api@v3-snapshot-dev"]}},"destination":{"env":"prod"}}`,
 		headers,
 	)
 	if wipRec.Code != http.StatusOK {
@@ -181,11 +181,12 @@ func TestIntegration_FlatFxReplaceAndMultiInstancePlugins(t *testing.T) {
 		InitiatorTrust: domain.TrustMaintainer,
 		RequestedBy:    caller,
 		Assessments: []domain.ArtifactAssessment{
-			{ArtifactID: "api@v3-dev", Digest: "sha256:wip", Allowed: false},
+			{ArtifactID: "api@v3-snapshot-dev", Digest: "sha256:wip", Allowed: false},
 		},
 		BlockingReasons: []string{
-			"api@v3-dev [no-dev-artifacts]: dev-tagged artifacts cannot be promoted",
-			"api@v3-dev [no-wip-commits]: artifacts built from WIP commits cannot be promoted",
+			"api@v3-snapshot-dev [no-dev-artifacts]: dev-tagged artifacts cannot be promoted",
+			"api@v3-snapshot-dev [no-snapshots]: snapshot artifacts cannot be promoted",
+			"api@v3-snapshot-dev [no-wip-commits]: artifacts built from WIP commits cannot be promoted",
 		},
 	}, nil)
 	if diff := cmp.Diff(wantWip, gotWip, ignoreVerdictsJSON); diff != "" {
@@ -291,83 +292,6 @@ func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(t *testing.T) {
 	}
 	if diff := cmp.Diff([]domain.PromotionReceipt{wantReceipt}, ledCtrl.RecordedPromotions()); diff != "" {
 		t.Fatalf("RecordedPromotions mismatch (-want +got):\n%s", diff)
-	}
-}
-
-func TestIntegration_CommitPromoteAsyncTreeIsLazy(t *testing.T) {
-	baseTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	artClient, artCtrl := artifactstest.New(t)
-	dirClient, dirCtrl := directorytest.New(t)
-	repoClient, _ := gitrepotest.New(t)
-	ks, ksCtrl := keystoretest.New(t)
-	led, _ := ledgertest.New(t)
-	clk, _ := clocktest.New(t, baseTime)
-
-	var handler http.Handler
-	app := fxtest.New(t,
-		fx.NopLogger,
-		fx.Supply(artClient, dirClient, repoClient, ks, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
-		auth.Module(),
-		clock.Module(),
-		ServiceModule(),
-		fx.Replace(source.Const[AuthorScope](domain.AuthorHandle("alice"))),
-		fx.Populate(&handler),
-	)
-	app.RequireStart()
-	defer app.RequireStop()
-
-	dirCtrl.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
-	artCtrl.SeedArtifact(domain.ArtifactRecord{
-		ID:        "api@v1",
-		Digest:    "sha256:api@v1",
-		CommitSHA: "deadbeef",
-		KeyID:     "releng-2026",
-		Signature: ksCtrl.Sign("releng-2026", "sha256:api@v1"),
-		CreatedAt: baseTime.Add(-1 * time.Hour),
-	})
-	artCtrl.SeedVulnReport("sha256:api@v1", domain.VulnReport{ArtifactID: "api@v1"})
-
-	// head_commit is omitted entirely—because AuthorHandle is overridden at
-	// AuthorScope, neither commitPromoteSHA nor gitrepo ever executes.
-	rec := doJSONRequest(t, handler, "/webhooks/git-tag",
-		`{"ref":"refs/tags/prod/v1.0.0","artifacts":["api@v1"]}`,
-		map[string]string{
-			auth.HeaderCallerSubject: "git-webhook",
-			auth.HeaderCallerTeam:    "ci",
-			auth.HeaderCallerBot:     "true",
-			HeaderWebhookDelivery:    "CI-78",
-		},
-	)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	var got wire.PromoteResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	caller := domain.Caller{Subject: "git-webhook", Team: "ci", IsBot: true}
-	wantReceipt := domain.PromotionReceipt{
-		PromotionID:   "promo-0001",
-		Env:           domain.EnvProd,
-		ArtifactIDs:   []domain.ArtifactID{"api@v1"},
-		PromotedBy:    "alice",
-		ApprovedBy:    caller,
-		TicketID:      "CI-78",
-		RecordedAt:    baseTime,
-		LedgerVersion: 1,
-	}
-	want := wire.NewPromoteResponse(domain.GateDecision{
-		Allowed:        true,
-		TargetEnv:      domain.EnvProd,
-		Initiator:      "alice",
-		InitiatorTrust: domain.TrustMaintainer,
-		RequestedBy:    caller,
-		Assessments: []domain.ArtifactAssessment{
-			{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
-		},
-	}, &wantReceipt)
-	if diff := cmp.Diff(want, got, ignoreVerdictsJSON); diff != "" {
-		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -678,7 +602,7 @@ func TestIntegration_InboundIOFailureModesMapToHTTPStatus(t *testing.T) {
 func TestIntegration_FreezeWindowReadsLivePolicyFileOncePerRequest(t *testing.T) {
 	baseTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	artClient, artCtrl := artifactstest.New(t)
-	dirClient, _ := directorytest.New(t)
+	dirClient, dirCtrl := directorytest.New(t)
 	repoClient, _ := gitrepotest.New(t)
 	ks, ksCtrl := keystoretest.New(t)
 	pf, pfCtrl := policyfiletest.New(t)
@@ -698,12 +622,12 @@ func TestIntegration_FreezeWindowReadsLivePolicyFileOncePerRequest(t *testing.T)
 		auth.Module(),
 		clock.Module(),
 		ServiceModule(),
-		fx.Replace(source.Const[AuthorScope](domain.AuthorRiskScore(0))),
 		fx.Populate(&promote),
 	)
 	app.RequireStart()
 	defer app.RequireStop()
 
+	dirCtrl.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
 	sig := ksCtrl.Sign("releng-2026", "sha256:aaa")
 	artCtrl.SeedArtifact(domain.ArtifactRecord{
 		ID: "api@v2", Digest: "sha256:aaa", CommitSHA: "abc123",

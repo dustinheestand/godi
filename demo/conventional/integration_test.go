@@ -1,0 +1,566 @@
+package conventional
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/dustinheestand/godi/demo/collab/artifacts"
+	"github.com/dustinheestand/godi/demo/collab/auth"
+	"github.com/dustinheestand/godi/demo/collab/clock"
+	"github.com/dustinheestand/godi/demo/collab/directory"
+	"github.com/dustinheestand/godi/demo/collab/gitrepo"
+	"github.com/dustinheestand/godi/demo/collab/keystore"
+	"github.com/dustinheestand/godi/demo/collab/ledger"
+	"github.com/dustinheestand/godi/demo/collab/policyfile"
+	"github.com/dustinheestand/godi/demo/domain"
+	"github.com/dustinheestand/godi/demo/wire"
+)
+
+type fixedClock struct{ now time.Time }
+
+func (c fixedClock) Now() time.Time { return c.now }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
+
+func inProcessHTTPClient(h http.Handler) *http.Client {
+	return &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			return rec.Result(), nil
+		}),
+	}
+}
+
+// integrationEnv wires a conventional Go integration harness directly around
+// real production clients: inline fake HTTP servers for Artifacts and
+// Directory, real on-disk Ed25519 PEM keys and freeze.json in t.TempDir(), a
+// real git init/commit repo for gitrepo.Client, and a real JSONL FileStore.
+type integrationEnv struct {
+	t         *testing.T
+	now       time.Time
+	keysDir   string
+	configDir string
+	repoDir   string
+
+	mu            sync.Mutex
+	artifacts     map[domain.ArtifactID]domain.ArtifactRecord
+	vulns         map[string]domain.VulnReport
+	authors       map[domain.AuthorHandle]domain.AuthorProfile
+	emails        map[string]domain.AuthorHandle
+	ticketRoutes  map[domain.TicketID]domain.Environment
+	signingPrivs  map[string]ed25519.PrivateKey
+	authorLookups map[domain.AuthorHandle]int
+	ticketLookups map[domain.TicketID]int
+	emailLookups  map[string]int
+	failVulns     bool
+	failAuthors   bool
+
+	artifactsClient *artifacts.Client
+	directoryClient *directory.Client
+	gitRepoClient   *gitrepo.Client
+	keystoreStore   *keystore.Store
+	policyStore     *policyfile.Store
+	ledgerStore     *ledger.FileStore
+	ledger          *ledger.Ledger
+	clock           *clock.Clock
+	handler         http.Handler
+}
+
+func newIntegrationEnv(t *testing.T) *integrationEnv {
+	t.Helper()
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	root := t.TempDir()
+	keysDir := filepath.Join(root, "keys")
+	configDir := filepath.Join(root, "config")
+	repoDir := filepath.Join(root, "repo")
+	for _, dir := range []string{keysDir, configDir, repoDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+	}
+
+	initGitRepo(t, repoDir)
+
+	fileStore, err := ledger.OpenFileStore(filepath.Join(root, "promotions.jsonl"))
+	if err != nil {
+		t.Fatalf("open ledger file store: %v", err)
+	}
+
+	env := &integrationEnv{
+		t:             t,
+		now:           now,
+		keysDir:       keysDir,
+		configDir:     configDir,
+		repoDir:       repoDir,
+		artifacts:     make(map[domain.ArtifactID]domain.ArtifactRecord),
+		vulns:         make(map[string]domain.VulnReport),
+		authors:       make(map[domain.AuthorHandle]domain.AuthorProfile),
+		emails:        make(map[string]domain.AuthorHandle),
+		ticketRoutes:  make(map[domain.TicketID]domain.Environment),
+		signingPrivs:  make(map[string]ed25519.PrivateKey),
+		authorLookups: make(map[domain.AuthorHandle]int),
+		ticketLookups: make(map[domain.TicketID]int),
+		emailLookups:  make(map[string]int),
+		keystoreStore: &keystore.Store{FS: os.DirFS(keysDir)},
+		policyStore:   &policyfile.Store{FS: os.DirFS(configDir)},
+		gitRepoClient: &gitrepo.Client{RepoDir: repoDir},
+		ledgerStore:   fileStore,
+		ledger:        &ledger.Ledger{Store: fileStore},
+		clock:         &clock.Clock{Source: fixedClock{now: now}},
+	}
+
+	env.artifactsClient = &artifacts.Client{
+		BaseURL:    "http://artifacts.test",
+		HTTPClient: inProcessHTTPClient(env.artifactsMux()),
+	}
+	env.directoryClient = &directory.Client{
+		BaseURL:    "http://directory.test",
+		HTTPClient: inProcessHTTPClient(env.directoryMux()),
+	}
+	env.handler = NewService(Config{
+		Artifacts:  env.artifactsClient,
+		Directory:  env.directoryClient,
+		GitRepo:    env.gitRepoClient,
+		Keystore:   env.keystoreStore,
+		PolicyFile: env.policyStore,
+		Ledger:     env.ledger,
+		Clock:      env.clock,
+		MaxProdAge: 24 * time.Hour,
+	}).HTTPHandler()
+	return env
+}
+
+func (e *integrationEnv) artifactsMux() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/artifacts/", func(w http.ResponseWriter, r *http.Request) {
+		rawID, _ := url.PathUnescape(strings.TrimPrefix(r.URL.Path, "/v1/artifacts/"))
+		e.mu.Lock()
+		art, ok := e.artifacts[domain.ArtifactID(rawID)]
+		e.mu.Unlock()
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":         art.ID,
+			"digest":     art.Digest,
+			"commit_sha": art.CommitSHA,
+			"built_by":   art.BuiltBy,
+			"key_id":     art.KeyID,
+			"signature":  art.Signature,
+			"created_at": art.CreatedAt,
+		})
+	})
+	mux.HandleFunc("GET /v1/scans/", func(w http.ResponseWriter, r *http.Request) {
+		digest, _ := url.PathUnescape(strings.TrimPrefix(r.URL.Path, "/v1/scans/"))
+		e.mu.Lock()
+		fail := e.failVulns
+		rep, ok := e.vulns[digest]
+		e.mu.Unlock()
+		if fail {
+			http.Error(w, "scanner unavailable", http.StatusInternalServerError)
+			return
+		}
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"artifact_id": rep.ArtifactID,
+			"findings": map[string]int{
+				"critical": rep.Critical,
+				"high":     rep.High,
+				"medium":   rep.Medium,
+			},
+		})
+	})
+	return mux
+}
+
+func (e *integrationEnv) directoryMux() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/authors/", func(w http.ResponseWriter, r *http.Request) {
+		handle, _ := url.PathUnescape(strings.TrimPrefix(r.URL.Path, "/v1/authors/"))
+		h := domain.AuthorHandle(handle)
+		e.mu.Lock()
+		e.authorLookups[h]++
+		fail := e.failAuthors
+		prof, ok := e.authors[h]
+		e.mu.Unlock()
+		if fail {
+			http.Error(w, "directory unavailable", http.StatusInternalServerError)
+			return
+		}
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"handle":           prof.Handle,
+			"tenure_days":      prof.TenureDays,
+			"recent_incidents": prof.RecentIncidents,
+			"security_trained": prof.SecurityTrained,
+		})
+	})
+	mux.HandleFunc("GET /v1/users", func(w http.ResponseWriter, r *http.Request) {
+		email := r.URL.Query().Get("email")
+		e.mu.Lock()
+		e.emailLookups[email]++
+		h, ok := e.emails[email]
+		e.mu.Unlock()
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"handle": string(h)})
+	})
+	mux.HandleFunc("GET /v1/tickets/", func(w http.ResponseWriter, r *http.Request) {
+		rest := strings.TrimPrefix(r.URL.Path, "/v1/tickets/")
+		rawID, _ := url.PathUnescape(strings.TrimSuffix(rest, "/route"))
+		id := domain.TicketID(rawID)
+		e.mu.Lock()
+		e.ticketLookups[id]++
+		env, ok := e.ticketRoutes[id]
+		e.mu.Unlock()
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"env": string(env)})
+	})
+	return mux
+}
+
+func (e *integrationEnv) sign(keyID, digest string) string {
+	e.t.Helper()
+	e.mu.Lock()
+	priv, ok := e.signingPrivs[keyID]
+	e.mu.Unlock()
+	if !ok {
+		pub, generated, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			e.t.Fatalf("generate ed25519 key: %v", err)
+		}
+		pemBytes, err := keystore.EncodePublicKeyPEM(pub)
+		if err != nil {
+			e.t.Fatalf("encode PEM: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(e.keysDir, keyID+".pub"), pemBytes, 0o600); err != nil {
+			e.t.Fatalf("write pub key: %v", err)
+		}
+		e.mu.Lock()
+		e.signingPrivs[keyID] = generated
+		priv = generated
+		e.mu.Unlock()
+	}
+	return base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(digest)))
+}
+
+func (e *integrationEnv) seedAuthor(p domain.AuthorProfile) {
+	e.mu.Lock()
+	e.authors[p.Handle] = p
+	e.mu.Unlock()
+}
+
+func (e *integrationEnv) seedEmail(email string, handle domain.AuthorHandle) {
+	e.mu.Lock()
+	e.emails[email] = handle
+	e.mu.Unlock()
+}
+
+func (e *integrationEnv) seedTicketRoute(id domain.TicketID, env domain.Environment) {
+	e.mu.Lock()
+	e.ticketRoutes[id] = env
+	e.mu.Unlock()
+}
+
+func (e *integrationEnv) seedArtifact(a domain.ArtifactRecord) {
+	e.mu.Lock()
+	e.artifacts[a.ID] = a
+	e.mu.Unlock()
+}
+
+func (e *integrationEnv) seedVuln(digest string, rep domain.VulnReport) {
+	e.mu.Lock()
+	e.vulns[digest] = rep
+	e.mu.Unlock()
+}
+
+func (e *integrationEnv) writeFreezeWindow(w domain.FreezeWindow) {
+	e.t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"start":  w.Start.UTC().Format(time.RFC3339),
+		"end":    w.End.UTC().Format(time.RFC3339),
+		"reason": w.Reason,
+	})
+	if err != nil {
+		e.t.Fatalf("marshal freeze.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(e.configDir, policyfile.DefaultFreezePath), raw, 0o600); err != nil {
+		e.t.Fatalf("write freeze.json: %v", err)
+	}
+}
+
+func (e *integrationEnv) clearFreezeWindow() {
+	_ = os.Remove(filepath.Join(e.configDir, policyfile.DefaultFreezePath))
+}
+
+func (e *integrationEnv) createGitCommit(email, msg string) domain.CommitSHA {
+	e.t.Helper()
+	cmd := exec.Command("git", "-C", e.repoDir, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-q", "-m", msg)
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=Release Author",
+		"GIT_AUTHOR_EMAIL="+email,
+		"GIT_COMMITTER_NAME=Release Author",
+		"GIT_COMMITTER_EMAIL="+email,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		e.t.Fatalf("git commit: %v\n%s", err, string(out))
+	}
+	rev := exec.Command("git", "-C", e.repoDir, "rev-parse", "HEAD")
+	out, err := rev.CombinedOutput()
+	if err != nil {
+		e.t.Fatalf("git rev-parse: %v\n%s", err, string(out))
+	}
+	return domain.CommitSHA(strings.TrimSpace(string(out)))
+}
+
+func initGitRepo(t *testing.T, dir string) {
+	t.Helper()
+	cmd := exec.Command("git", "init", "-q", "-b", "main", dir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, string(out))
+	}
+}
+
+func (e *integrationEnv) post(path, body string, headers map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	e.handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestIntegration_DryRunAndPromote(t *testing.T) {
+	env := newIntegrationEnv(t)
+	env.seedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	env.seedAuthor(domain.AuthorProfile{Handle: "eve", TenureDays: 10, SecurityTrained: false, RecentIncidents: 2})
+
+	for _, id := range []domain.ArtifactID{"api@v1", "worker@v1", "web@v1"} {
+		d := "sha256:" + string(id)
+		env.seedArtifact(domain.ArtifactRecord{
+			ID: id, Digest: d, CommitSHA: "abc1234",
+			KeyID: "releng-2026", Signature: env.sign("releng-2026", d),
+			CreatedAt: env.now.Add(-2 * time.Hour),
+		})
+		env.seedVuln(d, domain.VulnReport{ArtifactID: id, High: 1})
+	}
+	env.seedArtifact(domain.ArtifactRecord{
+		ID: "bad@v1-dev", Digest: "sha256:bad", CommitSHA: "wip-001", CreatedAt: env.now.Add(-48 * time.Hour),
+	})
+	env.seedVuln("sha256:bad", domain.VulnReport{ArtifactID: "bad@v1-dev", Critical: 1})
+	env.seedArtifact(domain.ArtifactRecord{
+		ID: "tampered@v1", Digest: "sha256:tampered", CommitSHA: "abc",
+		KeyID: "releng-2026", Signature: env.sign("releng-2026", "sha256:other"), CreatedAt: env.now,
+	})
+	env.seedVuln("sha256:tampered", domain.VulnReport{ArtifactID: "tampered@v1", High: 1})
+	env.seedArtifact(domain.ArtifactRecord{
+		ID: "rogue@v1", Digest: "sha256:rogue", CommitSHA: "abc",
+		KeyID: "rogue-key", Signature: "AAAA", CreatedAt: env.now,
+	})
+	env.seedVuln("sha256:rogue", domain.VulnReport{ArtifactID: "rogue@v1"})
+
+	authed := map[string]string{auth.HeaderCallerSubject: "ci-runner", auth.HeaderCallerTeam: "platform"}
+
+	dryRec := env.post("/v1/dry-run", `{"change":{"author":"alice","artifacts":["api@v1","worker@v1","web@v1"]},"target_track":"prod"}`, authed)
+	if dryRec.Code != http.StatusOK {
+		t.Fatalf("dry-run status = %d, body = %s", dryRec.Code, dryRec.Body.String())
+	}
+	var dryGot wire.DryRunResponse
+	if err := json.Unmarshal(dryRec.Body.Bytes(), &dryGot); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if !dryGot.Decision.Allowed || env.authorLookups["alice"] != 1 {
+		t.Fatalf("allowed=%v lookups=%d", dryGot.Decision.Allowed, env.authorLookups["alice"])
+	}
+
+	devRec := env.post("/v1/dry-run", `{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"dev"}`, authed)
+	if devRec.Code != http.StatusOK {
+		t.Fatalf("dev dry-run status = %d", devRec.Code)
+	}
+
+	badRec := env.post("/v1/dry-run", `{"change":{"author":"eve","artifacts":["bad@v1-dev","tampered@v1","rogue@v1"]},"target_track":"prod"}`, authed)
+	var badGot wire.DryRunResponse
+	if err := json.Unmarshal(badRec.Body.Bytes(), &badGot); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if badGot.Decision.Allowed || len(badGot.Decision.BlockingReasons) == 0 {
+		t.Fatalf("expected bad bundle to be blocked: %+v", badGot)
+	}
+
+	blockedProm := env.post("/v1/releases/REL-0/promote", `{"release":{"initiator":"eve","bundle":{"refs":["bad@v1-dev"]}},"destination":{"env":"prod"}}`, authed)
+	if blockedProm.Code != http.StatusOK || len(env.ledgerStore.List()) != 0 {
+		t.Fatalf("blocked promote status=%d commits=%d", blockedProm.Code, len(env.ledgerStore.List()))
+	}
+
+	okProm := env.post("/v1/releases/REL-1/promote", `{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"prod"}}`, authed)
+	if okProm.Code != http.StatusOK || len(env.ledgerStore.List()) != 1 {
+		t.Fatalf("promote status=%d commits=%d", okProm.Code, len(env.ledgerStore.List()))
+	}
+
+	dupProm := env.post("/v1/releases/REL-2/promote", `{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"prod"}}`, authed)
+	if dupProm.Code != http.StatusConflict {
+		t.Fatalf("duplicate status = %d, want 409", dupProm.Code)
+	}
+}
+
+func TestIntegration_FreezeWindowLiveDiskReload(t *testing.T) {
+	env := newIntegrationEnv(t)
+	env.seedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	for _, id := range []domain.ArtifactID{"api@v1", "worker@v1"} {
+		d := "sha256:" + string(id)
+		env.seedArtifact(domain.ArtifactRecord{
+			ID: id, Digest: d, CommitSHA: "abc", KeyID: "releng-2026",
+			Signature: env.sign("releng-2026", d), CreatedAt: env.now.Add(-time.Hour),
+		})
+		env.seedVuln(d, domain.VulnReport{ArtifactID: id})
+	}
+	env.writeFreezeWindow(domain.FreezeWindow{
+		Start: env.now.Add(-time.Hour), End: env.now.Add(time.Hour), Reason: "holiday freeze",
+	})
+
+	rec := env.post("/v1/dry-run", `{"change":{"author":"alice","artifacts":["api@v1","worker@v1"]},"target_track":"prod"}`,
+		map[string]string{auth.HeaderCallerSubject: "releng", auth.HeaderCallerTeam: "platform"})
+	var got wire.DryRunResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.Decision.Allowed {
+		t.Fatalf("expected active freeze to block non-oncall caller")
+	}
+
+	ovRec := env.post("/v1/dry-run", `{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"prod"}`,
+		map[string]string{auth.HeaderCallerSubject: "sre", auth.HeaderCallerTeam: "oncall"})
+	var ovGot wire.DryRunResponse
+	if err := json.Unmarshal(ovRec.Body.Bytes(), &ovGot); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if !ovGot.Decision.Allowed {
+		t.Fatalf("expected oncall maintainer to override freeze: %+v", ovGot)
+	}
+
+	env.clearFreezeWindow()
+	unblocked := env.post("/v1/dry-run", `{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"prod"}`,
+		map[string]string{auth.HeaderCallerSubject: "releng", auth.HeaderCallerTeam: "platform"})
+	var unGot wire.DryRunResponse
+	if err := json.Unmarshal(unblocked.Body.Bytes(), &unGot); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if !unGot.Decision.Allowed {
+		t.Fatalf("expected cleared freeze.json to unblock immediately")
+	}
+}
+
+func TestIntegration_AuthorRiskDiamond(t *testing.T) {
+	env := newIntegrationEnv(t)
+	env.seedAuthor(domain.AuthorProfile{Handle: "bob", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1})
+	env.seedArtifact(domain.ArtifactRecord{
+		ID: "api@v1", Digest: "sha256:api", CommitSHA: "abc", KeyID: "releng-2026",
+		Signature: env.sign("releng-2026", "sha256:api"), CreatedAt: env.now.Add(-time.Hour),
+	})
+	env.seedVuln("sha256:api", domain.VulnReport{ArtifactID: "api@v1", High: 1})
+
+	rec := env.post("/v1/dry-run", `{"change":{"author":"bob","artifacts":["api@v1"]},"target_track":"prod"}`,
+		map[string]string{auth.HeaderCallerSubject: "ci", auth.HeaderCallerTeam: "eng"})
+	var got wire.DryRunResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.Decision.Allowed || env.authorLookups["bob"] != 1 {
+		t.Fatalf("allowed=%v lookups=%d", got.Decision.Allowed, env.authorLookups["bob"])
+	}
+}
+
+func TestIntegration_PromoteOptionalEnvRoutesLazily(t *testing.T) {
+	env := newIntegrationEnv(t)
+	env.seedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	env.seedTicketRoute("REL-99", domain.EnvProd)
+	env.seedArtifact(domain.ArtifactRecord{
+		ID: "api@v1", Digest: "sha256:api", CommitSHA: "abc", KeyID: "releng-2026",
+		Signature: env.sign("releng-2026", "sha256:api"), CreatedAt: env.now.Add(-time.Hour),
+	})
+	env.seedVuln("sha256:api", domain.VulnReport{ArtifactID: "api@v1"})
+
+	headers := map[string]string{auth.HeaderCallerSubject: "releng", auth.HeaderCallerTeam: "release"}
+
+	expRec := env.post("/v1/releases/REL-EXP/promote",
+		`{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"staging"}}`, headers)
+	if expRec.Code != http.StatusOK || env.ticketLookups["REL-EXP"] != 0 {
+		t.Fatalf("explicit status=%d lookups=%d", expRec.Code, env.ticketLookups["REL-EXP"])
+	}
+
+	routeRec := env.post("/v1/releases/REL-99/promote",
+		`{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}}}`, headers)
+	if routeRec.Code != http.StatusOK || env.ticketLookups["REL-99"] != 1 {
+		t.Fatalf("routed status=%d lookups=%d", routeRec.Code, env.ticketLookups["REL-99"])
+	}
+
+	missRec := env.post("/v1/releases/REL-MISSING/promote",
+		`{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}}}`, headers)
+	if missRec.Code != http.StatusNotFound {
+		t.Fatalf("missing ticket status = %d, want 404", missRec.Code)
+	}
+}
+
+func TestIntegration_WebhookGitTagUsesRealGitRepoAndDirectory(t *testing.T) {
+	env := newIntegrationEnv(t)
+	sha := env.createGitCommit("alice@example.com", "Release v2.4.0")
+	env.seedEmail("alice@example.com", "alice")
+	env.seedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	for _, id := range []domain.ArtifactID{"api@v1", "worker@v1"} {
+		d := "sha256:" + string(id)
+		env.seedArtifact(domain.ArtifactRecord{
+			ID: id, Digest: d, CommitSHA: sha, KeyID: "releng-2026",
+			Signature: env.sign("releng-2026", d), CreatedAt: env.now.Add(-time.Hour),
+		})
+		env.seedVuln(d, domain.VulnReport{ArtifactID: id})
+	}
+
+	body := `{"ref":"refs/tags/prod/v2.4.0","head_commit":{"id":"` + string(sha) + `"},"artifacts":["api@v1","worker@v1"],"repository":"acme/payments"}`
+	rec := env.post("/webhooks/git-tag", body, map[string]string{
+		auth.HeaderCallerSubject: "git-webhook",
+		auth.HeaderCallerTeam:    "ci",
+		headerWebhookDelivery:    "CI-77",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("webhook status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got wire.PromoteResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if !got.Decision.Allowed || got.Decision.Initiator != "alice" || got.Receipt == nil || got.Receipt.TicketID != "CI-77" {
+		t.Fatalf("unexpected webhook response: %+v", got)
+	}
+	if env.emailLookups["alice@example.com"] != 1 || env.authorLookups["alice"] != 1 {
+		t.Fatalf("expected 1 email & 1 author lookup, got email=%d author=%d",
+			env.emailLookups["alice@example.com"], env.authorLookups["alice"])
+	}
+}
