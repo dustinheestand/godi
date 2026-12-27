@@ -1102,7 +1102,7 @@
           <div class="kpi">
             <div class="kpi-label">Test Files / LOC</div>
             <div class="kpi-val">${s.godi.testFiles} / ${s.godi.testLines}</div>
-            <div class="kpi-sub">0–1 collab unit tests</div>
+            <div class="kpi-sub">direct collabs + data</div>
           </div>
           <div class="kpi kpi-good">
             <div class="kpi-label">Coverage</div>

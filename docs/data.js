@@ -289,7 +289,7 @@ window.COMPARISON_DATA = {
       "winnerSide": "conventional",
       "highlightsGodi": [
         "Higher upfront prod LOC: explicit concrete scopes, AuthorScope/GateScope marker interfaces, and 1 file per Source node.",
-        "Every node gets a tightly scoped fx unit test using fakesource.Producing (0–1 collaborators, zero mocks).",
+        "Every node gets a tightly scoped fx unit test: real collaborators where it directly touches stateful/external dependencies, and plain data via fakesource.Producing for everything else (zero mocks).",
         "Integration tests run the full unmodified ServiceModule() reusing the exact outside-world collaborator *test fakes."
       ],
       "highlightsConv": [
@@ -297,7 +297,7 @@ window.COMPARISON_DATA = {
         "evaluateInput passes plain domain.AuthorHandle and domain.Environment values directly.",
         "Tradeoff: integration_test.go must build inline fake HTTP muxes, Ed25519 PEM generation, and temp ledger scaffolding from scratch."
       ],
-      "collabTestGodi": "0–1 per unit test",
+      "collabTestGodi": "direct collabs + data",
       "collabTestConv": "bespoke harness + 5 collabs",
       "godi": {
         "commitSHA": "36f83f3",
@@ -4632,7 +4632,7 @@ window.COMPARISON_DATA = {
           "node": "dryRunEnv",
           "computes": 1,
           "cacheHits": 12,
-          "coalesced": 0,
+          "coalesced": 2,
           "errors": 0
         },
         {
@@ -4640,7 +4640,7 @@ window.COMPARISON_DATA = {
           "node": "dryRunPayload",
           "computes": 1,
           "cacheHits": 2,
-          "coalesced": 1,
+          "coalesced": 2,
           "errors": 0
         },
         {
@@ -4720,11 +4720,51 @@ window.COMPARISON_DATA = {
         },
         {
           "scope": "gatekeeper.ArtifactScope",
+          "node": "artifactRecord",
+          "computes": 2,
+          "cacheHits": 1,
+          "coalesced": 1,
+          "errors": 3
+        },
+        {
+          "scope": "gatekeeper.ArtifactScope",
           "node": "plugin.freshness",
+          "computes": 2,
+          "cacheHits": 0,
+          "coalesced": 0,
+          "errors": 2
+        },
+        {
+          "scope": "gatekeeper.ArtifactScope",
+          "node": "plugin.no-dev-artifacts",
+          "computes": 2,
+          "cacheHits": 0,
+          "coalesced": 0,
+          "errors": 2
+        },
+        {
+          "scope": "gatekeeper.ArtifactScope",
+          "node": "plugin.no-wip-commits",
           "computes": 1,
           "cacheHits": 0,
           "coalesced": 0,
           "errors": 1
+        },
+        {
+          "scope": "gatekeeper.ArtifactScope",
+          "node": "plugin.signature",
+          "computes": 2,
+          "cacheHits": 0,
+          "coalesced": 0,
+          "errors": 2
+        },
+        {
+          "scope": "gatekeeper.ArtifactScope",
+          "node": "plugin.vulnerabilities",
+          "computes": 2,
+          "cacheHits": 0,
+          "coalesced": 0,
+          "errors": 2
         },
         {
           "scope": "gatekeeper.DryRunScope",
@@ -4736,19 +4776,27 @@ window.COMPARISON_DATA = {
         },
         {
           "scope": "gatekeeper.DryRunScope",
-          "node": "authorRiskScore",
-          "computes": 0,
-          "cacheHits": 1,
-          "coalesced": 1,
+          "node": "authorProfile",
+          "computes": 1,
+          "cacheHits": 0,
+          "coalesced": 0,
           "errors": 1
         },
         {
           "scope": "gatekeeper.DryRunScope",
-          "node": "authorTrust",
+          "node": "authorRiskScore",
           "computes": 1,
+          "cacheHits": 1,
+          "coalesced": 1,
+          "errors": 2
+        },
+        {
+          "scope": "gatekeeper.DryRunScope",
+          "node": "authorTrust",
+          "computes": 2,
           "cacheHits": 2,
           "coalesced": 2,
-          "errors": 3
+          "errors": 4
         },
         {
           "scope": "gatekeeper.DryRunScope",
@@ -4763,7 +4811,7 @@ window.COMPARISON_DATA = {
           "node": "dryRunAuthor",
           "computes": 1,
           "cacheHits": 2,
-          "coalesced": 0,
+          "coalesced": 2,
           "errors": 0
         },
         {
@@ -4824,7 +4872,7 @@ window.COMPARISON_DATA = {
         }
       ],
       "collaboratorCalls": {
-        "artifactsLookup": 0,
+        "artifactsLookup": 1,
         "vulnLookup": 0,
         "keystoreVerify": 0,
         "directoryAuthor": 1,

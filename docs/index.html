@@ -82,7 +82,7 @@
           <h2>Two clean tiers: hermetic unit tests + unmodified integration tests reusing outside-world fakes.</h2>
           <p>
             Every incremental change in <code class="mono">godi</code> writes more production lines because each derived value is an explicit <code class="mono">fx</code>-wired boundary.
-            That structure pays off in both testing tiers: <strong>unit tests stay tiny (0&ndash;1 collaborators) and untouched across refactors</strong>, while
+            That structure pays off in both testing tiers: <strong>unit tests wire real collaborators only where a module directly touches stateful/external dependencies&mdash;plain data for everything else&mdash;and stay untouched across refactors</strong>, while
             <strong>integration tests run the entire unmodified production graph</strong> with zero internal edge cutoffs&mdash;simply reusing the exact behavioral test fakes owned by the modules that directly interface with the outside world.
           </p>
         </div>
@@ -204,7 +204,7 @@
           </h3>
           <ul class="verdict-list">
             <li><strong>Untouched behavior-preservation proofs:</strong> 16 of 20 Step-0 unit test files had <strong>0 lines modified</strong> across Steps 1&ndash;4, and extracting <code class="mono">AuthorRiskScore</code> at Step 2 touched <strong>0 integration tests</strong>.</li>
-            <li><strong>Tightly scoped, mock-free feature unit tests:</strong> Every new node is verified with real <code class="mono">fx</code> wiring and 0&ndash;1 collaborators (<code class="mono">fakesource.Producing</code>), avoiding both 7-collaborator harnesses and nominal <code class="mono">*Getter</code> mock sprawl.</li>
+            <li><strong>Tightly scoped, mock-free feature unit tests:</strong> Every new node is verified with real <code class="mono">fx</code> wiring using real collaborators only where it directly touches stateful/external dependencies and plain data (<code class="mono">fakesource.Producing</code>) for everything else&mdash;avoiding both full-service harnesses and nominal <code class="mono">*Getter</code> mock sprawl.</li>
             <li><strong>Reusable outside-world fakes in integration tests:</strong> Each collaborator package that interfaces with the outside world owns ONE behavioral <code class="mono">*test</code> fake, reused verbatim from 1-node unit tests to full unmodified <code class="mono">ServiceModule()</code> integration tests&mdash;with zero internal edge cutoffs.</li>
             <li><strong>Cross-cutting plugins &amp; structural concurrency:</strong> Adding <code class="mono">freeze-window</code>, lazy ticket routing, or a permissive git-tag webhook never edits <code class="mono">DryRun</code>, <code class="mono">gateDecision</code>, or existing policies; singleflight dedup and fan-out are structural.</li>
           </ul>
@@ -238,7 +238,7 @@
               <tr>
                 <td><strong>Unit-Testing New Feature Wiring</strong></td>
                 <td><span class="matrix-tag tag-manual">7 Collaborators</span> Pure leaf functions test math only; verifying wiring/dedup requires all 7 collaborators + unrelated Ed25519 artifacts (or mock interfaces).</td>
-                <td><span class="matrix-tag tag-structural">0&ndash;1 Collaborators</span> Every new node gets a hermetic <code class="mono">fx</code>-wired unit test using <code class="mono">fakesource.Producing</code> with zero unrelated fixtures and zero mocks.</td>
+                <td><span class="matrix-tag tag-structural">Direct Collabs + Data</span> Every new node gets a hermetic <code class="mono">fx</code>-wired unit test: real collaborators only where it directly touches stateful/external dependencies, plain data (<code class="mono">fakesource.Producing</code>) for everything else, and zero mocks.</td>
               </tr>
               <tr>
                 <td><strong>Integration Testing Strategy</strong></td>

@@ -233,7 +233,7 @@ var stepDefinitions = []stepMeta{
 		HonestTakeaway: "Conventional Go wins on code size at Step 0 (3 prod files / 647 LOC vs. 21 prod files / 1,465 LOC). If your service stops here, godi is YAGNI. What godi buys up front is 20 hermetic unit-test boundaries plus reusable outside-world behavioral fakes that power integration tests with zero bespoke HTTP servers or internal cutoffs.",
 		WinnerBadge: "Conventional Go is smaller",
 		WinnerSide:  "conventional",
-		CollabTestGodi: "0–1 per unit test",
+		CollabTestGodi: "direct collabs + data",
 		CollabTestConv: "bespoke harness + 5 collabs",
 		HighlightsConv: []string{
 			"Only 3 production files (service.go, policies.go, handlers.go) — easy to read top-to-bottom.",
@@ -242,7 +242,7 @@ var stepDefinitions = []stepMeta{
 		},
 		HighlightsGodi: []string{
 			"Higher upfront prod LOC: explicit concrete scopes, AuthorScope/GateScope marker interfaces, and 1 file per Source node.",
-			"Every node gets a tightly scoped fx unit test using fakesource.Producing (0–1 collaborators, zero mocks).",
+			"Every node gets a tightly scoped fx unit test: real collaborators where it directly touches stateful/external dependencies, and plain data via fakesource.Producing for everything else (zero mocks).",
 			"Integration tests run the full unmodified ServiceModule() reusing the exact outside-world collaborator *test fakes.",
 		},
 	},
