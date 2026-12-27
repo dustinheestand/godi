@@ -1,8 +1,18 @@
 // Package domain defines pure value types for the Release Gatekeeper service.
-// It contains only data—no DI framework imports and no behavioral services.
+// It contains only validated internal domain data—no wire/transport schemas,
+// no DI framework imports, and no behavioral services.
 package domain
 
-import "time"
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// ErrInvalidRequest marks an inbound request parsing or validation failure
+// (mapped to HTTP 400 Bad Request at the transport boundary).
+var ErrInvalidRequest = errors.New("invalid request")
 
 type ArtifactID string
 type AuthorHandle string
@@ -15,6 +25,20 @@ const (
 	EnvStaging Environment = "staging"
 	EnvProd    Environment = "prod"
 )
+
+// ParseEnvironment validates a raw wire environment string into a domain Environment.
+func ParseEnvironment(raw string) (Environment, error) {
+	switch Environment(strings.TrimSpace(raw)) {
+	case EnvDev:
+		return EnvDev, nil
+	case EnvStaging:
+		return EnvStaging, nil
+	case EnvProd:
+		return EnvProd, nil
+	default:
+		return "", fmt.Errorf("%w: invalid environment %q (want dev, staging, or prod)", ErrInvalidRequest, raw)
+	}
+}
 
 // Caller represents ambient authenticated identity attached to an incoming request.
 type Caller struct {
@@ -122,65 +146,4 @@ type PromotionReceipt struct {
 	TicketID      TicketID
 	RecordedAt    time.Time
 	LedgerVersion int64
-}
-
-// ---------------------------------------------------------------------------
-// RPC 1: DryRunEvaluate (pre-flight check from CI / PR tooling)
-// ---------------------------------------------------------------------------
-
-type DryRunRequest struct {
-	Change      ChangeSpec
-	TargetTrack Environment
-}
-
-type ChangeSpec struct {
-	Author    AuthorHandle
-	Artifacts []ArtifactID
-}
-
-type DryRunResponse struct {
-	Decision GateDecision
-}
-
-// ---------------------------------------------------------------------------
-// RPC 2: PromoteRelease (production promotion workflow)
-// ---------------------------------------------------------------------------
-
-type PromoteRequest struct {
-	Release     ReleaseEnvelope
-	Destination TargetDestination
-}
-
-type ReleaseEnvelope struct {
-	Metadata ReleaseMeta
-	Bundle   ArtifactBundle
-}
-
-type ReleaseMeta struct {
-	Initiator AuthorHandle
-	TicketID  TicketID
-}
-
-type ArtifactBundle struct {
-	Refs []ArtifactID
-}
-
-type TargetDestination struct {
-	Env Environment
-}
-
-type PromoteResponse struct {
-	Decision GateDecision
-	Receipt  *PromotionReceipt
-}
-
-// ---------------------------------------------------------------------------
-// RPC 3: CommitPromote (CI webhook / git-tag promotion — no Author field!)
-// ---------------------------------------------------------------------------
-
-type CommitPromoteRequest struct {
-	CommitSHA CommitSHA
-	Artifacts []ArtifactID
-	Env       Environment
-	TicketID  TicketID
 }

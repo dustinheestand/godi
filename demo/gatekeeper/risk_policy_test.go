@@ -18,6 +18,7 @@ import (
 	"github.com/dustinheestand/godi/demo/collab/ledger/ledgertest"
 	"github.com/dustinheestand/godi/demo/collab/registry/registrytest"
 	"github.com/dustinheestand/godi/demo/domain"
+	"github.com/dustinheestand/godi/demo/wire"
 )
 
 type riskPolicyController struct {
@@ -166,34 +167,31 @@ func TestAuthorRiskPolicy_integrationSharesSingleflightRiskScoreWithAuthorTrust(
 	rec := scope.NewRecorder()
 	ctx := scope.WithTracer(auth.WithCaller(t.Context(), caller), rec)
 
-	got, err := dryRun.Handle(ctx, domain.DryRunRequest{
-		Change:      domain.ChangeSpec{Author: "bob", Artifacts: artifacts},
-		TargetTrack: domain.EnvProd,
+	got, err := dryRun.Handle(ctx, wire.InboundRequest{
+		Body: []byte(`{"change":{"author":"bob","artifacts":["api@v1","worker@v1","web@v1"]},"target_track":"prod"}`),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := domain.DryRunResponse{
-		Decision: domain.GateDecision{
-			Allowed:        false,
-			TargetEnv:      domain.EnvProd,
-			Initiator:      "bob",
-			InitiatorTrust: domain.TrustStandard,
-			RequestedBy:    caller,
-			Assessments: []domain.ArtifactAssessment{
-				{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: false},
-				{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: false},
-				{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: false},
-			},
-			BlockingReasons: []string{
-				"api@v1 [author-risk]: author risk score 75 meets or exceeds prod limit 50",
-				"worker@v1 [author-risk]: author risk score 75 meets or exceeds prod limit 50",
-				"web@v1 [author-risk]: author risk score 75 meets or exceeds prod limit 50",
-			},
+	want := domain.GateDecision{
+		Allowed:        false,
+		TargetEnv:      domain.EnvProd,
+		Initiator:      "bob",
+		InitiatorTrust: domain.TrustStandard,
+		RequestedBy:    caller,
+		Assessments: []domain.ArtifactAssessment{
+			{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: false},
+			{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: false},
+			{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: false},
+		},
+		BlockingReasons: []string{
+			"api@v1 [author-risk]: author risk score 75 meets or exceeds prod limit 50",
+			"worker@v1 [author-risk]: author risk score 75 meets or exceeds prod limit 50",
+			"web@v1 [author-risk]: author risk score 75 meets or exceeds prod limit 50",
 		},
 	}
 	if diff := cmp.Diff(want, got, ignoreVerdicts); diff != "" {
-		t.Fatalf("DryRunResponse mismatch (-want +got):\n%s", diff)
+		t.Fatalf("GateDecision mismatch (-want +got):\n%s", diff)
 	}
 
 	var found bool

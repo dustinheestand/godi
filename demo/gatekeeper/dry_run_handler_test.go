@@ -7,8 +7,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"go.uber.org/fx"
 
-	"github.com/dustinheestand/godi/fakesource"
 	"github.com/dustinheestand/godi/demo/domain"
+	"github.com/dustinheestand/godi/demo/wire"
+	"github.com/dustinheestand/godi/fakesource"
 )
 
 type dryRunHandlerController struct {
@@ -26,39 +27,29 @@ func setUpDryRunHandler(t *testing.T) (*DryRunHandler, *dryRunHandlerController)
 }
 
 func TestDryRunHandler_returnsDecision(t *testing.T) {
-	req := domain.DryRunRequest{}
+	req := wire.InboundRequest{Body: []byte(`{"opaque":true}`)}
 	sut, ctrl := setUpDryRunHandler(t)
+	want := domain.GateDecision{
+		Allowed:        true,
+		TargetEnv:      domain.EnvProd,
+		Initiator:      "alice",
+		InitiatorTrust: domain.TrustMaintainer,
+	}
 	ctrl.decisions = []fakesource.Entry[GateScope, domain.GateDecision]{
-		{
-			Scope: DryRunScope{Req: req},
-			Value: domain.GateDecision{
-				Allowed:        true,
-				TargetEnv:      domain.EnvProd,
-				Initiator:      "alice",
-				InitiatorTrust: domain.TrustMaintainer,
-			},
-		},
+		{Scope: DryRunScope{Req: req}, Value: want},
 	}
 
 	got, err := sut.Handle(t.Context(), req)
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	want := domain.DryRunResponse{
-		Decision: domain.GateDecision{
-			Allowed:        true,
-			TargetEnv:      domain.EnvProd,
-			Initiator:      "alice",
-			InitiatorTrust: domain.TrustMaintainer,
-		},
-	}
 	if diff := cmp.Diff(want, got); diff != "" {
-		t.Fatalf("DryRunResponse mismatch (-want +got):\n%s", diff)
+		t.Fatalf("GateDecision mismatch (-want +got):\n%s", diff)
 	}
 }
 
 func TestDryRunHandler_propagatesDecisionError(t *testing.T) {
-	req := domain.DryRunRequest{}
+	req := wire.InboundRequest{}
 	sut, ctrl := setUpDryRunHandler(t)
 	boom := errors.New("decision failed")
 	ctrl.decisions = []fakesource.Entry[GateScope, domain.GateDecision]{

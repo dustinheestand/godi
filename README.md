@@ -24,10 +24,11 @@ Consider two RPCs that both need a derived value `Corge`, where one input comes 
 
 Before long you are defining nominal `*Getter` interfaces everywhere and mocking their behavior in tests—even though your code only ever wanted a `Corge`, and your tests only want to say *"assuming I have this `Corge`, what are my outputs?"*
 
-`godi` keeps data flowing **one way** along a typed DAG:
+`godi` keeps data flowing **one way** along a typed DAG, treating **inbound requests as untrusted I/O on the same footing as outbound lookups**:
 
-- **Derived data** is modeled as `source.Source[S, T]` (`func(context.Context, S) (T, error)`) over an explicit scope token `S`.
-- **Memoization** uses singleflight semantics stored per scope type on `context.Context` (`scope.Enter`, `scope.Scoped`).
+- **Raw wire inputs at the boundary:** Concrete request scopes wrap raw wire requests directly (e.g., an immutable HTTP request snapshot with unparsed JSON bytes, path params, and headers—not a pre-mapped domain request struct). Parsing, validation, and async resolution all happen lazily inside memoized boundary `source.Source[S, T]` nodes returning `(T, error)`.
+- **Derived data** is modeled as `source.Source[S, T]` (`func(context.Context, S) (T, error)`) over an explicit scope token `S`. Downstream modules never see wire formats and cannot distinguish an inbound validation failure from an outbound lookup failure.
+- **Memoization** uses singleflight semantics stored per scope type on `context.Context` (`scope.Enter`, `scope.Scoped`)—so decoding a JSON body once and fetching a remote record once share the exact same mechanism.
 - **Stateful collaborators** remain real objects with deliberate behavioral APIs—never mocked, and configured for tests via a dedicated `(*Thing, *Controller)` test package.
 
 ---
@@ -103,29 +104,30 @@ trust, err := h.trust(ctx, s)
 
 ### Sharing derived data across multiple RPCs (Polymorphic Scope Interfaces)
 
-When multiple RPCs compute the same derived data from differently-shaped requests (`reqA.Foo.Baz` vs. `reqB.Bar.Quux.Grault`), define narrow **polymorphic scope interfaces** with accessor methods:
+Inbound requests across different RPCs are rarely uniform—one endpoint sends a strict JSON body (`POST /v1/dry-run`), another splits inputs across a URL path parameter, HTTP headers, and optional JSON (`POST /v1/releases/{ticket_id}/promote`), and a third delivers an ugly third-party webhook payload (`POST /webhooks/git-tag`).
+
+Rather than eagerly mapping wire payloads into a unified domain request struct before entering the graph, define narrow **polymorphic scope marker interfaces** and wrap each endpoint's raw wire request directly in its concrete scope:
 
 ```go
 // Narrow scope: authorProfileModule and authorTrustModule depend ONLY on AuthorScope.
 type AuthorScope interface {
 	source.Scope
-	AuthorHandle() AuthorHandle
+	IsAuthorScope()
 }
 
-// Composed scope: embeds AuthorScope and adds gatekeeper-specific inputs.
+// Composed scope: embeds AuthorScope for gatekeeper evaluation.
 type GateScope interface {
 	AuthorScope
-	ArtifactIDs() []ArtifactID
-	Environment() Environment
+	IsGateScope()
 }
 ```
 
-Each RPC wraps its request in a concrete scope struct (`DryRunScope`, `PromoteScope`) that implements `GateScope`'s methods. Only the boundary `Source` providers call methods on `AuthorScope`/`GateScope`—every downstream module still consumes `source.Source[AuthorScope, ...]`, so:
+Each RPC wraps its raw inbound wire snapshot in a concrete scope struct (`DryRunScope`, `PromoteScope`, `CommitPromoteScope`) and registers memoized, fallible boundary `Source` providers into `fxscope.DispatchOnly` tables via `fxscope.ProvideCase` (or uses `fxscope.Dispatch` when simple scopes have infallible synchronous accessors). Because `AuthorScope` and `GateScope` expose no data getters, downstream modules are forced at compile time to consume typed `source.Source[AuthorScope, ...]` / `source.Source[GateScope, ...]` values:
 
 - The entire shared data graph is wired **once** in `fx` (no generics, no `fx.Private`, no type assertions).
-- **Concrete-type cache sharing:** `scope.Enter(ctx, PromoteScope{Req: req})` attaches a single cache keyed by concrete type `PromoteScope`. Every source defined over `AuthorScope`, `GateScope`, or `PromoteScope` automatically shares that cache—no `EnterGateScope` chains needed.
-- **Lazy async boundary derivation (`fxscope.Dispatch` / `fxscope.ProvideCase`):** When an RPC doesn't carry an input synchronously (e.g. it only has a `CommitSHA` and must run an async tree of modules to derive `AuthorHandle`), declare the boundary once with `fxscope.Dispatch[AuthorScope](SyncAuthorScope.AuthorHandle)` and register async concrete scopes with `fxscope.ProvideCase[AuthorScope](authorByEmailModule.produce)`—sync scopes hit the fallback with zero adapter wiring, and async scopes never evaluate eagerly.
-- Adding a new RPC scope requires **zero rewiring**, plugins are plain `fx.Option` values, and top-level `fx.Replace(source.Const[AuthorScope](...))` works flatly in tests.
+- **Concrete-type cache sharing:** `scope.Enter(ctx, PromoteScope{Req: rawReq})` attaches a single cache keyed by concrete type `PromoteScope`. Every source defined over `AuthorScope`, `GateScope`, or `PromoteScope`—including singleflight JSON body decoding—automatically shares that cache.
+- **Inbound parsing = outbound I/O (`fxscope.DispatchOnly` / `fxscope.ProvideCase`):** Decoding JSON once (`commitPromotePayload`), validating a webhook tag ref (`refs/tags/<env>/<tag>`), falling back to an async ticket-routing lookup when `destination.env` is omitted, or resolving `CommitSHA -> CommitRecord -> AuthorEmail -> AuthorHandle` are all lazy, memoized `(T, error)` nodes—none of them run eagerly if unused or overridden.
+- Adding a new RPC scope requires **zero rewiring** of downstream modules, plugins are plain `fx.Option` values, and top-level `fx.Replace(source.Const[AuthorScope](...))` works flatly in tests.
 
 ### Nested scopes, `source.Group`, and `scope.Map`
 
@@ -237,15 +239,16 @@ func TestAuthorTrust(t *testing.T) {
 
 ## Sample App (`demo/`)
 
-A complete Release Gatekeeper reference service lives in [`demo/`](demo/README.md) as a nested Go module (`github.com/dustinheestand/godi/demo`), keeping demo-only dependencies out of the root `go.mod`:
+A complete HTTP+JSON Release Gatekeeper reference service lives in [`demo/`](demo/README.md) as a nested Go module (`github.com/dustinheestand/godi/demo`), keeping demo-only dependencies out of the root `go.mod`:
 
-- **[`demo/README.md`](demo/README.md)** — architecture overview, package layout, and CLI demo (`DryRunEvaluate`, `PromoteRelease`, `CommitPromote`).
-- **[`demo/EVOLUTION.md`](demo/EVOLUTION.md)** — commit-by-commit walkthrough of adding plugins, splitting nodes, and converting sync fields to lazy async lookups.
+- **[`demo/README.md`](demo/README.md)** — three real `net/http` + JSON endpoints (`POST /v1/dry-run`, `POST /v1/releases/{ticket_id}/promote`, `POST /webhooks/git-tag`), package layout, and CLI walkthrough.
+- **[`demo/EVOLUTION.md`](demo/EVOLUTION.md)** — commit-by-commit walkthrough of adding plugins, splitting nodes, converting sync fields to lazy async lookups, and replacing bare Go request structs with real HTTP+JSON inbound I/O without touching downstream business logic.
 - **[`demo/TESTING.md`](demo/TESTING.md)** — `fx`-wired unit testing philosophy, opaque `scopeToken` doubles, and `fakesource` patterns.
 
 ```bash
 cd demo
-go run ./cmd/demo
+go run .              # start the Release Gatekeeper HTTP server on 127.0.0.1:8080
+go run ./cmd/client   # (in another terminal) send sample HTTP+JSON requests to it
 go test -v -race -cover ./...
 ```
 

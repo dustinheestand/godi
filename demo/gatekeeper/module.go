@@ -6,8 +6,8 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/demo/domain"
+	"github.com/dustinheestand/godi/scope"
 )
 
 // artifactPoliciesGroupTag keeps the fx MultiBinder group tag confined to one
@@ -52,11 +52,14 @@ func DefaultPolicyPlugins() fx.Option {
 	)
 }
 
-// ServiceModule wires the entire data graph ONCE, plus all three RPC handlers
-// (DryRunEvaluate, PromoteRelease, and CommitPromote).
+// ServiceModule wires the entire data graph ONCE, plus all three HTTP+JSON
+// RPC boundaries, handlers, and the net/http router.
 func ServiceModule() fx.Option {
 	return fx.Options(
 		boundaryInputsModule(),
+		dryRunBoundaryModule(),
+		promoteBoundaryModule(),
+		commitPromoteBoundaryModule(),
 		provideAuthorProfile(),
 		provideAuthorRiskScore(),
 		provideAuthorTrust(),
@@ -71,6 +74,7 @@ func ServiceModule() fx.Option {
 		provideDryRunHandler(),
 		providePromoteHandler(),
 		provideCommitPromoteHandler(),
+		provideHTTPHandler(),
 		DefaultPolicyPlugins(),
 	)
 }

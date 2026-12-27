@@ -7,8 +7,8 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/dustinheestand/godi/source"
 	"github.com/dustinheestand/godi/demo/domain"
+	"github.com/dustinheestand/godi/source"
 )
 
 // ignoreVerdicts decouples full-graph integration assertions from the exact list
@@ -16,31 +16,21 @@ import (
 // GateDecision, BlockingReasons, PromotionReceipt, and ArtifactAssessment.
 var ignoreVerdicts = cmpopts.IgnoreFields(domain.ArtifactAssessment{}, "Verdicts")
 
-// Test scope doubles whose accessor methods PANIC if called directly.
-// Passing these to unit tests proves downstream modules read only through
-// injected source.Sources and treat scopes strictly as opaque tokens.
+// Opaque zero-sized test scope doubles used in downstream unit tests.
+// Because AuthorScope and GateScope are marker interfaces with no getter
+// methods, downstream modules are structurally forced to read only through
+// injected source.Source dependencies.
 
 type opaqueAuthorScope struct{}
 
 func (opaqueAuthorScope) ThisIsAScope()  {}
 func (opaqueAuthorScope) IsAuthorScope() {}
-func (opaqueAuthorScope) AuthorHandle() domain.AuthorHandle {
-	panic("downstream module bypassed source.Source and called AuthorHandle() directly")
-}
 
 type opaqueGateScope struct{}
 
 func (opaqueGateScope) ThisIsAScope()  {}
 func (opaqueGateScope) IsAuthorScope() {}
-func (opaqueGateScope) AuthorHandle() domain.AuthorHandle {
-	panic("downstream module bypassed source.Source and called AuthorHandle() directly")
-}
-func (opaqueGateScope) ArtifactIDs() []domain.ArtifactID {
-	panic("downstream module bypassed source.Source and called ArtifactIDs() directly")
-}
-func (opaqueGateScope) Environment() domain.Environment {
-	panic("downstream module bypassed source.Source and called Environment() directly")
-}
+func (opaqueGateScope) IsGateScope()   {}
 
 // buildWithFx exercises the real fx dependency-injection machinery to construct
 // a module's provided Source or handler under test.

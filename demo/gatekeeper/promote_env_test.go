@@ -19,6 +19,7 @@ import (
 	"github.com/dustinheestand/godi/demo/collab/registry"
 	"github.com/dustinheestand/godi/demo/collab/registry/registrytest"
 	"github.com/dustinheestand/godi/demo/domain"
+	"github.com/dustinheestand/godi/demo/wire"
 )
 
 type promoteEnvController struct {
@@ -171,12 +172,9 @@ func TestPromoteEnv_integrationAsyncTicketRoutingAndSingleflight(t *testing.T) {
 	caller := domain.Caller{Subject: "release-bot", Team: "releng"}
 	ctx := auth.WithCaller(t.Context(), caller)
 
-	routedGot, err := promote.Handle(ctx, domain.PromoteRequest{
-		Release: domain.ReleaseEnvelope{
-			Metadata: domain.ReleaseMeta{Initiator: "alice", TicketID: "REL-ROUTE-1"},
-			Bundle:   domain.ArtifactBundle{Refs: artifacts},
-		},
-		Destination: domain.TargetDestination{Env: ""},
+	routedGot, err := promote.Handle(ctx, wire.InboundRequest{
+		Body: []byte(`{"release":{"initiator":"alice","bundle":{"refs":["api@v1","worker@v1","web@v1"]}}}`),
+		Path: map[string]string{PathParamTicketID: "REL-ROUTE-1"},
 	})
 	if err != nil {
 		t.Fatalf("routed Promote.Handle: %v", err)
@@ -191,7 +189,7 @@ func TestPromoteEnv_integrationAsyncTicketRoutingAndSingleflight(t *testing.T) {
 		RecordedAt:    baseTime,
 		LedgerVersion: 1,
 	}
-	wantRouted := domain.PromoteResponse{
+	wantRouted := PromoteResult{
 		Decision: domain.GateDecision{
 			Allowed:        true,
 			TargetEnv:      domain.EnvProd,
@@ -207,18 +205,15 @@ func TestPromoteEnv_integrationAsyncTicketRoutingAndSingleflight(t *testing.T) {
 		Receipt: &wantRoutedReceipt,
 	}
 	if diff := cmp.Diff(wantRouted, routedGot, ignoreVerdicts); diff != "" {
-		t.Fatalf("routed PromoteResponse mismatch (-want +got):\n%s", diff)
+		t.Fatalf("routed PromoteResult mismatch (-want +got):\n%s", diff)
 	}
 	if got := regCtrl.TicketRouteLookupCount("REL-ROUTE-1"); got != 1 {
 		t.Fatalf("expected 1 singleflight ticket-route lookup across all plugins, got %d", got)
 	}
 
-	explicitGot, err := promote.Handle(ctx, domain.PromoteRequest{
-		Release: domain.ReleaseEnvelope{
-			Metadata: domain.ReleaseMeta{Initiator: "alice", TicketID: "REL-EXPLICIT"},
-			Bundle:   domain.ArtifactBundle{Refs: []domain.ArtifactID{"api@v1"}},
-		},
-		Destination: domain.TargetDestination{Env: domain.EnvStaging},
+	explicitGot, err := promote.Handle(ctx, wire.InboundRequest{
+		Body: []byte(`{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"staging"}}`),
+		Path: map[string]string{PathParamTicketID: "REL-EXPLICIT"},
 	})
 	if err != nil {
 		t.Fatalf("explicit Promote.Handle: %v", err)
@@ -233,7 +228,7 @@ func TestPromoteEnv_integrationAsyncTicketRoutingAndSingleflight(t *testing.T) {
 		RecordedAt:    baseTime,
 		LedgerVersion: 2,
 	}
-	wantExplicit := domain.PromoteResponse{
+	wantExplicit := PromoteResult{
 		Decision: domain.GateDecision{
 			Allowed:        true,
 			TargetEnv:      domain.EnvStaging,
@@ -247,7 +242,7 @@ func TestPromoteEnv_integrationAsyncTicketRoutingAndSingleflight(t *testing.T) {
 		Receipt: &wantExplicitReceipt,
 	}
 	if diff := cmp.Diff(wantExplicit, explicitGot, ignoreVerdicts); diff != "" {
-		t.Fatalf("explicit PromoteResponse mismatch (-want +got):\n%s", diff)
+		t.Fatalf("explicit PromoteResult mismatch (-want +got):\n%s", diff)
 	}
 	if got := regCtrl.TicketRouteLookupCount("REL-EXPLICIT"); got != 0 {
 		t.Fatalf("expected 0 ticket-route lookups when Destination.Env is set, got %d", got)

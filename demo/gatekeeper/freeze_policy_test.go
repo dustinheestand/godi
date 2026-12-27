@@ -18,6 +18,7 @@ import (
 	"github.com/dustinheestand/godi/demo/collab/ledger/ledgertest"
 	"github.com/dustinheestand/godi/demo/collab/registry/registrytest"
 	"github.com/dustinheestand/godi/demo/domain"
+	"github.com/dustinheestand/godi/demo/wire"
 )
 
 type freezePolicyController struct {
@@ -320,12 +321,9 @@ func TestFreezeWindowPolicy_integrationBlocksProdPromotion(t *testing.T) {
 	})
 	regCtrl.SeedVulnReport("sha256:aaa", domain.VulnReport{ArtifactID: "api@v2"})
 
-	req := domain.PromoteRequest{
-		Release: domain.ReleaseEnvelope{
-			Metadata: domain.ReleaseMeta{Initiator: "alice", TicketID: "REL-701"},
-			Bundle:   domain.ArtifactBundle{Refs: []domain.ArtifactID{"api@v2"}},
-		},
-		Destination: domain.TargetDestination{Env: domain.EnvProd},
+	req := wire.InboundRequest{
+		Body: []byte(`{"release":{"initiator":"alice","bundle":{"refs":["api@v2"]}},"destination":{"env":"prod"}}`),
+		Path: map[string]string{PathParamTicketID: "REL-701"},
 	}
 
 	platformCaller := domain.Caller{Subject: "ci-bot", Team: "platform"}
@@ -333,7 +331,7 @@ func TestFreezeWindowPolicy_integrationBlocksProdPromotion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantBlocked := domain.PromoteResponse{
+	wantBlocked := PromoteResult{
 		Decision: domain.GateDecision{
 			Allowed:        false,
 			TargetEnv:      domain.EnvProd,
@@ -349,7 +347,7 @@ func TestFreezeWindowPolicy_integrationBlocksProdPromotion(t *testing.T) {
 		},
 	}
 	if diff := cmp.Diff(wantBlocked, blockedGot, ignoreVerdicts); diff != "" {
-		t.Fatalf("blocked PromoteResponse mismatch (-want +got):\n%s", diff)
+		t.Fatalf("blocked PromoteResult mismatch (-want +got):\n%s", diff)
 	}
 	if ledCtrl.CommitCount() != 0 {
 		t.Fatalf("expected 0 ledger commits on blocked promotion, got %d", ledCtrl.CommitCount())
@@ -370,7 +368,7 @@ func TestFreezeWindowPolicy_integrationBlocksProdPromotion(t *testing.T) {
 		RecordedAt:    baseTime,
 		LedgerVersion: 1,
 	}
-	wantAllowed := domain.PromoteResponse{
+	wantAllowed := PromoteResult{
 		Decision: domain.GateDecision{
 			Allowed:        true,
 			TargetEnv:      domain.EnvProd,
@@ -384,7 +382,7 @@ func TestFreezeWindowPolicy_integrationBlocksProdPromotion(t *testing.T) {
 		Receipt: &wantReceipt,
 	}
 	if diff := cmp.Diff(wantAllowed, okGot, ignoreVerdicts); diff != "" {
-		t.Fatalf("allowed PromoteResponse mismatch (-want +got):\n%s", diff)
+		t.Fatalf("allowed PromoteResult mismatch (-want +got):\n%s", diff)
 	}
 	if diff := cmp.Diff([]domain.PromotionReceipt{wantReceipt}, ledCtrl.RecordedPromotions()); diff != "" {
 		t.Fatalf("RecordedPromotions mismatch (-want +got):\n%s", diff)

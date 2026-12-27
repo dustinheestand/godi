@@ -2,25 +2,31 @@ package gatekeeper
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/dustinheestand/godi/scope"
-	"github.com/dustinheestand/godi/source"
 	"github.com/dustinheestand/godi/demo/collab/auth"
 	"github.com/dustinheestand/godi/demo/collab/clock"
 	"github.com/dustinheestand/godi/demo/collab/clock/clocktest"
-	"github.com/dustinheestand/godi/demo/collab/ledger"
 	"github.com/dustinheestand/godi/demo/collab/ledger/ledgertest"
 	"github.com/dustinheestand/godi/demo/collab/registry/registrytest"
 	"github.com/dustinheestand/godi/demo/domain"
+	"github.com/dustinheestand/godi/demo/wire"
+	"github.com/dustinheestand/godi/fxscope"
+	"github.com/dustinheestand/godi/scope"
+	"github.com/dustinheestand/godi/source"
 )
+
+var ignoreVerdictsJSON = cmpopts.IgnoreFields(wire.ArtifactAssessmentJSON{}, "Verdicts")
 
 type noSnapshotPluginModule struct {
 	fx.In
@@ -46,13 +52,24 @@ func customNoSnapshotPlugin() fx.Option {
 	return ProvideArtifactPolicy(noSnapshotPluginModule.produce, scope.WithName("plugin.no-snapshots"))
 }
 
+func doJSONRequest(t *testing.T, h http.Handler, path, body string, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
 func TestIntegration_FlatFxReplaceAndMultiInstancePlugins(t *testing.T) {
 	baseTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	reg, regCtrl := registrytest.New(t)
 	led, ledCtrl := ledgertest.New(t)
 	clk, _ := clocktest.New(t, baseTime)
 
-	var promote *PromoteHandler
+	var handler http.Handler
 	app := fxtest.New(t,
 		fx.NopLogger,
 		fx.Supply(reg, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
@@ -61,7 +78,7 @@ func TestIntegration_FlatFxReplaceAndMultiInstancePlugins(t *testing.T) {
 		ServiceModule(),
 		customNoSnapshotPlugin(),
 		fx.Replace(source.Const[AuthorScope](domain.AuthorRiskScore(0))),
-		fx.Populate(&promote),
+		fx.Populate(&handler),
 	)
 	app.RequireStart()
 	defer app.RequireStop()
@@ -75,19 +92,24 @@ func TestIntegration_FlatFxReplaceAndMultiInstancePlugins(t *testing.T) {
 	})
 	regCtrl.SeedVulnReport("sha256:aaa", domain.VulnReport{ArtifactID: "api@v2", High: 1})
 
-	caller := domain.Caller{Subject: "release-bot", Team: "releng", IsBot: true}
-	ctx := auth.WithCaller(t.Context(), caller)
-
-	got, err := promote.Handle(ctx, domain.PromoteRequest{
-		Release: domain.ReleaseEnvelope{
-			Metadata: domain.ReleaseMeta{Initiator: "alice", TicketID: "REL-501"},
-			Bundle:   domain.ArtifactBundle{Refs: []domain.ArtifactID{"api@v2"}},
-		},
-		Destination: domain.TargetDestination{Env: domain.EnvProd},
-	})
-	if err != nil {
-		t.Fatalf("Promote.Handle: %v", err)
+	headers := map[string]string{
+		auth.HeaderCallerSubject: "release-bot",
+		auth.HeaderCallerTeam:    "releng",
+		auth.HeaderCallerBot:     "true",
 	}
+
+	rec := doJSONRequest(t, handler, "/v1/releases/REL-501/promote",
+		`{"release":{"initiator":"alice","bundle":{"refs":["api@v2"]}},"destination":{"env":"prod"}}`,
+		headers,
+	)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got wire.PromoteResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	caller := domain.Caller{Subject: "release-bot", Team: "releng", IsBot: true}
 	wantReceipt := domain.PromotionReceipt{
 		PromotionID:   "promo-0001",
 		Env:           domain.EnvProd,
@@ -98,20 +120,17 @@ func TestIntegration_FlatFxReplaceAndMultiInstancePlugins(t *testing.T) {
 		RecordedAt:    baseTime,
 		LedgerVersion: 1,
 	}
-	want := domain.PromoteResponse{
-		Decision: domain.GateDecision{
-			Allowed:        true,
-			TargetEnv:      domain.EnvProd,
-			Initiator:      "alice",
-			InitiatorTrust: domain.TrustMaintainer,
-			RequestedBy:    caller,
-			Assessments: []domain.ArtifactAssessment{
-				{ArtifactID: "api@v2", Digest: "sha256:aaa", Allowed: true},
-			},
+	want := wire.NewPromoteResponse(domain.GateDecision{
+		Allowed:        true,
+		TargetEnv:      domain.EnvProd,
+		Initiator:      "alice",
+		InitiatorTrust: domain.TrustMaintainer,
+		RequestedBy:    caller,
+		Assessments: []domain.ArtifactAssessment{
+			{ArtifactID: "api@v2", Digest: "sha256:aaa", Allowed: true},
 		},
-		Receipt: &wantReceipt,
-	}
-	if diff := cmp.Diff(want, got, ignoreVerdicts); diff != "" {
+	}, &wantReceipt)
+	if diff := cmp.Diff(want, got, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
 	}
 	if regCtrl.AuthorLookupCount("alice") != 0 {
@@ -131,33 +150,32 @@ func TestIntegration_FlatFxReplaceAndMultiInstancePlugins(t *testing.T) {
 	})
 	regCtrl.SeedVulnReport("sha256:wip", domain.VulnReport{ArtifactID: "api@v3-dev"})
 
-	gotWip, err := promote.Handle(ctx, domain.PromoteRequest{
-		Release: domain.ReleaseEnvelope{
-			Metadata: domain.ReleaseMeta{Initiator: "alice", TicketID: "REL-502"},
-			Bundle:   domain.ArtifactBundle{Refs: []domain.ArtifactID{"api@v3-dev"}},
-		},
-		Destination: domain.TargetDestination{Env: domain.EnvProd},
-	})
-	if err != nil {
-		t.Fatal(err)
+	wipRec := doJSONRequest(t, handler, "/v1/releases/REL-502/promote",
+		`{"release":{"initiator":"alice","bundle":{"refs":["api@v3-dev"]}},"destination":{"env":"prod"}}`,
+		headers,
+	)
+	if wipRec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", wipRec.Code, wipRec.Body.String())
 	}
-	wantWip := domain.PromoteResponse{
-		Decision: domain.GateDecision{
-			Allowed:        false,
-			TargetEnv:      domain.EnvProd,
-			Initiator:      "alice",
-			InitiatorTrust: domain.TrustMaintainer,
-			RequestedBy:    caller,
-			Assessments: []domain.ArtifactAssessment{
-				{ArtifactID: "api@v3-dev", Digest: "sha256:wip", Allowed: false},
-			},
-			BlockingReasons: []string{
-				"api@v3-dev [no-dev-artifacts]: dev-tagged artifacts cannot be promoted",
-				"api@v3-dev [no-wip-commits]: artifacts built from WIP commits cannot be promoted",
-			},
-		},
+	var gotWip wire.PromoteResponse
+	if err := json.Unmarshal(wipRec.Body.Bytes(), &gotWip); err != nil {
+		t.Fatalf("unmarshal: %v", err)
 	}
-	if diff := cmp.Diff(wantWip, gotWip, ignoreVerdicts); diff != "" {
+	wantWip := wire.NewPromoteResponse(domain.GateDecision{
+		Allowed:        false,
+		TargetEnv:      domain.EnvProd,
+		Initiator:      "alice",
+		InitiatorTrust: domain.TrustMaintainer,
+		RequestedBy:    caller,
+		Assessments: []domain.ArtifactAssessment{
+			{ArtifactID: "api@v3-dev", Digest: "sha256:wip", Allowed: false},
+		},
+		BlockingReasons: []string{
+			"api@v3-dev [no-dev-artifacts]: dev-tagged artifacts cannot be promoted",
+			"api@v3-dev [no-wip-commits]: artifacts built from WIP commits cannot be promoted",
+		},
+	}, nil)
+	if diff := cmp.Diff(wantWip, gotWip, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("blocked PromoteResponse mismatch (-want +got):\n%s", diff)
 	}
 }
@@ -169,14 +187,14 @@ func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(t *testing.T) {
 	clk, _ := clocktest.New(t, baseTime)
 	regCtrl.SetLookupDelay(8 * time.Millisecond)
 
-	var commitPromote *CommitPromoteHandler
+	var handler http.Handler
 	app := fxtest.New(t,
 		fx.NopLogger,
 		fx.Supply(reg, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
 		auth.Module(),
 		clock.Module(),
 		ServiceModule(),
-		fx.Populate(&commitPromote),
+		fx.Populate(&handler),
 	)
 	app.RequireStart()
 	defer app.RequireStop()
@@ -198,16 +216,21 @@ func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(t *testing.T) {
 	}
 
 	caller := domain.Caller{Subject: "git-webhook", Team: "ci", IsBot: true}
-	ctx := auth.WithCaller(t.Context(), caller)
-
-	got, err := commitPromote.Handle(ctx, domain.CommitPromoteRequest{
-		CommitSHA: "cafe123",
-		Artifacts: artifacts,
-		Env:       domain.EnvProd,
-		TicketID:  "CI-77",
-	})
-	if err != nil {
-		t.Fatalf("CommitPromote.Handle: %v", err)
+	rec := doJSONRequest(t, handler, "/webhooks/git-tag",
+		`{"ref":"refs/tags/prod/v1.0.0","head_commit":{"id":"cafe123"},"artifacts":["api@v1","worker@v1","web@v1"],"repository":"acme/payments"}`,
+		map[string]string{
+			auth.HeaderCallerSubject: "git-webhook",
+			auth.HeaderCallerTeam:    "ci",
+			auth.HeaderCallerBot:     "true",
+			HeaderWebhookDelivery:    "CI-77",
+		},
+	)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got wire.PromoteResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
 	}
 	wantReceipt := domain.PromotionReceipt{
 		PromotionID:   "promo-0001",
@@ -219,22 +242,19 @@ func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(t *testing.T) {
 		RecordedAt:    baseTime,
 		LedgerVersion: 1,
 	}
-	want := domain.PromoteResponse{
-		Decision: domain.GateDecision{
-			Allowed:        true,
-			TargetEnv:      domain.EnvProd,
-			Initiator:      "alice",
-			InitiatorTrust: domain.TrustMaintainer,
-			RequestedBy:    caller,
-			Assessments: []domain.ArtifactAssessment{
-				{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
-				{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: true},
-				{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: true},
-			},
+	want := wire.NewPromoteResponse(domain.GateDecision{
+		Allowed:        true,
+		TargetEnv:      domain.EnvProd,
+		Initiator:      "alice",
+		InitiatorTrust: domain.TrustMaintainer,
+		RequestedBy:    caller,
+		Assessments: []domain.ArtifactAssessment{
+			{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
+			{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: true},
+			{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: true},
 		},
-		Receipt: &wantReceipt,
-	}
-	if diff := cmp.Diff(want, got, ignoreVerdicts); diff != "" {
+	}, &wantReceipt)
+	if diff := cmp.Diff(want, got, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
 	}
 	if regCtrl.CommitLookupCount("cafe123") != 1 {
@@ -257,7 +277,7 @@ func TestIntegration_CommitPromoteAsyncTreeIsLazy(t *testing.T) {
 	led, _ := ledgertest.New(t)
 	clk, _ := clocktest.New(t, baseTime)
 
-	var commitPromote *CommitPromoteHandler
+	var handler http.Handler
 	app := fxtest.New(t,
 		fx.NopLogger,
 		fx.Supply(reg, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
@@ -265,7 +285,7 @@ func TestIntegration_CommitPromoteAsyncTreeIsLazy(t *testing.T) {
 		clock.Module(),
 		ServiceModule(),
 		fx.Replace(source.Const[AuthorScope](domain.AuthorHandle("alice"))),
-		fx.Populate(&commitPromote),
+		fx.Populate(&handler),
 	)
 	app.RequireStart()
 	defer app.RequireStop()
@@ -280,46 +300,48 @@ func TestIntegration_CommitPromoteAsyncTreeIsLazy(t *testing.T) {
 	})
 	regCtrl.SeedVulnReport("sha256:api@v1", domain.VulnReport{ArtifactID: "api@v1"})
 
+	// Notice head_commit is missing entirely from the webhook JSON—because
+	// AuthorHandle is overridden at AuthorScope, neither commitPromoteSHA nor
+	// commitRecord ever runs.
+	rec := doJSONRequest(t, handler, "/webhooks/git-tag",
+		`{"ref":"refs/tags/prod/v1.0.0","artifacts":["api@v1"]}`,
+		map[string]string{
+			auth.HeaderCallerSubject: "git-webhook",
+			auth.HeaderCallerTeam:    "ci",
+			auth.HeaderCallerBot:     "true",
+			HeaderWebhookDelivery:    "CI-78",
+		},
+	)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got wire.PromoteResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
 	caller := domain.Caller{Subject: "git-webhook", Team: "ci", IsBot: true}
-	ctx := auth.WithCaller(t.Context(), caller)
-
-	got, err := commitPromote.Handle(ctx, domain.CommitPromoteRequest{
-		CommitSHA: "missing-commit-never-queried",
-		Artifacts: []domain.ArtifactID{"api@v1"},
-		Env:       domain.EnvProd,
-		TicketID:  "CI-78",
-	})
-	if err != nil {
-		t.Fatalf("CommitPromote.Handle: %v", err)
+	wantReceipt := domain.PromotionReceipt{
+		PromotionID:   "promo-0001",
+		Env:           domain.EnvProd,
+		ArtifactIDs:   []domain.ArtifactID{"api@v1"},
+		PromotedBy:    "alice",
+		ApprovedBy:    caller,
+		TicketID:      "CI-78",
+		RecordedAt:    baseTime,
+		LedgerVersion: 1,
 	}
-	want := domain.PromoteResponse{
-		Decision: domain.GateDecision{
-			Allowed:        true,
-			TargetEnv:      domain.EnvProd,
-			Initiator:      "alice",
-			InitiatorTrust: domain.TrustMaintainer,
-			RequestedBy:    caller,
-			Assessments: []domain.ArtifactAssessment{
-				{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
-			},
+	want := wire.NewPromoteResponse(domain.GateDecision{
+		Allowed:        true,
+		TargetEnv:      domain.EnvProd,
+		Initiator:      "alice",
+		InitiatorTrust: domain.TrustMaintainer,
+		RequestedBy:    caller,
+		Assessments: []domain.ArtifactAssessment{
+			{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
 		},
-		Receipt: &domain.PromotionReceipt{
-			PromotionID:   "promo-0001",
-			Env:           domain.EnvProd,
-			ArtifactIDs:   []domain.ArtifactID{"api@v1"},
-			PromotedBy:    "alice",
-			ApprovedBy:    caller,
-			TicketID:      "CI-78",
-			RecordedAt:    baseTime,
-			LedgerVersion: 1,
-		},
-	}
-	if diff := cmp.Diff(want, got, ignoreVerdicts); diff != "" {
+	}, &wantReceipt)
+	if diff := cmp.Diff(want, got, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
-	}
-	if regCtrl.CommitLookupCount("missing-commit-never-queried") != 0 {
-		t.Fatalf("expected 0 commit lookups when AuthorHandle overridden, got %d",
-			regCtrl.CommitLookupCount("missing-commit-never-queried"))
 	}
 }
 
@@ -329,13 +351,29 @@ type rollbackScope struct {
 	env      domain.Environment
 }
 
-func (rollbackScope) ThisIsAScope()                       {}
-func (rollbackScope) IsAuthorScope()                      {}
-func (s rollbackScope) AuthorHandle() domain.AuthorHandle { return s.operator }
-func (s rollbackScope) ArtifactIDs() []domain.ArtifactID  { return []domain.ArtifactID{s.previous} }
-func (s rollbackScope) Environment() domain.Environment   { return s.env }
+func (rollbackScope) ThisIsAScope()  {}
+func (rollbackScope) IsAuthorScope() {}
+func (rollbackScope) IsGateScope()   {}
 
-func TestIntegration_MultipleRPCsAndZeroRewiringSyncRPC(t *testing.T) {
+type rollbackAuthorModule struct{ fx.In }
+
+func (rollbackAuthorModule) produce(_ context.Context, s rollbackScope) (domain.AuthorHandle, error) {
+	return s.operator, nil
+}
+
+type rollbackEnvModule struct{ fx.In }
+
+func (rollbackEnvModule) produce(_ context.Context, s rollbackScope) (domain.Environment, error) {
+	return s.env, nil
+}
+
+type rollbackArtifactsModule struct{ fx.In }
+
+func (rollbackArtifactsModule) produce(_ context.Context, s rollbackScope) ([]domain.ArtifactID, error) {
+	return []domain.ArtifactID{s.previous}, nil
+}
+
+func TestIntegration_MultipleRPCsAndZeroRewiringExtension(t *testing.T) {
 	baseTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	reg, regCtrl := registrytest.New(t)
 	led, ledCtrl := ledgertest.New(t)
@@ -343,8 +381,7 @@ func TestIntegration_MultipleRPCsAndZeroRewiringSyncRPC(t *testing.T) {
 	regCtrl.SetLookupDelay(8 * time.Millisecond)
 
 	var (
-		dryRun   *DryRunHandler
-		promote  *PromoteHandler
+		handler  http.Handler
 		decision source.Source[GateScope, domain.GateDecision]
 	)
 	app := fxtest.New(t,
@@ -353,7 +390,10 @@ func TestIntegration_MultipleRPCsAndZeroRewiringSyncRPC(t *testing.T) {
 		auth.Module(),
 		clock.Module(),
 		ServiceModule(),
-		fx.Populate(&dryRun, &promote, &decision),
+		fxscope.ProvideCase[AuthorScope](rollbackAuthorModule.produce),
+		fxscope.ProvideCase[GateScope](rollbackEnvModule.produce),
+		fxscope.ProvideCase[GateScope](rollbackArtifactsModule.produce),
+		fx.Populate(&handler, &decision),
 	)
 	app.RequireStart()
 	defer app.RequireStop()
@@ -373,7 +413,11 @@ func TestIntegration_MultipleRPCsAndZeroRewiringSyncRPC(t *testing.T) {
 	}
 
 	caller := domain.Caller{Subject: "ci-runner", Team: "platform", IsBot: true}
-	ctx := auth.WithCaller(t.Context(), caller)
+	headers := map[string]string{
+		auth.HeaderCallerSubject: "ci-runner",
+		auth.HeaderCallerTeam:    "platform",
+		auth.HeaderCallerBot:     "true",
+	}
 
 	wantFullDecision := domain.GateDecision{
 		Allowed:        true,
@@ -388,26 +432,31 @@ func TestIntegration_MultipleRPCsAndZeroRewiringSyncRPC(t *testing.T) {
 		},
 	}
 
-	dryGot, err := dryRun.Handle(ctx, domain.DryRunRequest{
-		Change:      domain.ChangeSpec{Author: "alice", Artifacts: artifacts},
-		TargetTrack: domain.EnvProd,
-	})
-	if err != nil {
-		t.Fatalf("DryRun: %v", err)
+	dryRec := doJSONRequest(t, handler, "/v1/dry-run",
+		`{"change":{"author":"alice","artifacts":["api@v1","worker@v1","web@v1"]},"target_track":"prod"}`,
+		headers,
+	)
+	if dryRec.Code != http.StatusOK {
+		t.Fatalf("dry-run status = %d, body = %s", dryRec.Code, dryRec.Body.String())
 	}
-	if diff := cmp.Diff(domain.DryRunResponse{Decision: wantFullDecision}, dryGot, ignoreVerdicts); diff != "" {
+	var dryGot wire.DryRunResponse
+	if err := json.Unmarshal(dryRec.Body.Bytes(), &dryGot); err != nil {
+		t.Fatalf("unmarshal dry-run: %v", err)
+	}
+	if diff := cmp.Diff(wire.NewDryRunResponse(wantFullDecision), dryGot, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("DryRunResponse mismatch (-want +got):\n%s", diff)
 	}
 
-	promGot, err := promote.Handle(ctx, domain.PromoteRequest{
-		Release: domain.ReleaseEnvelope{
-			Metadata: domain.ReleaseMeta{Initiator: "alice", TicketID: "REL-601"},
-			Bundle:   domain.ArtifactBundle{Refs: artifacts},
-		},
-		Destination: domain.TargetDestination{Env: domain.EnvProd},
-	})
-	if err != nil {
-		t.Fatalf("Promote: %v", err)
+	promRec := doJSONRequest(t, handler, "/v1/releases/REL-601/promote",
+		`{"release":{"initiator":"alice","bundle":{"refs":["api@v1","worker@v1","web@v1"]}},"destination":{"env":"prod"}}`,
+		headers,
+	)
+	if promRec.Code != http.StatusOK {
+		t.Fatalf("promote status = %d, body = %s", promRec.Code, promRec.Body.String())
+	}
+	var promGot wire.PromoteResponse
+	if err := json.Unmarshal(promRec.Body.Bytes(), &promGot); err != nil {
+		t.Fatalf("unmarshal promote: %v", err)
 	}
 	wantReceipt := domain.PromotionReceipt{
 		PromotionID:   "promo-0001",
@@ -419,7 +468,7 @@ func TestIntegration_MultipleRPCsAndZeroRewiringSyncRPC(t *testing.T) {
 		RecordedAt:    baseTime,
 		LedgerVersion: 1,
 	}
-	if diff := cmp.Diff(domain.PromoteResponse{Decision: wantFullDecision, Receipt: &wantReceipt}, promGot, ignoreVerdicts); diff != "" {
+	if diff := cmp.Diff(wire.NewPromoteResponse(wantFullDecision, &wantReceipt), promGot, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
 	}
 
@@ -428,7 +477,7 @@ func TestIntegration_MultipleRPCsAndZeroRewiringSyncRPC(t *testing.T) {
 		previous: "api@v1",
 		env:      domain.EnvProd,
 	}
-	rbCtx := scope.Enter(ctx, rbScope)
+	rbCtx := scope.Enter(auth.WithCaller(t.Context(), caller), rbScope)
 	rbGot, err := decision(rbCtx, rbScope)
 	if err != nil {
 		t.Fatalf("Rollback evaluation: %v", err)
@@ -454,17 +503,131 @@ func TestIntegration_MultipleRPCsAndZeroRewiringSyncRPC(t *testing.T) {
 		t.Fatalf("api@v1: expected 3 lookups, got %d", got)
 	}
 
-	_, err = promote.Handle(ctx, domain.PromoteRequest{
-		Release: domain.ReleaseEnvelope{
-			Metadata: domain.ReleaseMeta{Initiator: "alice", TicketID: "REL-602"},
-			Bundle:   domain.ArtifactBundle{Refs: artifacts},
-		},
-		Destination: domain.TargetDestination{Env: domain.EnvProd},
-	})
-	if !errors.Is(err, ledger.ErrAlreadyPromoted) {
-		t.Fatalf("expected ErrAlreadyPromoted, got %v", err)
+	dupRec := doJSONRequest(t, handler, "/v1/releases/REL-602/promote",
+		`{"release":{"initiator":"alice","bundle":{"refs":["api@v1","worker@v1","web@v1"]}},"destination":{"env":"prod"}}`,
+		headers,
+	)
+	if dupRec.Code != http.StatusConflict {
+		t.Fatalf("duplicate promote status = %d, want 409 (body=%s)", dupRec.Code, dupRec.Body.String())
 	}
 	if diff := cmp.Diff([]domain.PromotionReceipt{wantReceipt}, ledCtrl.RecordedPromotions()); diff != "" {
 		t.Fatalf("RecordedPromotions mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestIntegration_InboundIOFailureModesMapToHTTPStatus(t *testing.T) {
+	baseTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	reg, regCtrl := registrytest.New(t)
+	led, ledCtrl := ledgertest.New(t)
+	clk, _ := clocktest.New(t, baseTime)
+
+	var handler http.Handler
+	app := fxtest.New(t,
+		fx.NopLogger,
+		fx.Supply(reg, led, clk, FreshnessConfig{MaxProdAge: 24 * time.Hour}),
+		auth.Module(),
+		clock.Module(),
+		ServiceModule(),
+		fx.Populate(&handler),
+	)
+	app.RequireStart()
+	defer app.RequireStop()
+
+	regCtrl.SeedCommit(domain.CommitRecord{SHA: "deadbeef", AuthorEmail: "alice@example.com"})
+	regCtrl.SeedEmail("alice@example.com", "alice")
+	regCtrl.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	regCtrl.SeedArtifact(domain.ArtifactRecord{
+		ID: "api@v1", Digest: "sha256:api@v1", CommitSHA: "deadbeef", Signed: true, CreatedAt: baseTime.Add(-1 * time.Hour),
+	})
+	regCtrl.SeedVulnReport("sha256:api@v1", domain.VulnReport{ArtifactID: "api@v1"})
+
+	authed := map[string]string{
+		auth.HeaderCallerSubject: "ci-runner",
+		auth.HeaderCallerTeam:    "platform",
+	}
+
+	cases := []struct {
+		name       string
+		path       string
+		body       string
+		headers    map[string]string
+		wantStatus int
+		wantSubstr string
+	}{
+		{
+			name:       "malformed JSON syntax",
+			path:       "/v1/dry-run",
+			body:       `{"change":`,
+			headers:    authed,
+			wantStatus: http.StatusBadRequest,
+			wantSubstr: "malformed JSON",
+		},
+		{
+			name:       "unknown field rejected on strict first-party API",
+			path:       "/v1/dry-run",
+			body:       `{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"prod","typo":true}`,
+			headers:    authed,
+			wantStatus: http.StatusBadRequest,
+			wantSubstr: "unknown field",
+		},
+		{
+			name:       "invalid environment string",
+			path:       "/v1/dry-run",
+			body:       `{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"production"}`,
+			headers:    authed,
+			wantStatus: http.StatusBadRequest,
+			wantSubstr: "invalid environment",
+		},
+		{
+			name:       "unparseable webhook tag ref",
+			path:       "/webhooks/git-tag",
+			body:       `{"ref":"refs/heads/main","head_commit":{"id":"deadbeef"},"artifacts":["api@v1"]}`,
+			headers:    map[string]string{auth.HeaderCallerSubject: "git-webhook", HeaderWebhookDelivery: "CI-1"},
+			wantStatus: http.StatusBadRequest,
+			wantSubstr: "refs/tags/",
+		},
+		{
+			name:       "missing webhook delivery header blocks write",
+			path:       "/webhooks/git-tag",
+			body:       `{"ref":"refs/tags/prod/v1.0.0","head_commit":{"id":"deadbeef"},"artifacts":["api@v1"]}`,
+			headers:    authed,
+			wantStatus: http.StatusBadRequest,
+			wantSubstr: HeaderWebhookDelivery,
+		},
+		{
+			name:       "missing auth header returns 401",
+			path:       "/v1/dry-run",
+			body:       `{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"prod"}`,
+			headers:    nil,
+			wantStatus: http.StatusUnauthorized,
+			wantSubstr: "no caller",
+		},
+		{
+			name:       "unknown artifact returns 404",
+			path:       "/v1/dry-run",
+			body:       `{"change":{"author":"alice","artifacts":["missing@v1"]},"target_track":"prod"}`,
+			headers:    authed,
+			wantStatus: http.StatusNotFound,
+			wantSubstr: "not found",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := doJSONRequest(t, handler, tc.path, tc.body, tc.headers)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body=%s)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			var errResp wire.ErrorResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &errResp); err != nil {
+				t.Fatalf("unmarshal error response: %v", err)
+			}
+			if !strings.Contains(errResp.Error, tc.wantSubstr) {
+				t.Fatalf("error = %q, want substring %q", errResp.Error, tc.wantSubstr)
+			}
+		})
+	}
+	if ledCtrl.CommitCount() != 0 {
+		t.Fatalf("expected 0 ledger commits across error cases, got %d", ledCtrl.CommitCount())
 	}
 }

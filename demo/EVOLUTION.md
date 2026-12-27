@@ -15,6 +15,7 @@ This repository's git history is structured as a realistic sequence of four foll
 | **Change 2a** | [`f2c751d`](https://github.com/dustinheestand/godi/commit/f2c751d0323f8833a4d4c82f7235f4be6a62350f) | Prefactor: split `authorRiskScoreModule` out of `authorTrustModule` | **3** (`domain/types.go`, `author_trust.go`, `module.go`: +1 line) | **1** (`author_trust_test.go`) |
 | **Change 2b** | [`adeb833`](https://github.com/dustinheestand/godi/commit/adeb8334df05584295b3de1ea86ca2905c4ce830) | Add an author-risk policy plugin consuming `AuthorRiskScore` | **1** (`module.go`: +1 line) | **2** (1-line `fx.Replace` cutoff move each) |
 | **Change 3** | [`7118ccd`](https://github.com/dustinheestand/godi/commit/7118ccd79a5c71773f42bee890126f30cb79756d) | Make `PromoteScope`'s `Environment` lazily async via ticket routing | **3** (`registry.go`, `scopes.go`, `module.go`: +1 line) | **3** (`registry_test.go`, `registrytest.go`, `scopes_test.go`) — **0** policy or evaluator tests |
+| **Change 4** | *(HTTP+JSON boundary refactor)* | Replace bare Go request structs in `domain` with real HTTP+JSON (`net/http`, path params, headers, strict & permissive JSON, webhooks) | Boundary + handlers + `wire/` + `auth` HTTP middleware — **0** downstream business modules | **0** downstream business-module unit tests |
 
 At every commit in this history, `go vet ./...` and `go test -count=1 -race -cover ./...` pass with **100.0% statement coverage** across all five production packages (`gatekeeper`, `collab/auth`, `collab/clock`, `collab/ledger`, `collab/registry`).
 
@@ -142,6 +143,30 @@ In a traditional codebase where `GateScope.Environment()` was called directly as
 
 ---
 
+## Change 4: Replace bare Go request structs with real HTTP + JSON inbound I/O
+
+### The requirement
+Real services do not receive pre-validated bare Go structs over the wire—inbound requests are untrusted I/O just like outbound database/RPC calls. Replace the mock request structs in `domain/types.go` with three real `net/http` + `encoding/json` endpoints:
+
+- `POST /v1/dry-run` (strict JSON body)
+- `POST /v1/releases/{ticket_id}/promote` (URL path parameter + strict JSON body + optional `destination.env` + `X-Caller-*` auth headers)
+- `POST /webhooks/git-tag` (permissive third-party webhook JSON with `"ref": "refs/tags/<env>/<tag>"`, extra ignored fields, and `X-Webhook-Delivery` header)
+
+### What changed
+- **Removed all RPC request/response structs from `domain/types.go`** and added a dedicated [`wire/`](wire/http.go) package for immutable `InboundRequest` snapshots, strict/permissive JSON decoding, and JSON response DTOs.
+- **Added `auth.HTTPMiddleware`** in [`collab/auth/auth.go`](collab/auth/auth.go) to read `X-Caller-*` headers at the HTTP edge.
+- **Turned `AuthorScope` and `GateScope` into pure marker interfaces** ([`gatekeeper/scopes.go`](gatekeeper/scopes.go)) backed by `fxscope.DispatchOnly`, with memoized per-RPC JSON decode + validation modules ([`dry_run_inputs.go`](gatekeeper/dry_run_inputs.go), [`promote_inputs.go`](gatekeeper/promote_inputs.go), [`commit_promote_inputs.go`](gatekeeper/commit_promote_inputs.go)).
+- **Added [`gatekeeper/http.go`](gatekeeper/http.go)** mapping `domain.ErrInvalidRequest` (`400`), `auth.ErrUnauthenticated` (`401`), `registry.ErrNotFound` (`404`), `ledger.ErrAlreadyPromoted` (`409`), and `wire.ErrBodyTooLarge` (`413`) cleanly onto HTTP status codes.
+
+### What did NOT change
+Because every business module already depended solely on `source.Source[AuthorScope|GateScope|ArtifactScope, T]` returning `(T, error)`:
+
+- **0 changes** to `author_profile`, `author_risk`, `author_trust`, `commit_record`, `author_by_email`, `promote_env`, `artifact_record`, `vuln_report`, `artifact_assessment`, `gate_decision`, `promotion_writer`, or any of their unit tests.
+- **0 changes** to any of the 7 policy plugins (`signature`, `vulnerabilities`, `freshness`, `freeze-window`, `author-risk`, `regex` × 2) or their unit tests.
+- **Singleflight JSON decoding for free:** Running the server (`go run .`) and hitting it with `go run ./cmd/client` logs `commitPromotePayload` (`COMPUTES=1, HITS=2`) alongside outbound collaborator calls in the exact same DAG trace.
+
+---
+
 ## Inspecting the history yourself
 
 The original commit sequence from `godi-demo` is preserved in this repository's git history:
@@ -160,7 +185,9 @@ git show --stat 7118ccd
 cd demo
 go test -count=1 -race -cover ./...
 
-# Run the CLI demo to see freeze-window blocking, ticket-routed staging promotion,
-# oncall override, and the live DAG memoization & coalescing trace
-go run ./cmd/demo
+# Start the Release Gatekeeper HTTP server (with live DAG traces)
+go run .
+
+# In another terminal, send sample HTTP+JSON requests against the running server
+go run ./cmd/client
 ```

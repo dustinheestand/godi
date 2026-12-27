@@ -95,13 +95,14 @@ Instead, each module file owns its own `provide<Name>() fx.Option` (composed by 
 
 ## 5. Treat scopes as opaque tokens (`scopeToken`)
 
-Only `boundaryInputsModule()` in [`gatekeeper/scopes.go`](gatekeeper/scopes.go) and top-level RPC handlers read fields off request structs; every data-graph module reads strictly through injected `source.Source` functions. Unit tests enforce this structurally:
+Only per-RPC boundary input modules (`dry_run_inputs.go`, `promote_inputs.go`, `commit_promote_inputs.go`) read raw wire data off `wire.InboundRequest`; every downstream module—and even the RPC handlers' write paths—reads strictly through injected `source.Source` functions. Both the compiler and unit tests enforce this structurally:
 
+- `AuthorScope` and `GateScope` are **pure marker interfaces** (`ThisIsAScope`, `IsAuthorScope`, `IsGateScope`) with zero data getters, making it compile-time impossible for downstream modules to bypass `source.Source` and read wire fields directly.
 - Name the scope variable `scopeToken` and leave all its fields zero-valued unless the module under test traverses `s.Parent`:
   - `ArtifactScope{}` for modules that only pass `s` to `ArtifactScope` sources (`artifact_record`, `vuln_report`, `artifact_assessment`, `regex_policy`).
   - `ArtifactScope{Parent: opaqueGateScope{}}` only for modules that forward `s.Parent` to `GateScope` / `AuthorScope` sources (`signature_policy`, `vuln_policy`, `freshness_policy`, `freeze_policy`, `risk_policy`).
-  - `PromoteScope{}` and `CommitPromoteScope{}` (completely zero-valued) in `promote_env_test.go`, `commit_record_test.go`, and `author_by_email_test.go`.
-- `opaqueAuthorScope{}` and `opaqueGateScope{}` are zero-sized test doubles whose accessor methods (`AuthorHandle()`, `ArtifactIDs()`, `Environment()`) **panic** if called directly.
+  - `DryRunScope{}`, `PromoteScope{}`, and `CommitPromoteScope{}` (completely zero-valued) in boundary field-validator tests, `promote_env_test.go`, `commit_record_test.go`, and `author_by_email_test.go`.
+- `opaqueAuthorScope{}` and `opaqueGateScope{}` are zero-sized marker doubles carrying no data at all.
 
 ## 6. Two `fakesource` variants (inherited vs. entered scopes), behavioral `*test` controllers, and `t.Context()`
 

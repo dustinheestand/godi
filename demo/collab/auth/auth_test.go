@@ -2,14 +2,16 @@ package auth
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/dustinheestand/godi/source"
 	"github.com/dustinheestand/godi/demo/domain"
+	"github.com/dustinheestand/godi/source"
 )
 
 func setUpCallerAmbient(t *testing.T) source.Ambient[domain.Caller] {
@@ -52,5 +54,46 @@ func TestCallerAmbient_emptySubjectReturnsUnauthenticated(t *testing.T) {
 
 	if _, err := sut(ctx); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("got err %v, want ErrUnauthenticated", err)
+	}
+}
+
+func TestHTTPMiddleware_attachesCallerFromHeaders(t *testing.T) {
+	sut := setUpCallerAmbient(t)
+	var (
+		got    domain.Caller
+		gotErr error
+	)
+	h := HTTPMiddleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got, gotErr = sut(r.Context())
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/dry-run", nil)
+	req.Header.Set(HeaderCallerSubject, " releng-bot ")
+	req.Header.Set(HeaderCallerTeam, " release ")
+	req.Header.Set(HeaderCallerBot, "TRUE")
+
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if gotErr != nil {
+		t.Fatalf("sut: %v", gotErr)
+	}
+	want := domain.Caller{Subject: "releng-bot", Team: "release", IsBot: true}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatalf("Caller mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestHTTPMiddleware_omitsCallerWhenSubjectHeaderMissing(t *testing.T) {
+	sut := setUpCallerAmbient(t)
+	var gotErr error
+	h := HTTPMiddleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, gotErr = sut(r.Context())
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/dry-run", nil)
+	req.Header.Set(HeaderCallerTeam, "release")
+
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if !errors.Is(gotErr, ErrUnauthenticated) {
+		t.Fatalf("got err %v, want ErrUnauthenticated", gotErr)
 	}
 }

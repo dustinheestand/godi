@@ -6,12 +6,13 @@ import (
 
 	"go.uber.org/fx"
 
+	"github.com/dustinheestand/godi/demo/domain"
+	"github.com/dustinheestand/godi/demo/wire"
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi/demo/domain"
 )
 
-// DryRunHandler serves DryRunEvaluate using the single shared GateScope graph.
+// DryRunHandler serves POST /v1/dry-run using the single shared GateScope graph.
 type DryRunHandler struct {
 	decision source.Source[GateScope, domain.GateDecision]
 }
@@ -29,13 +30,13 @@ func newDryRunHandler(in dryRunHandlerIn) *DryRunHandler {
 	return &DryRunHandler{decision: in.Decision}
 }
 
-func (h *DryRunHandler) Handle(ctx context.Context, req domain.DryRunRequest) (domain.DryRunResponse, error) {
+func (h *DryRunHandler) Handle(ctx context.Context, req wire.InboundRequest) (domain.GateDecision, error) {
 	s := DryRunScope{Req: req}
 	ctx = scope.Enter(ctx, s)
 
 	decision, err := h.decision(ctx, s)
 	if err != nil {
-		return domain.DryRunResponse{}, fmt.Errorf("dry-run evaluate: %w", err)
+		return domain.GateDecision{}, fmt.Errorf("dry-run evaluate: %w", err)
 	}
-	return domain.DryRunResponse{Decision: decision}, nil
+	return decision, nil
 }

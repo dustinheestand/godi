@@ -8,12 +8,15 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"go.uber.org/fx"
 
-	"github.com/dustinheestand/godi/fakesource"
 	"github.com/dustinheestand/godi/demo/domain"
+	"github.com/dustinheestand/godi/demo/wire"
+	"github.com/dustinheestand/godi/fakesource"
 )
 
 type promoteHandlerController struct {
 	decisions   []fakesource.Entry[GateScope, domain.GateDecision]
+	artifacts   []fakesource.Entry[GateScope, []domain.ArtifactID]
+	tickets     []fakesource.Entry[PromoteScope, domain.TicketID]
 	receipt     domain.PromotionReceipt
 	recordErr   error
 	recordCalls int
@@ -35,6 +38,8 @@ func setUpPromoteHandler(t *testing.T) (*PromoteHandler, *promoteHandlerControll
 		providePromoteHandler(),
 		fx.Supply(
 			fakesource.ProducingEntries(t, &ctrl.decisions),
+			fakesource.ProducingEntries(t, &ctrl.artifacts),
+			fakesource.ProducingEntries(t, &ctrl.tickets),
 			record,
 		),
 	)
@@ -42,16 +47,12 @@ func setUpPromoteHandler(t *testing.T) (*PromoteHandler, *promoteHandlerControll
 }
 
 func TestPromoteHandler_writesPromotionWhenAllowed(t *testing.T) {
-	req := domain.PromoteRequest{
-		Release: domain.ReleaseEnvelope{
-			Metadata: domain.ReleaseMeta{TicketID: "REL-1"},
-			Bundle:   domain.ArtifactBundle{Refs: []domain.ArtifactID{"api@v1"}},
-		},
-	}
+	req := wire.InboundRequest{Body: []byte(`{"opaque":true}`)}
+	scopeVal := PromoteScope{Req: req}
 	sut, ctrl := setUpPromoteHandler(t)
 	ctrl.decisions = []fakesource.Entry[GateScope, domain.GateDecision]{
 		{
-			Scope: PromoteScope{Req: req},
+			Scope: scopeVal,
 			Value: domain.GateDecision{
 				Allowed:     true,
 				TargetEnv:   domain.EnvProd,
@@ -60,13 +61,19 @@ func TestPromoteHandler_writesPromotionWhenAllowed(t *testing.T) {
 			},
 		},
 	}
+	ctrl.artifacts = []fakesource.Entry[GateScope, []domain.ArtifactID]{
+		{Scope: scopeVal, Value: []domain.ArtifactID{"api@v1"}},
+	}
+	ctrl.tickets = []fakesource.Entry[PromoteScope, domain.TicketID]{
+		{Scope: scopeVal, Value: "REL-1"},
+	}
 	ctrl.receipt = domain.PromotionReceipt{PromotionID: "promo-0001", TicketID: "REL-1"}
 
 	got, err := sut.Handle(t.Context(), req)
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	want := domain.PromoteResponse{
+	want := PromoteResult{
 		Decision: domain.GateDecision{
 			Allowed:     true,
 			TargetEnv:   domain.EnvProd,
@@ -76,7 +83,7 @@ func TestPromoteHandler_writesPromotionWhenAllowed(t *testing.T) {
 		Receipt: &domain.PromotionReceipt{PromotionID: "promo-0001", TicketID: "REL-1"},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
-		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
+		t.Fatalf("PromoteResult mismatch (-want +got):\n%s", diff)
 	}
 	if ctrl.recordCalls != 1 {
 		t.Fatalf("expected 1 record call, got %d", ctrl.recordCalls)
@@ -94,7 +101,7 @@ func TestPromoteHandler_writesPromotionWhenAllowed(t *testing.T) {
 }
 
 func TestPromoteHandler_skipsWriteWhenBlocked(t *testing.T) {
-	req := domain.PromoteRequest{}
+	req := wire.InboundRequest{}
 	sut, ctrl := setUpPromoteHandler(t)
 	ctrl.decisions = []fakesource.Entry[GateScope, domain.GateDecision]{
 		{
@@ -110,14 +117,14 @@ func TestPromoteHandler_skipsWriteWhenBlocked(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	want := domain.PromoteResponse{
+	want := PromoteResult{
 		Decision: domain.GateDecision{
 			Allowed:         false,
 			BlockingReasons: []string{"policy blocked"},
 		},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
-		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
+		t.Fatalf("PromoteResult mismatch (-want +got):\n%s", diff)
 	}
 	if ctrl.recordCalls != 0 {
 		t.Fatalf("expected 0 record calls, got %d", ctrl.recordCalls)
@@ -125,15 +132,20 @@ func TestPromoteHandler_skipsWriteWhenBlocked(t *testing.T) {
 }
 
 func TestPromoteHandler_propagatesErrors(t *testing.T) {
-	req := domain.PromoteRequest{}
+	req := wire.InboundRequest{}
+	scopeVal := PromoteScope{Req: req}
 	boom := errors.New("boom")
 	cases := []struct {
-		name        string
-		decisionErr error
-		recordErr   error
-		wantErr     error
+		name         string
+		decisionErr  error
+		artifactsErr error
+		ticketErr    error
+		recordErr    error
+		wantErr      error
 	}{
 		{name: "decision", decisionErr: boom, wantErr: boom},
+		{name: "artifacts", artifactsErr: boom, wantErr: boom},
+		{name: "ticket", ticketErr: boom, wantErr: boom},
 		{name: "record", recordErr: boom, wantErr: boom},
 	}
 
@@ -141,7 +153,13 @@ func TestPromoteHandler_propagatesErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			sut, ctrl := setUpPromoteHandler(t)
 			ctrl.decisions = []fakesource.Entry[GateScope, domain.GateDecision]{
-				{Scope: PromoteScope{Req: req}, Value: domain.GateDecision{Allowed: true}, Err: tc.decisionErr},
+				{Scope: scopeVal, Value: domain.GateDecision{Allowed: true}, Err: tc.decisionErr},
+			}
+			ctrl.artifacts = []fakesource.Entry[GateScope, []domain.ArtifactID]{
+				{Scope: scopeVal, Value: []domain.ArtifactID{"api@v1"}, Err: tc.artifactsErr},
+			}
+			ctrl.tickets = []fakesource.Entry[PromoteScope, domain.TicketID]{
+				{Scope: scopeVal, Value: "REL-1", Err: tc.ticketErr},
 			}
 			ctrl.recordErr = tc.recordErr
 
