@@ -1,0 +1,149 @@
+package gatekeeper
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	"go.uber.org/fx"
+
+	"github.com/dustinheestand/godi/fakesource"
+	"github.com/dustinheestand/godi/scope"
+	"github.com/dustinheestand/godi/source"
+	"github.com/dustinheestand/godi-demo/domain"
+)
+
+type vulnPolicyController struct {
+	vulns    domain.VulnReport
+	vulnsErr error
+	env      domain.Environment
+	envErr   error
+	trust    domain.TrustLevel
+	trustErr error
+}
+
+func setUpVulnPolicy(t *testing.T, scopeToken ArtifactScope) (
+	source.Source[ArtifactScope, domain.PolicyVerdict],
+	*vulnPolicyController,
+) {
+	t.Helper()
+	ctrl := &vulnPolicyController{}
+	sut := buildPolicyWithFx(t,
+		provideVulnPolicy(),
+		fx.Supply(
+			fakesource.Producing(t, scopeToken, &ctrl.vulns, &ctrl.vulnsErr),
+			fakesource.Producing[GateScope](t, scopeToken.Parent, &ctrl.env, &ctrl.envErr),
+			fakesource.Producing[AuthorScope](t, scopeToken.Parent, &ctrl.trust, &ctrl.trustErr),
+		),
+	)
+	return sut, ctrl
+}
+
+func TestVulnPolicy_evaluatesVerdict(t *testing.T) {
+	scopeToken := ArtifactScope{Parent: opaqueGateScope{}}
+	cases := []struct {
+		name     string
+		critical int
+		high     int
+		env      domain.Environment
+		trust    domain.TrustLevel
+		want     domain.PolicyVerdict
+	}{
+		{
+			name:  "clean passes in prod",
+			env:   domain.EnvProd,
+			trust: domain.TrustStandard,
+			want:  domain.PolicyVerdict{Policy: "vulnerabilities", Passed: true, Reason: "within vulnerability threshold"},
+		},
+		{
+			name:     "1 critical blocked in prod even for maintainer",
+			critical: 1,
+			env:      domain.EnvProd,
+			trust:    domain.TrustMaintainer,
+			want:     domain.PolicyVerdict{Policy: "vulnerabilities", Passed: false, Reason: "1 critical vulnerabilities found"},
+		},
+		{
+			name:     "1 critical blocked in dev",
+			critical: 1,
+			env:      domain.EnvDev,
+			trust:    domain.TrustMaintainer,
+			want:     domain.PolicyVerdict{Policy: "vulnerabilities", Passed: false, Reason: "1 critical vulnerabilities found"},
+		},
+		{
+			name:  "1 high blocked in prod for trusted",
+			high:  1,
+			env:   domain.EnvProd,
+			trust: domain.TrustTrusted,
+			want:  domain.PolicyVerdict{Policy: "vulnerabilities", Passed: false, Reason: "1 high vulnerabilities exceed prod limit 0 for trusted"},
+		},
+		{
+			name:  "1 high allowed in prod for maintainer",
+			high:  1,
+			env:   domain.EnvProd,
+			trust: domain.TrustMaintainer,
+			want:  domain.PolicyVerdict{Policy: "vulnerabilities", Passed: true, Reason: "within vulnerability threshold"},
+		},
+		{
+			name:  "2 high blocked in prod even for maintainer",
+			high:  2,
+			env:   domain.EnvProd,
+			trust: domain.TrustMaintainer,
+			want:  domain.PolicyVerdict{Policy: "vulnerabilities", Passed: false, Reason: "2 high vulnerabilities exceed prod limit 1 for maintainer"},
+		},
+		{
+			name:  "high vulns allowed in staging for standard",
+			high:  5,
+			env:   domain.EnvStaging,
+			trust: domain.TrustStandard,
+			want:  domain.PolicyVerdict{Policy: "vulnerabilities", Passed: true, Reason: "within vulnerability threshold"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sut, ctrl := setUpVulnPolicy(t, scopeToken)
+			ctrl.vulns = domain.VulnReport{Critical: tc.critical, High: tc.high}
+			ctrl.env = tc.env
+			ctrl.trust = tc.trust
+
+			ctx := scope.Enter(t.Context(), scopeToken)
+			got, err := sut(ctx, scopeToken)
+			if err != nil {
+				t.Fatalf("sut: %v", err)
+			}
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Fatalf("PolicyVerdict mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestVulnPolicy_propagatesUpstreamErrors(t *testing.T) {
+	scopeToken := ArtifactScope{Parent: opaqueGateScope{}}
+	boom := errors.New("boom")
+	cases := []struct {
+		name     string
+		vulnsErr error
+		envErr   error
+		trustErr error
+		wantErr  error
+	}{
+		{name: "vulns", vulnsErr: boom, wantErr: boom},
+		{name: "env", envErr: boom, wantErr: boom},
+		{name: "trust", trustErr: boom, wantErr: boom},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sut, ctrl := setUpVulnPolicy(t, scopeToken)
+			ctrl.vulnsErr = tc.vulnsErr
+			ctrl.envErr = tc.envErr
+			ctrl.trustErr = tc.trustErr
+
+			ctx := scope.Enter(t.Context(), scopeToken)
+			if _, err := sut(ctx, scopeToken); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("got err %v, want %v", err, tc.wantErr)
+			}
+		})
+	}
+}
