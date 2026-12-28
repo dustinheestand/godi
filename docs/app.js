@@ -15,6 +15,8 @@
     activeTab: "evolution",
     stepIndex: 0,
     fileFilter: "all", // "all" | "changed" | "prod" | "test"
+    diffLayout: "split", // "split" | "conventional" | "godi"
+    diffMode: "single", // "single" | "all"
     selectedFile: {
       conventional: null,
       godi: null,
@@ -138,6 +140,22 @@
       });
       renderEvolution();
     });
+
+    const layoutCtrl = document.getElementById("diff-layout-controls");
+    layoutCtrl.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-layout]");
+      if (!btn) return;
+      state.diffLayout = btn.getAttribute("data-layout");
+      renderDiffWorkspace();
+    });
+
+    const modeCtrl = document.getElementById("diff-mode-controls");
+    modeCtrl.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-mode]");
+      if (!btn) return;
+      state.diffMode = btn.getAttribute("data-mode");
+      renderDiffWorkspace();
+    });
   }
 
   function renderEvolution() {
@@ -145,8 +163,52 @@
     renderStepBrief();
     renderTrackPanel("conventional", "panel-conv", "Conventional Go (demo/conventional/)");
     renderTrackPanel("godi", "panel-godi", "godi Data Graph (demo/gatekeeper/)");
+    renderDiffWorkspace();
+  }
+
+  function renderDiffWorkspace() {
+    const step = currentStep();
+    const titleEl = document.getElementById("diff-workspace-title");
+    if (titleEl) {
+      titleEl.textContent = `Real Git Diffs — ${step.shortTitle}`;
+    }
+
+    document.querySelectorAll("#diff-layout-controls button[data-layout]").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-layout") === state.diffLayout);
+    });
+    document.querySelectorAll("#diff-mode-controls button[data-mode]").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-mode") === state.diffMode);
+    });
+
+    const splitEl = document.getElementById("diff-split");
+    splitEl.classList.toggle("layout-single", state.diffLayout !== "split");
+
+    const convBox = document.getElementById("diff-conv");
+    const godiBox = document.getElementById("diff-godi");
+    convBox.classList.toggle("is-hidden", state.diffLayout === "godi");
+    godiBox.classList.toggle("is-hidden", state.diffLayout === "conventional");
+
     renderDiffBox("conventional", "diff-conv", "Conventional Go");
     renderDiffBox("godi", "diff-godi", "godi");
+  }
+
+  function focusDiffPane(side, shouldScroll) {
+    const targetId = window.innerWidth <= 700 || state.diffLayout !== "split" ? (side === "godi" ? "diff-godi" : "diff-conv") : "diff-workspace";
+    const paneEl = document.getElementById(side === "godi" ? "diff-godi" : "diff-conv");
+    const scrollEl = document.getElementById(targetId);
+
+    if (shouldScroll && scrollEl) {
+      const rect = scrollEl.getBoundingClientRect();
+      if (rect.top > window.innerHeight * 0.65 || rect.bottom < 80) {
+        scrollEl.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }
+    if (paneEl) {
+      paneEl.classList.remove("pulse-focus");
+      void paneEl.offsetWidth;
+      paneEl.classList.add("pulse-focus");
+      setTimeout(() => paneEl.classList.remove("pulse-focus"), 700);
+    }
   }
 
   function renderTimeline() {
@@ -255,28 +317,60 @@
     const collabKpiClass = side === "godi" ? "kpi-good" : "kpi-warn";
 
     const visibleFiles = filterFiles(track.files);
+    const changedVisible = visibleFiles.filter((f) => f.status !== "untouched");
+    const untouchedVisible = visibleFiles.filter((f) => f.status === "untouched");
     const selectedPath = state.selectedFile[side];
 
-    const chipsHTML = visibleFiles
-      .map((f) => {
-        const clickable = f.status !== "untouched";
-        const isSel = selectedPath === f.path ? "selected" : "";
-        const tag =
-          f.status === "added"
-            ? `+${f.added}`
-            : f.status === "modified"
-              ? `+${f.added}/-${f.removed}`
-              : `${f.lines}L`;
-        return `
-          <span class="file-chip status-${f.status} ${clickable ? "clickable" : ""} ${isSel}"
-                data-side="${side}" data-path="${esc(f.path)}"
-                title="${esc(f.path)} (${f.status}, ${f.lines} lines)">
-            ${esc(f.name)}
-            <span class="tag">${tag}</span>
-          </span>
-        `;
-      })
-      .join("");
+    const renderChip = (f) => {
+      const clickable = f.status !== "untouched";
+      const isSel = clickable && selectedPath === f.path ? "selected" : "";
+      const tag =
+        f.status === "added"
+          ? `+${f.added}`
+          : f.status === "modified"
+            ? `+${f.added}/-${f.removed}`
+            : `${f.lines}L`;
+      return `
+        <span class="file-chip status-${f.status} ${clickable ? "clickable" : ""} ${isSel}"
+              data-side="${side}" data-path="${esc(f.path)}"
+              title="${esc(f.path)} (${f.status}, ${f.lines} lines)">
+          ${esc(f.name)}
+          <span class="tag">${tag}</span>
+        </span>
+      `;
+    };
+
+    const changedHTML = changedVisible.map(renderChip).join("");
+    const untouchedHTML = untouchedVisible.map(renderChip).join("");
+
+    let filesSectionsHTML = "";
+    if (visibleFiles.length === 0) {
+      filesSectionsHTML = '<span style="color:var(--text-dim);font-size:0.82rem;">No files match filter.</span>';
+    } else {
+      const parts = [];
+      if (changedVisible.length > 0) {
+        parts.push(`
+          <div>
+            <div class="file-section-label">
+              <span>Changed (${changedVisible.length})</span>
+              <span style="font-weight:500;text-transform:none;letter-spacing:0;">click to view diff &darr;</span>
+            </div>
+            <div class="file-grid">${changedHTML}</div>
+          </div>
+        `);
+      }
+      if (untouchedVisible.length > 0) {
+        parts.push(`
+          <div class="${changedVisible.length > 0 ? "file-section-divider" : ""}">
+            <div class="file-section-label">
+              <span>Untouched (${untouchedVisible.length} &middot; 0 lines changed)</span>
+            </div>
+            <div class="file-grid file-grid-untouched">${untouchedHTML}</div>
+          </div>
+        `);
+      }
+      filesSectionsHTML = `<div class="file-sections">${parts.join("")}</div>`;
+    }
 
     const dotCls = side === "godi" ? "dot-godi" : "dot-conv";
     const el = document.getElementById(containerId);
@@ -307,22 +401,106 @@
           <div class="kpi-sub">${m.totalProdFiles} prod &middot; ${m.totalTestFiles} test</div>
         </div>
       </div>
-      <div class="file-grid">${chipsHTML || '<span style="color:var(--text-dim);font-size:0.82rem;">No files match filter.</span>'}</div>
+      ${filesSectionsHTML}
     `;
 
     el.querySelectorAll(".file-chip.clickable").forEach((chip) => {
       chip.addEventListener("click", () => {
-        state.selectedFile[side] = chip.getAttribute("data-path");
+        const clickedPath = chip.getAttribute("data-path");
+        state.selectedFile[side] = clickedPath;
+        if (state.diffLayout !== "split" && state.diffLayout !== side) {
+          state.diffLayout = side;
+        }
         renderEvolution();
+        if (state.diffMode === "all") {
+          scrollPaneToFile(side, clickedPath);
+        }
+        focusDiffPane(side, true);
       });
     });
+  }
+
+  function changedFilesForDiff(track) {
+    const filteredChanged = filterFiles(track.files).filter((f) => f.status !== "untouched");
+    if (filteredChanged.length > 0) return filteredChanged;
+    return track.files.filter((f) => f.status !== "untouched");
+  }
+
+  function renderUnifiedDiffLines(diffText) {
+    const rawLines = (diffText || "").split("\n");
+    if (rawLines.length > 0 && rawLines[rawLines.length - 1] === "") {
+      rawLines.pop();
+    }
+
+    let oldLn = 0;
+    let newLn = 0;
+    const rows = [];
+
+    for (const line of rawLines) {
+      if (
+        line.startsWith("diff --git") ||
+        line.startsWith("index ") ||
+        line.startsWith("new file mode") ||
+        line.startsWith("deleted file mode") ||
+        line.startsWith("--- ") ||
+        line.startsWith("+++ ")
+      ) {
+        continue;
+      }
+      if (line.startsWith("@@")) {
+        const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+        if (m) {
+          oldLn = Number(m[1]);
+          newLn = Number(m[2]);
+        }
+        rows.push(`<div class="diff-row hunk">${esc(line)}</div>`);
+        continue;
+      }
+      if (line.startsWith("\\ No newline")) {
+        rows.push(`<div class="diff-row hunk">${esc(line)}</div>`);
+        continue;
+      }
+      if (line.startsWith("+")) {
+        rows.push(
+          `<div class="diff-row add"><span class="diff-ln"></span><span class="diff-ln">${newLn++}</span><span class="diff-sign">+</span><span class="diff-code">${esc(line.slice(1))}</span></div>`,
+        );
+        continue;
+      }
+      if (line.startsWith("-")) {
+        rows.push(
+          `<div class="diff-row del"><span class="diff-ln">${oldLn++}</span><span class="diff-ln"></span><span class="diff-sign">-</span><span class="diff-code">${esc(line.slice(1))}</span></div>`,
+        );
+        continue;
+      }
+      const text = line.startsWith(" ") ? line.slice(1) : line;
+      rows.push(
+        `<div class="diff-row"><span class="diff-ln">${oldLn++}</span><span class="diff-ln">${newLn++}</span><span class="diff-sign"> </span><span class="diff-code">${esc(text)}</span></div>`,
+      );
+    }
+
+    return rows.join("");
+  }
+
+  function scrollPaneToFile(side, path) {
+    const box = document.getElementById(side === "godi" ? "diff-godi" : "diff-conv");
+    if (!box) return;
+    const section = Array.from(box.querySelectorAll("[data-file-section]")).find(
+      (el) => el.getAttribute("data-file-section") === path,
+    );
+    const body = box.querySelector(".diff-body");
+    if (section && body) {
+      const top = section.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop;
+      body.scrollTo({ top, behavior: "smooth" });
+    }
   }
 
   function renderDiffBox(side, containerId, label) {
     const step = currentStep();
     const track = step[side];
-    const changed = track.files.filter((f) => f.status !== "untouched");
+    const changed = changedFilesForDiff(track);
     const box = document.getElementById(containerId);
+    const dotCls = side === "godi" ? "dot-godi" : "dot-conv";
+    const isExpanded = state.diffLayout === side;
 
     if (changed.length === 0) {
       box.innerHTML = `<div class="diff-empty">No changed files in ${esc(label)} for this step.</div>`;
@@ -336,50 +514,94 @@
     }
     const file = changed[idx];
 
-    const diffLines = (file.diff || "").split("\n");
-    const renderedLines = diffLines
-      .map((line) => {
-        if (
-          line.startsWith("+++") ||
-          line.startsWith("---") ||
-          line.startsWith("diff --git") ||
-          line.startsWith("index ") ||
-          line.startsWith("new file mode")
-        ) {
-          return `<div class="diff-line meta">${esc(line)}</div>`;
-        }
-        if (line.startsWith("@@")) {
-          return `<div class="diff-line hunk">${esc(line)}</div>`;
-        }
-        if (line.startsWith("+")) {
-          return `<div class="diff-line add">${esc(line)}</div>`;
-        }
-        if (line.startsWith("-")) {
-          return `<div class="diff-line del">${esc(line)}</div>`;
-        }
-        return `<div class="diff-line">${esc(line)}</div>`;
+    const tabsHTML = changed
+      .map((f) => {
+        const isAct = f.path === file.path ? "active" : "";
+        const stat = f.status === "added" ? `+${f.added}` : `+${f.added}/-${f.removed}`;
+        return `
+          <button type="button" class="diff-file-tab ${isAct}" data-tab-path="${esc(f.path)}" title="${esc(f.path)}">
+            <span class="tab-dot ${esc(f.status)}"></span>
+            <span>${esc(f.name)}</span>
+            <span class="tab-stat">${stat}</span>
+          </button>
+        `;
       })
       .join("");
 
-    const badgeColor = file.status === "added" ? "var(--added)" : "var(--modified)";
+    let bodyHTML = "";
+    if (state.diffMode === "all") {
+      const sections = changed
+        .map(
+          (f) => `
+            <div data-file-section="${esc(f.path)}">
+              <div class="diff-box-head sticky-file-head">
+                <div class="diff-file-title">
+                  <span class="diff-status-pill ${esc(f.status)}">${esc(f.status)}</span>
+                  <span>${esc(f.path)}</span>
+                  <span class="diff-stat-add">+${f.added}</span>
+                  <span class="diff-stat-del">-${f.removed}</span>
+                </div>
+              </div>
+              ${renderUnifiedDiffLines(f.diff)}
+            </div>
+          `,
+        )
+        .join("");
+      bodyHTML = `<div class="diff-body diff-body-all">${sections}</div>`;
+    } else {
+      bodyHTML = `
+        <div class="diff-box-head">
+          <div class="diff-file-title">
+            <span class="diff-status-pill ${esc(file.status)}">${esc(file.status)}</span>
+            <span>${esc(file.path)}</span>
+            <span class="diff-stat-add">+${file.added}</span>
+            <span class="diff-stat-del">-${file.removed}</span>
+          </div>
+          <div class="diff-nav">
+            <span style="font-size:0.72rem;color:#94a3b8;font-family:var(--font-mono);">${idx + 1}/${changed.length}</span>
+            <button type="button" data-dir="-1" title="Previous changed file">&larr;</button>
+            <button type="button" data-dir="1" title="Next changed file">&rarr;</button>
+          </div>
+        </div>
+        <div class="diff-body">${renderUnifiedDiffLines(file.diff)}</div>
+      `;
+    }
+
     box.innerHTML = `
-      <div class="diff-box-head">
-        <div class="diff-file-title">
-          <span style="color:${badgeColor};text-transform:uppercase;font-size:0.7rem;">${esc(file.status)}</span>
-          <span>${esc(file.path)}</span>
-          <span class="diff-stat-add">+${file.added}</span>
-          <span class="diff-stat-del">-${file.removed}</span>
+      <div class="diff-pane-bar">
+        <div class="diff-pane-id">
+          <i class="dot ${dotCls}"></i>
+          <span>${esc(label)}</span>
+          <span class="diff-pane-sha">${esc(track.commitSHA)}</span>
+          <span style="font-size:0.74rem;font-weight:500;color:#94a3b8;">${changed.length} changed file${changed.length === 1 ? "" : "s"}</span>
         </div>
         <div class="diff-nav">
-          <span style="font-size:0.73rem;color:#94a3b8;font-family:var(--font-mono);">${idx + 1}/${changed.length}</span>
-          <button type="button" data-dir="-1" title="Previous changed file">&larr;</button>
-          <button type="button" data-dir="1" title="Next changed file">&rarr;</button>
+          <button type="button" data-action="toggle-expand" title="${isExpanded ? "Return to side-by-side view" : "Expand this track to full width"}">
+            ${isExpanded ? "Side-by-Side" : "Expand"}
+          </button>
         </div>
       </div>
-      <div class="diff-body">${renderedLines}</div>
+      <div class="diff-file-tabs">${tabsHTML}</div>
+      ${bodyHTML}
     `;
 
-    box.querySelectorAll(".diff-nav button").forEach((btn) => {
+    box.querySelectorAll(".diff-file-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const nextPath = tab.getAttribute("data-tab-path");
+        state.selectedFile[side] = nextPath;
+        renderTrackPanel(
+          side,
+          side === "godi" ? "panel-godi" : "panel-conv",
+          side === "godi" ? "godi Data Graph (demo/gatekeeper/)" : "Conventional Go (demo/conventional/)",
+        );
+        renderDiffBox(side, containerId, label);
+        if (state.diffMode === "all") {
+          scrollPaneToFile(side, nextPath);
+        }
+      });
+    });
+
+    box.querySelectorAll(".diff-nav button[data-dir]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const delta = Number(btn.getAttribute("data-dir"));
         const nextIdx = (idx + delta + changed.length) % changed.length;
@@ -387,6 +609,14 @@
         renderEvolution();
       });
     });
+
+    const expandBtn = box.querySelector('button[data-action="toggle-expand"]');
+    if (expandBtn) {
+      expandBtn.addEventListener("click", () => {
+        state.diffLayout = isExpanded ? "split" : side;
+        renderDiffWorkspace();
+      });
+    }
   }
 
   // =========================================================================

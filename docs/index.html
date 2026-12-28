@@ -58,7 +58,7 @@
           <span><i class="dot dot-modified"></i> Existing file modified</span>
           <span><i class="dot dot-added"></i> New file added</span>
           <span><i class="dot dot-untouched"></i> Untouched (0 lines changed)</span>
-          <span style="color:var(--text-dim);">Tip: click any colored file chip to inspect its real <code class="mono">git diff</code> &middot; &larr;/&rarr; switches steps</span>
+          <span style="color:var(--text-dim);">Click any colored file to inspect its diff &middot; &larr;/&rarr; switches steps</span>
         </div>
       </div>
 
@@ -67,9 +67,29 @@
         <div class="track-panel track-godi" id="panel-godi"></div>
       </div>
 
-      <div class="diff-split">
-        <div class="diff-box" id="diff-conv"></div>
-        <div class="diff-box" id="diff-godi"></div>
+      <div class="diff-workspace" id="diff-workspace">
+        <div class="diff-toolbar">
+          <div class="diff-toolbar-left">
+            <h3 class="section-title" id="diff-workspace-title">Changed File Diffs</h3>
+            <span class="diff-toolbar-hint">Switch files directly inside each pane, or expand one track to full width.</span>
+          </div>
+          <div class="diff-toolbar-controls">
+            <div class="segmented" id="diff-layout-controls" role="group" aria-label="Diff layout">
+              <button class="seg-btn active" data-layout="split" type="button">Side-by-Side</button>
+              <button class="seg-btn" data-layout="conventional" type="button"><i class="dot dot-conv"></i> Conventional</button>
+              <button class="seg-btn" data-layout="godi" type="button"><i class="dot dot-godi"></i> godi</button>
+            </div>
+            <div class="segmented" id="diff-mode-controls" role="group" aria-label="Diff view mode">
+              <button class="seg-btn active" data-mode="single" type="button">Selected file</button>
+              <button class="seg-btn" data-mode="all" type="button">All changed files</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="diff-split" id="diff-split">
+          <div class="diff-box diff-conv" id="diff-conv"></div>
+          <div class="diff-box diff-godi" id="diff-godi"></div>
+        </div>
       </div>
     </section>
 
