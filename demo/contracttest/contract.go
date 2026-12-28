@@ -382,20 +382,19 @@ func Run(t *testing.T, newHandler Factory) {
 
 	t.Run("CommitPromote_runsAuthorAndArtifactBranchesInParallelWithSingleflight", func(t *testing.T) {
 		h := newHarness(t, newHandler, wire.DefaultMaxBodyBytes)
-		h.git.SeedCommit(domain.CommitRecord{SHA: "cafe123", AuthorEmail: "alice@example.com"})
+		sha := h.git.SeedCommit("alice@example.com")
 		h.dir.SeedEmail("alice@example.com", "alice")
 		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
 		ids := []domain.ArtifactID{"api@v1", "worker@v1", "web@v1"}
 		h.seedSignedBundle(ids...)
 
 		const delay = 25 * time.Millisecond
-		h.git.SetLookupDelay(delay)
 		h.dir.SetLookupDelay(delay)
 		h.art.SetLookupDelay(delay)
 
 		start := time.Now()
 		rec := h.post(t, "/webhooks/git-tag",
-			`{"ref":"refs/tags/prod/v1.0.0","head_commit":{"id":"cafe123"},"artifacts":["api@v1","worker@v1","web@v1"],"repository":"acme/payments","pusher":{"name":"ci"}}`,
+			`{"ref":"refs/tags/prod/v1.0.0","head_commit":{"id":"`+string(sha)+`"},"artifacts":["api@v1","worker@v1","web@v1"],"repository":"acme/payments","pusher":{"name":"ci"}}`,
 			map[string]string{
 				auth.HeaderCallerSubject: "git-webhook",
 				auth.HeaderCallerTeam:    "ci",
@@ -408,8 +407,8 @@ func Run(t *testing.T, newHandler Factory) {
 			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 		}
 
-		// Sequential time would be ~75ms (git+email+author) + 3*50ms (artifacts+scans) = ~225ms.
-		// Parallel execution runs both branches concurrently in ~75-100ms.
+		// Sequential time would be ~50ms+ (git+email+author) + 3*50ms (artifacts+scans) = ~200ms+.
+		// Parallel execution runs both branches concurrently in ~55-90ms.
 		if elapsed > 180*time.Millisecond {
 			t.Fatalf("expected parallel execution (<180ms), took %v", elapsed)
 		}
@@ -422,9 +421,6 @@ func Run(t *testing.T, newHandler Factory) {
 			t.Fatalf("unexpected webhook response: %+v", got)
 		}
 
-		if h.git.CommitLookupCount("cafe123") != 1 {
-			t.Fatalf("expected 1 git lookup, got %d", h.git.CommitLookupCount("cafe123"))
-		}
 		if h.dir.EmailLookupCount("alice@example.com") != 1 {
 			t.Fatalf("expected 1 email lookup, got %d", h.dir.EmailLookupCount("alice@example.com"))
 		}
@@ -486,7 +482,7 @@ func Run(t *testing.T, newHandler Factory) {
 
 	t.Run("ErrorStatusMapping_handlesInboundAndOutboundFailures", func(t *testing.T) {
 		h := newHarness(t, newHandler, wire.DefaultMaxBodyBytes)
-		h.git.SeedCommit(domain.CommitRecord{SHA: "deadbeef", AuthorEmail: "alice@example.com"})
+		sha := h.git.SeedCommit("alice@example.com")
 		h.dir.SeedEmail("alice@example.com", "alice")
 		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
 		h.seedSignedBundle("api@v1")
@@ -523,14 +519,14 @@ func Run(t *testing.T, newHandler Factory) {
 			{
 				name:       "invalid webhook ref -> 400",
 				path:       "/webhooks/git-tag",
-				body:       `{"ref":"refs/heads/main","head_commit":{"id":"deadbeef"},"artifacts":["api@v1"]}`,
+				body:       `{"ref":"refs/heads/main","head_commit":{"id":"` + string(sha) + `"},"artifacts":["api@v1"]}`,
 				headers:    map[string]string{auth.HeaderCallerSubject: "ci", "X-Webhook-Delivery": "CI-1"},
 				wantStatus: http.StatusBadRequest,
 			},
 			{
 				name:       "missing webhook delivery header -> 400",
 				path:       "/webhooks/git-tag",
-				body:       `{"ref":"refs/tags/prod/v1.0.0","head_commit":{"id":"deadbeef"},"artifacts":["api@v1"]}`,
+				body:       `{"ref":"refs/tags/prod/v1.0.0","head_commit":{"id":"` + string(sha) + `"},"artifacts":["api@v1"]}`,
 				headers:    authed,
 				wantStatus: http.StatusBadRequest,
 			},

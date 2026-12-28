@@ -163,7 +163,7 @@ Real services do not receive pre-validated bare Go structs over the wire—inbou
 ### What did NOT change
 Because every business module already depended solely on `source.Source[AuthorScope|GateScope|ArtifactScope, T]` returning `(T, error)`:
 
-- **0 changes** to `author_profile`, `author_risk`, `author_trust`, `commit_record`, `author_by_email`, `promote_env`, `artifact_record`, `vuln_report`, `artifact_assessment`, `gate_decision`, `promotion_writer`, or any of their unit tests.
+- **0 changes** to `author_profile`, `author_risk`, `author_trust`, `commit_author`, `promote_env`, `artifact_record`, `vuln_report`, `artifact_assessment`, `gate_decision`, `promotion_writer`, or any of their unit tests.
 - **0 changes** to any of the 7 policy plugins (`signature`, `vulnerabilities`, `freshness`, `freeze-window`, `author-risk`, `regex` × 2) or their unit tests.
 - **Singleflight JSON decoding for free:** Running the server (`go run .`) and hitting it with `go run ./cmd/client` logs `commitPromotePayload` (`COMPUTES=1, HITS=2`) alongside outbound collaborator calls in the exact same DAG trace.
 

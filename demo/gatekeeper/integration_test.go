@@ -237,7 +237,7 @@ func TestIntegration_DryRunPromoteAndPolicies(t *testing.T) {
 func TestIntegration_InboundIOFailureModesMapToHTTPStatus(t *testing.T) {
 	handler, ctrl := setUpIntegration(t)
 
-	ctrl.gitRepo.SeedCommit(domain.CommitRecord{SHA: "deadbeef", AuthorEmail: "alice@example.com"})
+	sha := ctrl.gitRepo.SeedCommit("alice@example.com")
 	ctrl.directory.SeedEmail("alice@example.com", "alice")
 	ctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
 	ctrl.artifacts.SeedArtifact(domain.ArtifactRecord{
@@ -287,7 +287,7 @@ func TestIntegration_InboundIOFailureModesMapToHTTPStatus(t *testing.T) {
 		{
 			name:       "unparseable webhook tag ref",
 			path:       "/webhooks/git-tag",
-			body:       `{"ref":"refs/heads/main","head_commit":{"id":"deadbeef"},"artifacts":["api@v1"]}`,
+			body:       `{"ref":"refs/heads/main","head_commit":{"id":"` + string(sha) + `"},"artifacts":["api@v1"]}`,
 			headers:    map[string]string{auth.HeaderCallerSubject: "git-webhook", gatekeeper.HeaderWebhookDelivery: "CI-1"},
 			wantStatus: http.StatusBadRequest,
 			wantSubstr: "refs/tags/",
@@ -295,7 +295,7 @@ func TestIntegration_InboundIOFailureModesMapToHTTPStatus(t *testing.T) {
 		{
 			name:       "missing webhook delivery header blocks write",
 			path:       "/webhooks/git-tag",
-			body:       `{"ref":"refs/tags/prod/v1.0.0","head_commit":{"id":"deadbeef"},"artifacts":["api@v1"]}`,
+			body:       `{"ref":"refs/tags/prod/v1.0.0","head_commit":{"id":"` + string(sha) + `"},"artifacts":["api@v1"]}`,
 			headers:    authed,
 			wantStatus: http.StatusBadRequest,
 			wantSubstr: gatekeeper.HeaderWebhookDelivery,
@@ -623,9 +623,8 @@ func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(t *testing.T) {
 	handler, ctrl := setUpIntegration(t)
 	ctrl.artifacts.SetLookupDelay(8 * time.Millisecond)
 	ctrl.directory.SetLookupDelay(8 * time.Millisecond)
-	ctrl.gitRepo.SetLookupDelay(8 * time.Millisecond)
 
-	ctrl.gitRepo.SeedCommit(domain.CommitRecord{SHA: "cafe123", AuthorEmail: "alice@example.com"})
+	sha := ctrl.gitRepo.SeedCommit("alice@example.com")
 	ctrl.directory.SeedEmail("alice@example.com", "alice")
 	ctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
 	artifactsList := []domain.ArtifactID{"api@v1", "worker@v1", "web@v1"}
@@ -634,7 +633,7 @@ func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(t *testing.T) {
 		ctrl.artifacts.SeedArtifact(domain.ArtifactRecord{
 			ID:        id,
 			Digest:    digest,
-			CommitSHA: "cafe123",
+			CommitSHA: sha,
 			KeyID:     "releng-2026",
 			Signature: ctrl.keystore.Sign("releng-2026", digest),
 			CreatedAt: ctrl.now.Add(-2 * time.Hour),
@@ -644,7 +643,7 @@ func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(t *testing.T) {
 
 	caller := domain.Caller{Subject: "git-webhook", Team: "ci", IsBot: true}
 	rec := doJSONRequest(t, handler, "/webhooks/git-tag",
-		`{"ref":"refs/tags/prod/v1.0.0","head_commit":{"id":"cafe123"},"artifacts":["api@v1","worker@v1","web@v1"],"repository":"acme/payments"}`,
+		`{"ref":"refs/tags/prod/v1.0.0","head_commit":{"id":"`+string(sha)+`"},"artifacts":["api@v1","worker@v1","web@v1"],"repository":"acme/payments"}`,
 		map[string]string{
 			auth.HeaderCallerSubject:         "git-webhook",
 			auth.HeaderCallerTeam:            "ci",
@@ -686,9 +685,6 @@ func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
-	}
-	if ctrl.gitRepo.CommitLookupCount("cafe123") != 1 {
-		t.Fatalf("expected 1 git commit lookup, got %d", ctrl.gitRepo.CommitLookupCount("cafe123"))
 	}
 	if ctrl.directory.EmailLookupCount("alice@example.com") != 1 {
 		t.Fatalf("expected 1 directory email lookup, got %d", ctrl.directory.EmailLookupCount("alice@example.com"))

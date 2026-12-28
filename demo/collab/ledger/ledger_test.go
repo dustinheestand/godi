@@ -21,7 +21,7 @@ func TestLedger_persistsJSONLAndReplaysAcrossRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "promotions.jsonl")
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 
-	led1, err := ledger.Open(path, os.ReadFile, ledger.AppendLine)
+	led1, err := ledger.Open(path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestLedger_persistsJSONLAndReplaysAcrossRestart(t *testing.T) {
 	_ = f.Close()
 
 	// Re-open from disk as a simulated restart.
-	led2, err := ledger.Open(path, os.ReadFile, ledger.AppendLine)
+	led2, err := ledger.Open(path)
 	if err != nil {
 		t.Fatalf("re-open Ledger: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestLedger_persistsJSONLAndReplaysAcrossRestart(t *testing.T) {
 	}
 }
 
-func TestLedgerModule_wiresFromInjectedCollaborators(t *testing.T) {
+func TestLedgerModule_wiresFromInjectedConfig(t *testing.T) {
 	ledMod, ctrl := ledgertest.Module(t)
 	var led *ledger.Ledger
 	app := fxtest.New(t, fx.NopLogger, ledMod, fx.Populate(&led))
@@ -117,7 +117,7 @@ func TestLedgerModule_wiresFromInjectedCollaborators(t *testing.T) {
 
 func TestLedger_errorPaths(t *testing.T) {
 	t.Run("canceled context", func(t *testing.T) {
-		led, err := ledger.Open(filepath.Join(t.TempDir(), "promotions.jsonl"), os.ReadFile, ledger.AppendLine)
+		led, err := ledger.Open(filepath.Join(t.TempDir(), "promotions.jsonl"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -129,7 +129,7 @@ func TestLedger_errorPaths(t *testing.T) {
 	})
 
 	t.Run("open directory as file fails", func(t *testing.T) {
-		if _, err := ledger.Open(t.TempDir(), os.ReadFile, ledger.AppendLine); err == nil {
+		if _, err := ledger.Open(t.TempDir()); err == nil {
 			t.Fatal("expected error opening directory as JSONL file")
 		}
 	})
@@ -139,14 +139,14 @@ func TestLedger_errorPaths(t *testing.T) {
 		if err := os.WriteFile(path, []byte("{not-json\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ledger.Open(path, os.ReadFile, ledger.AppendLine); err == nil {
+		if _, err := ledger.Open(path); err == nil {
 			t.Fatal("expected error for corrupt JSONL")
 		}
 	})
 
 	t.Run("unwritable path fails append without mutating state", func(t *testing.T) {
 		missingDirPath := filepath.Join(t.TempDir(), "missing-subdir", "promotions.jsonl")
-		led, err := ledger.Open(missingDirPath, os.ReadFile, ledger.AppendLine)
+		led, err := ledger.Open(missingDirPath)
 		if err != nil {
 			t.Fatalf("Open: %v", err)
 		}
@@ -162,23 +162,8 @@ func TestLedger_errorPaths(t *testing.T) {
 		}
 	})
 
-	t.Run("injected WriteLineFunc error propagates cleanly", func(t *testing.T) {
-		boom := errors.New("disk full")
-		led, err := ledger.Open(filepath.Join(t.TempDir(), "promotions.jsonl"), os.ReadFile, func(string, []byte) error { return boom })
-		if err != nil {
-			t.Fatalf("Open: %v", err)
-		}
-		if _, err := led.RecordPromotion(t.Context(), ledger.RecordInput{
-			Env:         domain.EnvProd,
-			ArtifactIDs: []domain.ArtifactID{"api@v1"},
-			Now:         time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC),
-		}); !errors.Is(err, boom) {
-			t.Fatalf("got err %v, want %v", err, boom)
-		}
-	})
-
 	t.Run("unencodable timestamp fails marshal cleanly", func(t *testing.T) {
-		led, err := ledger.Open(filepath.Join(t.TempDir(), "promotions.jsonl"), os.ReadFile, ledger.AppendLine)
+		led, err := ledger.Open(filepath.Join(t.TempDir(), "promotions.jsonl"))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -77,7 +77,7 @@ func newIntegrationEnv(t *testing.T) *integrationEnv {
 
 	initGitRepo(t, repoDir)
 
-	led, err := ledger.Open(filepath.Join(root, "promotions.jsonl"), os.ReadFile, ledger.AppendLine)
+	led, err := ledger.Open(filepath.Join(root, "promotions.jsonl"))
 	if err != nil {
 		t.Fatalf("open ledger: %v", err)
 	}
@@ -99,7 +99,7 @@ func newIntegrationEnv(t *testing.T) *integrationEnv {
 		emailLookups:  make(map[string]int),
 		keystoreStore: &keystore.Store{FS: os.DirFS(keysDir)},
 		policyStore:   &policyfile.Store{FS: os.DirFS(configDir), FreezePath: policyfile.DefaultFreezePath},
-		gitRepoClient: &gitrepo.Client{RepoDir: repoDir, Run: gitrepo.ExecGit},
+		gitRepoClient: &gitrepo.Client{RepoDir: repoDir},
 		ledger:        led,
 		nowFn:         func() time.Time { return now },
 	}

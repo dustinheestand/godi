@@ -4,9 +4,9 @@ package ledgertest
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
@@ -19,38 +19,31 @@ import (
 // Controller drives and inspects a real file-backed *ledger.Ledger during tests.
 type Controller struct {
 	t      testing.TB
+	path   string
 	ledger *ledger.Ledger
-
-	mu          sync.Mutex
-	commitErr   error
-	commitCount int
 }
 
 // New returns a real *ledger.Ledger backed by promotions.jsonl inside
 // t.TempDir() and its behavioral Controller.
 func New(t testing.TB) (*ledger.Ledger, *Controller) {
 	t.Helper()
-	ctrl := &Controller{t: t}
-	led, err := ledger.Open(filepath.Join(t.TempDir(), "promotions.jsonl"), os.ReadFile, ctrl.writeLine)
+	path := filepath.Join(t.TempDir(), "promotions.jsonl")
+	led, err := ledger.Open(path)
 	if err != nil {
 		t.Fatalf("ledgertest.New: %v", err)
 	}
-	ctrl.ledger = led
-	return led, ctrl
+	return led, &Controller{t: t, path: path, ledger: led}
 }
 
 // Module wires ledger.Module() backed by promotions.jsonl in t.TempDir() and
 // returns its behavioral Controller.
 func Module(t testing.TB) (fx.Option, *Controller) {
 	t.Helper()
-	ctrl := &Controller{t: t}
+	path := filepath.Join(t.TempDir(), "promotions.jsonl")
+	ctrl := &Controller{t: t, path: path}
 	opt := fx.Options(
 		ledger.Module(),
-		fx.Supply(
-			ledger.Config{Path: filepath.Join(t.TempDir(), "promotions.jsonl")},
-			ledger.ReadFileFunc(os.ReadFile),
-			ledger.WriteLineFunc(ctrl.writeLine),
-		),
+		fx.Supply(ledger.Config{Path: path}),
 		fx.Invoke(func(l *ledger.Ledger) { ctrl.ledger = l }),
 	)
 	return opt, ctrl
@@ -67,10 +60,16 @@ func (c *Controller) SeedAlreadyPromoted(env domain.Environment, id domain.Artif
 	}
 }
 
-func (c *Controller) FailCommits(err error) {
-	c.mu.Lock()
-	c.commitErr = err
-	c.mu.Unlock()
+// FailCommits induces a real OS write failure by replacing the ledger file path
+// with a directory so subsequent append attempts fail with EISDIR.
+func (c *Controller) FailCommits() {
+	c.t.Helper()
+	if err := os.Remove(c.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		c.t.Fatalf("ledgertest.FailCommits remove: %v", err)
+	}
+	if err := os.Mkdir(c.path, 0o755); err != nil {
+		c.t.Fatalf("ledgertest.FailCommits mkdir: %v", err)
+	}
 }
 
 func (c *Controller) RecordedPromotions() []domain.PromotionReceipt {
@@ -78,18 +77,5 @@ func (c *Controller) RecordedPromotions() []domain.PromotionReceipt {
 }
 
 func (c *Controller) CommitCount() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.commitCount
-}
-
-func (c *Controller) writeLine(path string, line []byte) error {
-	c.mu.Lock()
-	c.commitCount++
-	err := c.commitErr
-	c.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	return ledger.AppendLine(path, line)
+	return len(c.ledger.ListPromotions())
 }

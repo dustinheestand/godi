@@ -1,9 +1,8 @@
 // Package ledger implements a durable, append-only promotion ledger backed by
 // a JSONL (newline-delimited JSON) file.
 //
-// Module asks DI for Config, ReadFileFunc, and WriteLineFunc with zero secret
-// defaults: production supplies os.ReadFile and AppendLine; tests use
-// ledgertest.Module.
+// Module asks DI for Config with zero secret defaults: production supplies the
+// on-disk ledger path; tests use ledgertest.Module backed by t.TempDir().
 package ledger
 
 import (
@@ -29,24 +28,10 @@ type Config struct {
 	Path string
 }
 
-// ReadFileFunc reads the existing JSONL ledger file on startup replay.
-type ReadFileFunc func(path string) ([]byte, error)
-
-// WriteLineFunc persists a single encoded JSONL receipt line.
-type WriteLineFunc func(path string, line []byte) error
-
-type moduleIn struct {
-	fx.In
-
-	Config    Config
-	ReadFile  ReadFileFunc
-	WriteLine WriteLineFunc
-}
-
-// Module provides *Ledger wired from injected Config, ReadFileFunc, and WriteLineFunc.
+// Module provides *Ledger wired from injected Config.
 func Module() fx.Option {
-	return fx.Provide(func(in moduleIn) (*Ledger, error) {
-		return Open(in.Config.Path, in.ReadFile, in.WriteLine)
+	return fx.Provide(func(cfg Config) (*Ledger, error) {
+		return Open(cfg.Path)
 	})
 }
 
@@ -69,8 +54,7 @@ type promoKey struct {
 // Open, it replays existing lines to restore monotonic versioning and
 // duplicate-promotion conflict checks across restarts.
 type Ledger struct {
-	path      string
-	writeLine WriteLineFunc
+	path string
 
 	mu       sync.Mutex
 	version  int64
@@ -79,14 +63,13 @@ type Ledger struct {
 }
 
 // Open opens (or initializes on first write) an append-only JSONL ledger at
-// path using readFile for startup replay and writeLine for persisting commits.
-func Open(path string, readFile ReadFileFunc, writeLine WriteLineFunc) (*Ledger, error) {
+// path, replaying any existing records on startup.
+func Open(path string) (*Ledger, error) {
 	l := &Ledger{
-		path:      path,
-		writeLine: writeLine,
-		promoted:  make(map[promoKey]bool),
+		path:     path,
+		promoted: make(map[promoKey]bool),
 	}
-	data, err := readFile(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return l, nil
@@ -152,7 +135,7 @@ func (l *Ledger) RecordPromotion(ctx context.Context, in RecordInput) (domain.Pr
 	if err != nil {
 		return domain.PromotionReceipt{}, fmt.Errorf("ledger: encoding receipt: %w", err)
 	}
-	if err := l.writeLine(l.path, append(raw, '\n')); err != nil {
+	if err := appendLine(l.path, append(raw, '\n')); err != nil {
 		return domain.PromotionReceipt{}, err
 	}
 
@@ -173,8 +156,7 @@ func (l *Ledger) ListPromotions() []domain.PromotionReceipt {
 	return out
 }
 
-// AppendLine appends line to path and fsyncs the file before closing.
-func AppendLine(path string, line []byte) error {
+func appendLine(path string, line []byte) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return fmt.Errorf("ledger: opening %q: %w", path, err)

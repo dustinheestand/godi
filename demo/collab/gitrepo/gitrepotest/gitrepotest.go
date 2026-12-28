@@ -1,13 +1,16 @@
 // Package gitrepotest wires gitrepo.Module() (or a real *gitrepo.Client) backed
-// by a fast in-process git runner function alongside a behavioral Controller.
+// by a real `git init` repository inside t.TempDir() alongside a behavioral
+// Controller.
 package gitrepotest
 
 import (
-	"context"
-	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"go.uber.org/fx"
 
@@ -15,94 +18,84 @@ import (
 	"github.com/dustinheestand/godi/demo/domain"
 )
 
-// Controller seeds commit metadata, injects subprocess failures/delays, and
-// counts invocations for a real *gitrepo.Client in tests.
+// Controller seeds real git commits and induces repository failures against a
+// real *gitrepo.Client in tests.
 type Controller struct {
-	mu      sync.Mutex
-	commits map[domain.CommitSHA]domain.CommitRecord
-	counts  map[domain.CommitSHA]int
-	failErr error
-	delay   time.Duration
+	t   testing.TB
+	dir string
+
+	mu  sync.Mutex
+	seq int
 }
 
-func newController() *Controller {
-	return &Controller{
-		commits: make(map[domain.CommitSHA]domain.CommitRecord),
-		counts:  make(map[domain.CommitSHA]int),
+func initRepo(t testing.TB) string {
+	t.Helper()
+	dir := t.TempDir()
+	cmd := exec.Command("git", "init", "-q", "-b", "main")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("gitrepotest git init: %v (%s)", err, out)
 	}
+	return dir
 }
 
-// New returns a real *gitrepo.Client configured for testing and its Controller.
+// New returns a real *gitrepo.Client backed by a temporary git repository and
+// its behavioral Controller.
 func New(t testing.TB) (*gitrepo.Client, *Controller) {
 	t.Helper()
-	ctrl := newController()
-	return &gitrepo.Client{RepoDir: "/test/repo", Run: ctrl.run}, ctrl
+	dir := initRepo(t)
+	return &gitrepo.Client{RepoDir: dir}, &Controller{t: t, dir: dir}
 }
 
-// Module wires gitrepo.Module() backed by an in-process RunFunc and returns its Controller.
+// Module wires gitrepo.Module() backed by a temporary git repository and
+// returns its behavioral Controller.
 func Module(t testing.TB) (fx.Option, *Controller) {
 	t.Helper()
-	ctrl := newController()
+	dir := initRepo(t)
+	ctrl := &Controller{t: t, dir: dir}
 	opt := fx.Options(
 		gitrepo.Module(),
-		fx.Supply(
-			gitrepo.Config{RepoDir: "/test/repo"},
-			gitrepo.RunFunc(ctrl.run),
-		),
+		fx.Supply(gitrepo.Config{RepoDir: dir}),
 	)
 	return opt, ctrl
 }
 
-func (c *Controller) SeedCommit(rec domain.CommitRecord) {
-	c.mu.Lock()
-	c.commits[rec.SHA] = rec
-	c.mu.Unlock()
-}
-
-func (c *Controller) FailLookups(err error) {
-	c.mu.Lock()
-	c.failErr = err
-	c.mu.Unlock()
-}
-
-func (c *Controller) SetLookupDelay(d time.Duration) {
-	c.mu.Lock()
-	c.delay = d
-	c.mu.Unlock()
-}
-
-func (c *Controller) CommitLookupCount(sha domain.CommitSHA) int {
+// SeedCommit creates a real empty commit authored by authorEmail and returns
+// its full 40-character SHA.
+func (c *Controller) SeedCommit(authorEmail string) domain.CommitSHA {
+	c.t.Helper()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.counts[sha]
+	c.seq++
+
+	commitCmd := exec.Command("git", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-q", "-m", fmt.Sprintf("seed commit %d", c.seq))
+	commitCmd.Dir = c.dir
+	commitCmd.Env = append(commitCmd.Environ(),
+		"GIT_AUTHOR_NAME=Release Author",
+		"GIT_AUTHOR_EMAIL="+authorEmail,
+		"GIT_COMMITTER_NAME=Release Author",
+		"GIT_COMMITTER_EMAIL="+authorEmail,
+	)
+	if out, err := commitCmd.CombinedOutput(); err != nil {
+		c.t.Fatalf("gitrepotest SeedCommit: %v (%s)", err, out)
+	}
+
+	revCmd := exec.Command("git", "rev-parse", "HEAD")
+	revCmd.Dir = c.dir
+	out, err := revCmd.CombinedOutput()
+	if err != nil {
+		c.t.Fatalf("gitrepotest rev-parse: %v (%s)", err, out)
+	}
+	return domain.CommitSHA(strings.TrimSpace(string(out)))
 }
 
-func (c *Controller) run(ctx context.Context, _ string, args ...string) ([]byte, []byte, error) {
-	var sha domain.CommitSHA
-	if len(args) > 0 {
-		sha = domain.CommitSHA(args[len(args)-1])
-	}
+// FailLookups breaks the temporary git repository so subsequent `git show`
+// invocations fail with a real non-NotFound git error.
+func (c *Controller) FailLookups() {
+	c.t.Helper()
 	c.mu.Lock()
-	c.counts[sha]++
-	injectErr := c.failErr
-	d := c.delay
-	rec, ok := c.commits[sha]
-	c.mu.Unlock()
-
-	if injectErr != nil {
-		return nil, []byte(injectErr.Error()), injectErr
+	defer c.mu.Unlock()
+	if err := os.Rename(filepath.Join(c.dir, ".git"), filepath.Join(c.dir, ".git.disabled")); err != nil {
+		c.t.Fatalf("gitrepotest FailLookups: %v", err)
 	}
-	if d > 0 {
-		timer := time.NewTimer(d)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			return nil, nil, ctx.Err()
-		}
-	}
-	if !ok {
-		return nil, []byte("fatal: bad object " + string(sha)), errors.New("exit status 128")
-	}
-	return []byte(rec.AuthorEmail + "\n"), nil, nil
 }

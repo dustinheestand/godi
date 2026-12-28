@@ -318,14 +318,14 @@ var stepDefinitions = []stepMeta{
 		ShortTitle:  "Step 4: Git-Tag Webhook",
 		Title:       "Step 4 — Add POST /webhooks/git-tag with parallel git + directory chain",
 		Requirement: "Accept third-party permissive JSON webhooks with no author field, environment embedded in refs/tags/<env>/<tag>, and ticket ID in X-Webhook-Delivery. Resolve AuthorHandle via real git show -> Directory.LookupAuthorByEmail in parallel with artifact/Ed25519/vuln fan-out.",
-		HonestTakeaway: "Full verifiability payoff: godi writes more prod code (+298 vs. +137), but 23/25 existing unit tests stay untouched, each new hop gets a 1-collaborator unit test, and setUpIntegration simply adds one gitrepotest.New(t) call. Conventional Go edits DryRun, Promote, evaluateGate, AND adds git init/commit + GET /v1/users to its bespoke integration harness.",
+		HonestTakeaway: "Full verifiability payoff: godi writes more prod code, but 23/25 existing unit tests stay untouched, the tightly coupled 2-hop git -> email chain lives in one cohesive commit_author.go tested with just its two direct fakes (gitrepotest + directorytest), and setUpIntegration simply adds one gitrepotest.Module(t) call. Conventional Go edits DryRun, Promote, evaluateGate, AND adds git init/commit + GET /v1/users to its bespoke integration harness.",
 		WinnerBadge: "godi: 23/25 unit tests untouched",
 		WinnerSide:  "godi",
-		CollabTestGodi: "1 per hop (gitrepo / directory)",
+		CollabTestGodi: "2 direct fakes (gitrepo + directory)",
 		CollabTestConv: "7 collabs + git init + /v1/users mux",
 		HighlightsGodi: []string{
 			"23/25 existing unit tests untouched — only scopes_test.go & http_test.go (plus integration_test.go) change for the new route.",
-			"commit_record_test.go wires ONLY gitrepotest; author_by_email_test.go wires ONLY directorytest — both fakes reused directly in integration tests.",
+			"commit_author_test.go wires ONLY its two direct behavioral fakes (gitrepotest + directorytest) — no pre-shredded CommitRecord Source needed until a second consumer appears.",
 			"DryRun, Promote, promote_env, gate_decision, and all 8 policies & their unit tests have 0 lines changed.",
 		},
 		HighlightsConv: []string{
@@ -479,7 +479,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 	freezeTestPath := filepath.Join(repoDir, "demo/gatekeeper/freeze_policy_test.go")
 	riskTestPath := filepath.Join(repoDir, "demo/gatekeeper/risk_policy_test.go")
 	promoteEnvTestPath := filepath.Join(repoDir, "demo/gatekeeper/promote_env_test.go")
-	authorByEmailTestPath := filepath.Join(repoDir, "demo/gatekeeper/author_by_email_test.go")
+	commitAuthorTestPath := filepath.Join(repoDir, "demo/gatekeeper/commit_author_test.go")
 
 	convFreezeCode, err := extractGoFunc(convIntegPath, "func TestIntegration_FreezeWindowLiveDiskReload(")
 	if err != nil {
@@ -512,7 +512,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 	if err != nil {
 		return testabilityData{}, err
 	}
-	godiAuthorByEmailCode, err := extractGoSlice(authorByEmailTestPath, "type authorByEmailController struct", "func TestAuthorByEmailSource_propagatesDirectoryBackendError(")
+	godiCommitAuthorCode, err := extractGoSlice(commitAuthorTestPath, "type commitAuthorController struct", "func TestCommitAuthorSource_propagatesDirectoryBackendError(")
 	if err != nil {
 		return testabilityData{}, err
 	}
@@ -548,15 +548,15 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 			FakePackage:     "directorytest.Module(t)",
 			IOModality:      "Outbound HTTP+JSON",
 			RealCodeTested:  "Real directory.Module() + *directory.Client HTTP requests, query escaping, JSON parsing & 404 mapping over loopback httptest.Server",
-			UnitTestFile:    "author_profile_test.go, author_by_email_test.go, promote_env_test.go",
+			UnitTestFile:    "author_profile_test.go, commit_author_test.go, promote_env_test.go",
 			IntegrationUsed: "integration_test.go (unmodified ServiceModule)",
 		},
 		{
 			Collaborator:    "collab/gitrepo",
 			FakePackage:     "gitrepotest.Module(t)",
 			IOModality:      "exec: git show",
-			RealCodeTested:  "Real gitrepo.Module() + *gitrepo.Client argument construction, stdout/stderr parsing & unknown-object mapping",
-			UnitTestFile:    "commit_record_test.go",
+			RealCodeTested:  "Real gitrepo.Module() + *gitrepo.Client running real git show against a temporary git init repo in t.TempDir()",
+			UnitTestFile:    "commit_author_test.go",
 			IntegrationUsed: "integration_test.go (unmodified ServiceModule)",
 		},
 		{
@@ -715,7 +715,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 			{
 				StepIndex: 4,
 				Title:     "Step 4: Verifying webhook git show -> email -> author resolution",
-				Summary:   "In conventional Go, the 2-hop resolveAuthor closure lives inside handleCommitPromote and runs inside evaluateGate, so verifying it requires real git init/commit + adding GET /v1/users to directoryMux() + the full 7-collaborator stack. In godi, commit_record_test.go (gitrepotest only) and author_by_email_test.go (directorytest only) isolate each hop cleanly — and reuse those exact fakes in integration tests.",
+				Summary:   "In conventional Go, the 2-hop resolveAuthor closure lives inside handleCommitPromote and runs inside evaluateGate, so verifying it requires real git init/commit + adding GET /v1/users to directoryMux() + the full 7-collaborator stack. In godi, commit_author_test.go keeps both tightly coupled hops in one cohesive module tested directly against gitrepotest + directorytest — reusing those exact behavioral fakes in integration tests without pre-shredding an unused intermediate Source.",
 				Conventional: featureTestSide{
 					File:          "demo/conventional/integration_test.go",
 					FuncName:      "TestIntegration_WebhookGitTagUsesRealGitRepoAndDirectory",
@@ -732,15 +732,15 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 					Code:     convWebhookCode,
 				},
 				Godi: featureTestSide{
-					File:             "demo/gatekeeper/author_by_email_test.go",
-					FuncName:         "setUpAuthorByEmail + TestAuthorByEmailSource_*",
-					Collaborators:    1,
-					CollaboratorList: []string{"directory (directorytest)"},
+					File:             "demo/gatekeeper/commit_author_test.go",
+					FuncName:         "setUpCommitAuthor + TestCommitAuthorSource_*",
+					Collaborators:    2,
+					CollaboratorList: []string{"gitrepo (gitrepotest)", "directory (directorytest)"},
 					UnrelatedFixtures: []string{
-						"None — commit_record_test.go similarly wires ONLY gitrepotest",
+						"None — zero artifacts, Ed25519 keys, vuln scans, freeze windows, or ledger",
 					},
-					Verifies: "Real fx wiring + real HTTP+JSON *directory.Client email lookup, 404 mapping, and zero-call short-circuit on upstream git errors.",
-					Code:     godiAuthorByEmailCode,
+					Verifies: "Real fx wiring + real *gitrepo.Client and *directory.Client: full SHA -> git -> email -> handle sequence, 404 mapping, and zero-call short-circuit on upstream SHA errors.",
+					Code:     godiCommitAuthorCode,
 				},
 			},
 		},
@@ -1050,7 +1050,7 @@ var liveScenarios = []scenarioSpec{
 		Label:        "POST /webhooks/git-tag (git + directory ∥ artifacts)",
 		Method:       http.MethodPost,
 		Path:         "/webhooks/git-tag",
-		Body:         `{"ref":"refs/tags/prod/v2.4.0","head_commit":{"id":"4bdaa4375bc522a5bd001855cf63b7c764c566d5"},"artifacts":["api@v1","worker@v1","web@v1"],"repository":"acme/payments"}`,
+		Body:         `{"ref":"refs/tags/prod/v2.4.0","head_commit":{"id":"{{COMMIT_SHA}}"},"artifacts":["api@v1","worker@v1","web@v1"],"repository":"acme/payments"}`,
 		Headers: map[string]string{
 			auth.HeaderCallerSubject: "git-webhook",
 			auth.HeaderCallerTeam:    "ci",
@@ -1149,7 +1149,6 @@ func runTraceScenario(sc scenarioSpec) (traceBundle, error) {
 
 	artCtrl.SetLookupDelay(2 * time.Millisecond)
 	dirCtrl.SetLookupDelay(2 * time.Millisecond)
-	gitCtrl.SetLookupDelay(2 * time.Millisecond)
 
 	if sc.ActiveFreeze {
 		pfCtrl.SetFreezeWindow(domain.FreezeWindow{
@@ -1159,8 +1158,8 @@ func runTraceScenario(sc scenarioSpec) (traceBundle, error) {
 		})
 	}
 
-	const commitSHA = "4bdaa4375bc522a5bd001855cf63b7c764c566d5"
-	gitCtrl.SeedCommit(domain.CommitRecord{SHA: commitSHA, AuthorEmail: "alice@example.com"})
+	commitSHA := gitCtrl.SeedCommit("alice@example.com")
+	body := strings.ReplaceAll(sc.Body, "{{COMMIT_SHA}}", string(commitSHA))
 	dirCtrl.SeedEmail("alice@example.com", "alice")
 	dirCtrl.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
 	dirCtrl.SeedAuthor(domain.AuthorProfile{Handle: "bob", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1})
@@ -1201,7 +1200,7 @@ func runTraceScenario(sc scenarioSpec) (traceBundle, error) {
 	defer func() { _ = app.Stop(ctx) }()
 
 	rec := scope.NewRecorder()
-	req := httptest.NewRequest(sc.Method, sc.Path, strings.NewReader(sc.Body))
+	req := httptest.NewRequest(sc.Method, sc.Path, strings.NewReader(body))
 	for k, v := range sc.Headers {
 		req.Header.Set(k, v)
 	}
@@ -1215,6 +1214,7 @@ func runTraceScenario(sc scenarioSpec) (traceBundle, error) {
 
 	rawStats := rec.Stats()
 	stats := make([]nodeStatJSON, len(rawStats))
+	gitCommitCount := 0
 	for i, st := range rawStats {
 		stats[i] = nodeStatJSON{
 			Scope:     st.Scope,
@@ -1223,6 +1223,9 @@ func runTraceScenario(sc scenarioSpec) (traceBundle, error) {
 			CacheHits: st.CacheHits,
 			Coalesced: st.Coalesced,
 			Errors:    st.Errors,
+		}
+		if st.Node == "commitAuthor" {
+			gitCommitCount += st.Computes
 		}
 	}
 
@@ -1242,7 +1245,7 @@ func runTraceScenario(sc scenarioSpec) (traceBundle, error) {
 		Label:          sc.Label,
 		Method:         sc.Method,
 		Path:           sc.Path,
-		RequestBody:    sc.Body,
+		RequestBody:    body,
 		RequestHeaders: sc.Headers,
 		Description:    sc.Description,
 		HTTPStatus:     resp.Code,
@@ -1255,7 +1258,7 @@ func runTraceScenario(sc scenarioSpec) (traceBundle, error) {
 			DirectoryAuthor: dirCtrl.AuthorLookupCount(sc.AuthorHandle),
 			DirectoryEmail:  dirCtrl.EmailLookupCount("alice@example.com"),
 			DirectoryTicket: dirCtrl.TicketRouteLookupCount("REL-9001"),
-			GitCommit:       gitCtrl.CommitLookupCount(commitSHA),
+			GitCommit:       gitCommitCount,
 			FreezeFileRead:  pfCtrl.ReadCount(),
 			LedgerCommit:    ledCtrl.CommitCount(),
 		},

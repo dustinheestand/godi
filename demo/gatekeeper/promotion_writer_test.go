@@ -91,10 +91,13 @@ func TestPromotionWriter_surfacesDuplicatePromotionConflict(t *testing.T) {
 
 func TestPromotionWriter_propagatesLedgerBackendError(t *testing.T) {
 	sut, ctrl := setUpPromotionWriter(t)
-	diskErr := errors.New("disk full")
-	ctrl.ledger.FailCommits(diskErr)
+	ctrl.ledger.FailCommits()
 
-	if _, err := sut(t.Context(), samplePromotionReq); !errors.Is(err, diskErr) {
-		t.Fatalf("got err %v, want %v", err, diskErr)
+	_, err := sut(t.Context(), samplePromotionReq)
+	if err == nil || errors.Is(err, ledger.ErrAlreadyPromoted) {
+		t.Fatalf("got err %v, want non-conflict ledger write error", err)
+	}
+	if ctrl.ledger.CommitCount() != 0 {
+		t.Fatalf("expected 0 commits after write error, got %d", ctrl.ledger.CommitCount())
 	}
 }

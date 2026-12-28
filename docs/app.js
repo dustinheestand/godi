@@ -716,9 +716,9 @@
       {
         id: "gitChain",
         x: 235, y: 24, w: 180, h: 66,
-        title: "commitRecord -> email",
-        sub: "git show + HTTP Dir email",
-        matchNodes: ["commitPromoteSHA", "commitRecord", "authorByEmail"],
+        title: "commitAuthor",
+        sub: "git show -> HTTP Dir email",
+        matchNodes: ["commitPromoteSHA", "commitAuthor"],
         endpointOnly: isHook,
         io: "exec git + HTTP Directory",
       },
@@ -727,7 +727,7 @@
         x: 235, y: 108, w: 180, h: 64,
         title: "AuthorHandle",
         sub: isHook ? "AuthorScope (async)" : "AuthorScope (sync JSON)",
-        matchNodes: isDry ? ["dryRunAuthor"] : isProm ? ["promoteAuthor"] : ["authorByEmail"],
+        matchNodes: isDry ? ["dryRunAuthor"] : isProm ? ["promoteAuthor"] : ["commitAuthor"],
         io: "Polymorphic AuthorScope",
       },
       {

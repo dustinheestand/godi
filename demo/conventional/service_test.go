@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -256,7 +255,7 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 	})
 
 	t.Run("ledger commit error -> 500 on promote and webhook", func(t *testing.T) {
-		failLedger, err := ledger.Open(filepath.Join(t.TempDir(), "promotions.jsonl"), os.ReadFile, func(string, []byte) error { return boom })
+		failLedger, err := ledger.Open(filepath.Join(t.TempDir(), "missing", "promotions.jsonl"))
 		if err != nil {
 			t.Fatalf("open failing ledger: %v", err)
 		}
