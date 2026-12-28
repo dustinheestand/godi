@@ -28,10 +28,6 @@ import (
 	"github.com/dustinheestand/godi/demo/wire"
 )
 
-type fixedClock struct{ now time.Time }
-
-func (c fixedClock) Now() time.Time { return c.now }
-
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (fn roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
@@ -121,7 +117,7 @@ func newIntegrationEnv(t *testing.T) *integrationEnv {
 		gitRepoClient: &gitrepo.Client{RepoDir: repoDir},
 		ledgerStore:   fileStore,
 		ledger:        &ledger.Ledger{Store: fileStore},
-		clock:         &clock.Clock{Source: fixedClock{now: now}},
+		clock:         &clock.Clock{NowFunc: func() time.Time { return now }},
 	}
 
 	env.artifactsClient = &artifacts.Client{

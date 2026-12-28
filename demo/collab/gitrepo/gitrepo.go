@@ -18,14 +18,7 @@ import (
 // ErrNotFound wraps domain.ErrNotFound when git reports an unknown revision.
 var ErrNotFound = fmt.Errorf("gitrepo: %w", domain.ErrNotFound)
 
-// Runner executes git subcommands in a working directory.
-type Runner interface {
-	Run(ctx context.Context, dir string, args ...string) (stdout, stderr []byte, err error)
-}
-
-type execRunner struct{}
-
-func (execRunner) Run(ctx context.Context, dir string, args ...string) ([]byte, []byte, error) {
+func execGit(ctx context.Context, dir string, args ...string) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer
@@ -36,10 +29,10 @@ func (execRunner) Run(ctx context.Context, dir string, args ...string) ([]byte, 
 }
 
 // Client queries a local git repository for commit provenance.
-// If Runner is nil, Client executes real `git` commands via os/exec.
+// If Run is nil, Client executes real `git` commands via os/exec.
 type Client struct {
 	RepoDir string
-	Runner  Runner
+	Run     func(ctx context.Context, dir string, args ...string) (stdout, stderr []byte, err error)
 }
 
 func (c *Client) LookupCommit(ctx context.Context, sha domain.CommitSHA) (domain.CommitRecord, error) {
@@ -51,11 +44,11 @@ func (c *Client) LookupCommit(ctx context.Context, sha domain.CommitSHA) (domain
 		return domain.CommitRecord{}, fmt.Errorf("%w: commit %q", ErrNotFound, sha)
 	}
 
-	runner := c.Runner
-	if runner == nil {
-		runner = execRunner{}
+	run := c.Run
+	if run == nil {
+		run = execGit
 	}
-	stdout, stderr, err := runner.Run(ctx, c.RepoDir, "show", "-s", "--format=%ae", rawSHA)
+	stdout, stderr, err := run(ctx, c.RepoDir, "show", "-s", "--format=%ae", rawSHA)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return domain.CommitRecord{}, ctxErr

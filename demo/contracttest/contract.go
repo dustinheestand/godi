@@ -130,8 +130,8 @@ func (h *harness) seedSignedBundle(ids ...domain.ArtifactID) {
 }
 
 var ignoreVerdicts = cmp.Options{
-	cmpopts.IgnoreFields(wire.ArtifactAssessmentJSON{}, "Verdicts"),
-	cmpopts.IgnoreFields(wire.GateDecisionJSON{}, "GateVerdicts"),
+	cmpopts.IgnoreFields(domain.ArtifactAssessment{}, "Verdicts"),
+	cmpopts.IgnoreFields(domain.GateDecision{}, "GateVerdicts"),
 }
 
 // Run executes the complete black-box HTTP contract suite against newHandler.
@@ -157,18 +157,20 @@ func Run(t *testing.T, newHandler Factory) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 			t.Fatalf("unmarshal: %v", err)
 		}
-		want := wire.NewDryRunResponse(domain.GateDecision{
-			Allowed:        true,
-			TargetEnv:      domain.EnvProd,
-			Initiator:      "alice",
-			InitiatorTrust: domain.TrustMaintainer,
-			RequestedBy:    domain.Caller{Subject: "ci-runner", Team: "platform", IsBot: true},
-			Assessments: []domain.ArtifactAssessment{
-				{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
-				{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: true},
-				{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: true},
+		want := wire.DryRunResponse{
+			Decision: domain.GateDecision{
+				Allowed:        true,
+				TargetEnv:      domain.EnvProd,
+				Initiator:      "alice",
+				InitiatorTrust: domain.TrustMaintainer,
+				RequestedBy:    domain.Caller{Subject: "ci-runner", Team: "platform", IsBot: true},
+				Assessments: []domain.ArtifactAssessment{
+					{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
+					{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: true},
+					{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: true},
+				},
 			},
-		})
+		}
 		if diff := cmp.Diff(want, got, ignoreVerdicts); diff != "" {
 			t.Fatalf("DryRunResponse mismatch (-want +got):\n%s", diff)
 		}

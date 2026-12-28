@@ -28,8 +28,8 @@ import (
 )
 
 var ignoreVerdictsJSON = cmp.Options{
-	cmpopts.IgnoreFields(wire.ArtifactAssessmentJSON{}, "Verdicts"),
-	cmpopts.IgnoreFields(wire.GateDecisionJSON{}, "GateVerdicts"),
+	cmpopts.IgnoreFields(domain.ArtifactAssessment{}, "Verdicts"),
+	cmpopts.IgnoreFields(domain.GateDecision{}, "GateVerdicts"),
 }
 
 type integrationController struct {
@@ -141,7 +141,7 @@ func TestIntegration_DryRunPromoteAndPolicies(t *testing.T) {
 	if err := json.Unmarshal(dryRec.Body.Bytes(), &dryGot); err != nil {
 		t.Fatalf("unmarshal dry-run: %v", err)
 	}
-	if diff := cmp.Diff(wire.NewDryRunResponse(wantFullDecision), dryGot, ignoreVerdictsJSON); diff != "" {
+	if diff := cmp.Diff(wire.DryRunResponse{Decision: wantFullDecision}, dryGot, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("DryRunResponse mismatch (-want +got):\n%s", diff)
 	}
 
@@ -166,7 +166,7 @@ func TestIntegration_DryRunPromoteAndPolicies(t *testing.T) {
 		RecordedAt:    ctrl.now,
 		LedgerVersion: 1,
 	}
-	if diff := cmp.Diff(wire.NewPromoteResponse(wantFullDecision, &wantReceipt), promGot, ignoreVerdictsJSON); diff != "" {
+	if diff := cmp.Diff(wire.PromoteResponse{Decision: wantFullDecision, Receipt: &wantReceipt}, promGot, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
 	}
 	if got := ctrl.directory.AuthorLookupCount("alice"); got != 2 {
@@ -207,20 +207,22 @@ func TestIntegration_DryRunPromoteAndPolicies(t *testing.T) {
 	if err := json.Unmarshal(wipRec.Body.Bytes(), &gotWip); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	wantWip := wire.NewPromoteResponse(domain.GateDecision{
-		Allowed:        false,
-		TargetEnv:      domain.EnvProd,
-		Initiator:      "alice",
-		InitiatorTrust: domain.TrustMaintainer,
-		RequestedBy:    caller,
-		Assessments: []domain.ArtifactAssessment{
-			{ArtifactID: "api@v3-dev", Digest: "sha256:wip", Allowed: false},
+	wantWip := wire.PromoteResponse{
+		Decision: domain.GateDecision{
+			Allowed:        false,
+			TargetEnv:      domain.EnvProd,
+			Initiator:      "alice",
+			InitiatorTrust: domain.TrustMaintainer,
+			RequestedBy:    caller,
+			Assessments: []domain.ArtifactAssessment{
+				{ArtifactID: "api@v3-dev", Digest: "sha256:wip", Allowed: false},
+			},
+			BlockingReasons: []string{
+				"api@v3-dev [no-dev-artifacts]: dev-tagged artifacts cannot be promoted",
+				"api@v3-dev [no-wip-commits]: artifacts built from WIP commits cannot be promoted",
+			},
 		},
-		BlockingReasons: []string{
-			"api@v3-dev [no-dev-artifacts]: dev-tagged artifacts cannot be promoted",
-			"api@v3-dev [no-wip-commits]: artifacts built from WIP commits cannot be promoted",
-		},
-	}, nil)
+	}
 	if diff := cmp.Diff(wantWip, gotWip, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("blocked PromoteResponse mismatch (-want +got):\n%s", diff)
 	}
@@ -372,19 +374,21 @@ func TestIntegration_FreezeWindowReadsLivePolicyFileOncePerRequest(t *testing.T)
 	if err := json.Unmarshal(blockedRec.Body.Bytes(), &blockedGot); err != nil {
 		t.Fatalf("unmarshal blocked: %v", err)
 	}
-	wantBlocked := wire.NewPromoteResponse(domain.GateDecision{
-		Allowed:        false,
-		TargetEnv:      domain.EnvProd,
-		Initiator:      "alice",
-		InitiatorTrust: domain.TrustMaintainer,
-		RequestedBy:    platformCaller,
-		Assessments: []domain.ArtifactAssessment{
-			{ArtifactID: "api@v2", Digest: "sha256:aaa", Allowed: true},
+	wantBlocked := wire.PromoteResponse{
+		Decision: domain.GateDecision{
+			Allowed:        false,
+			TargetEnv:      domain.EnvProd,
+			Initiator:      "alice",
+			InitiatorTrust: domain.TrustMaintainer,
+			RequestedBy:    platformCaller,
+			Assessments: []domain.ArtifactAssessment{
+				{ArtifactID: "api@v2", Digest: "sha256:aaa", Allowed: true},
+			},
+			BlockingReasons: []string{
+				"[freeze-window]: Black Friday freeze (requires maintainer trust and oncall caller, got maintainer/platform)",
+			},
 		},
-		BlockingReasons: []string{
-			"[freeze-window]: Black Friday freeze (requires maintainer trust and oncall caller, got maintainer/platform)",
-		},
-	}, nil)
+	}
 	if diff := cmp.Diff(wantBlocked, blockedGot, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("blocked PromoteResponse mismatch (-want +got):\n%s", diff)
 	}
@@ -412,16 +416,19 @@ func TestIntegration_FreezeWindowReadsLivePolicyFileOncePerRequest(t *testing.T)
 		RecordedAt:    ctrl.now,
 		LedgerVersion: 1,
 	}
-	wantAllowed := wire.NewPromoteResponse(domain.GateDecision{
-		Allowed:        true,
-		TargetEnv:      domain.EnvProd,
-		Initiator:      "alice",
-		InitiatorTrust: domain.TrustMaintainer,
-		RequestedBy:    platformCaller,
-		Assessments: []domain.ArtifactAssessment{
-			{ArtifactID: "api@v2", Digest: "sha256:aaa", Allowed: true},
+	wantAllowed := wire.PromoteResponse{
+		Decision: domain.GateDecision{
+			Allowed:        true,
+			TargetEnv:      domain.EnvProd,
+			Initiator:      "alice",
+			InitiatorTrust: domain.TrustMaintainer,
+			RequestedBy:    platformCaller,
+			Assessments: []domain.ArtifactAssessment{
+				{ArtifactID: "api@v2", Digest: "sha256:aaa", Allowed: true},
+			},
 		},
-	}, &wantReceipt)
+		Receipt: &wantReceipt,
+	}
 	if diff := cmp.Diff(wantAllowed, okGot, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("allowed PromoteResponse mismatch (-want +got):\n%s", diff)
 	}
@@ -465,21 +472,23 @@ func TestIntegration_AuthorRiskDiamondSharesSingleflightWithAuthorTrust(t *testi
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	want := wire.NewDryRunResponse(domain.GateDecision{
-		Allowed:        false,
-		TargetEnv:      domain.EnvProd,
-		Initiator:      "bob",
-		InitiatorTrust: domain.TrustStandard,
-		RequestedBy:    caller,
-		Assessments: []domain.ArtifactAssessment{
-			{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
-			{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: true},
-			{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: true},
+	want := wire.DryRunResponse{
+		Decision: domain.GateDecision{
+			Allowed:        false,
+			TargetEnv:      domain.EnvProd,
+			Initiator:      "bob",
+			InitiatorTrust: domain.TrustStandard,
+			RequestedBy:    caller,
+			Assessments: []domain.ArtifactAssessment{
+				{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
+				{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: true},
+				{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: true},
+			},
+			BlockingReasons: []string{
+				"[author-risk]: author risk score 75 meets or exceeds prod limit 50",
+			},
 		},
-		BlockingReasons: []string{
-			"[author-risk]: author risk score 75 meets or exceeds prod limit 50",
-		},
-	})
+	}
 	if diff := cmp.Diff(want, got, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("DryRunResponse mismatch (-want +got):\n%s", diff)
 	}
@@ -532,18 +541,21 @@ func TestIntegration_PromoteEnvAsyncTicketRoutingAndSingleflight(t *testing.T) {
 		RecordedAt:    ctrl.now,
 		LedgerVersion: 1,
 	}
-	wantRouted := wire.NewPromoteResponse(domain.GateDecision{
-		Allowed:        true,
-		TargetEnv:      domain.EnvProd,
-		Initiator:      "alice",
-		InitiatorTrust: domain.TrustMaintainer,
-		RequestedBy:    caller,
-		Assessments: []domain.ArtifactAssessment{
-			{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
-			{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: true},
-			{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: true},
+	wantRouted := wire.PromoteResponse{
+		Decision: domain.GateDecision{
+			Allowed:        true,
+			TargetEnv:      domain.EnvProd,
+			Initiator:      "alice",
+			InitiatorTrust: domain.TrustMaintainer,
+			RequestedBy:    caller,
+			Assessments: []domain.ArtifactAssessment{
+				{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
+				{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: true},
+				{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: true},
+			},
 		},
-	}, &wantRoutedReceipt)
+		Receipt: &wantRoutedReceipt,
+	}
 	if diff := cmp.Diff(wantRouted, routedGot, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("routed PromoteResponse mismatch (-want +got):\n%s", diff)
 	}
@@ -572,16 +584,19 @@ func TestIntegration_PromoteEnvAsyncTicketRoutingAndSingleflight(t *testing.T) {
 		RecordedAt:    ctrl.now,
 		LedgerVersion: 2,
 	}
-	wantExplicit := wire.NewPromoteResponse(domain.GateDecision{
-		Allowed:        true,
-		TargetEnv:      domain.EnvStaging,
-		Initiator:      "alice",
-		InitiatorTrust: domain.TrustMaintainer,
-		RequestedBy:    caller,
-		Assessments: []domain.ArtifactAssessment{
-			{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
+	wantExplicit := wire.PromoteResponse{
+		Decision: domain.GateDecision{
+			Allowed:        true,
+			TargetEnv:      domain.EnvStaging,
+			Initiator:      "alice",
+			InitiatorTrust: domain.TrustMaintainer,
+			RequestedBy:    caller,
+			Assessments: []domain.ArtifactAssessment{
+				{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
+			},
 		},
-	}, &wantExplicitReceipt)
+		Receipt: &wantExplicitReceipt,
+	}
 	if diff := cmp.Diff(wantExplicit, explicitGot, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("explicit PromoteResponse mismatch (-want +got):\n%s", diff)
 	}
@@ -651,18 +666,21 @@ func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(t *testing.T) {
 		RecordedAt:    ctrl.now,
 		LedgerVersion: 1,
 	}
-	want := wire.NewPromoteResponse(domain.GateDecision{
-		Allowed:        true,
-		TargetEnv:      domain.EnvProd,
-		Initiator:      "alice",
-		InitiatorTrust: domain.TrustMaintainer,
-		RequestedBy:    caller,
-		Assessments: []domain.ArtifactAssessment{
-			{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
-			{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: true},
-			{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: true},
+	want := wire.PromoteResponse{
+		Decision: domain.GateDecision{
+			Allowed:        true,
+			TargetEnv:      domain.EnvProd,
+			Initiator:      "alice",
+			InitiatorTrust: domain.TrustMaintainer,
+			RequestedBy:    caller,
+			Assessments: []domain.ArtifactAssessment{
+				{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
+				{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", Allowed: true},
+				{ArtifactID: "web@v1", Digest: "sha256:web@v1", Allowed: true},
+			},
 		},
-	}, &wantReceipt)
+		Receipt: &wantReceipt,
+	}
 	if diff := cmp.Diff(want, got, ignoreVerdictsJSON); diff != "" {
 		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
 	}

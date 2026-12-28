@@ -72,18 +72,18 @@ cases := []struct {
 
 If two error cases genuinely require different setup steps (e.g. leaving a registry unseeded for `ErrNotFound` vs. injecting a backend failure via `FailAuthorLookups`), make them two separate top-level tests rather than inventing a `setup func` closure just to force them into a 2-row table.
 
-## 3. Zero hidden domain defaults in `setUp*`; one E2E full-struct test + scoped assertions on focused tables
+## 3. Zero hidden domain defaults in `setUp*`; one full-struct test + scoped assertions on focused tables
 
 `setUp*` helpers exist solely to wire `fx`, late-bound fakes, and structural collaborators (`registry`, `ledger`, empty maps). They **never** pre-populate domain values (`artifact`, `author`, `env`, `now`, `decision`, `receipt`).
 
 Every test specifies the exact inputs that matter to it, paired with two complementary assertion styles using `github.com/google/go-cmp/cmp`:
 
-1. **One dedicated full-output E2E test per Source** (e.g. `TestArtifactAssessmentSource_buildsAssessment` in [`gatekeeper/artifact_assessment_test.go`](gatekeeper/artifact_assessment_test.go) and `TestGateDecisionSource_buildsDecision` in [`gatekeeper/gate_decision_test.go`](gatekeeper/gate_decision_test.go)): sets **every** input explicitly inside the test and compares the **entire** output struct with `cmp.Diff(want, got)`.
+1. **One dedicated full-output test per Source** (e.g. `TestArtifactAssessmentSource_buildsAssessment` in [`gatekeeper/artifact_assessment_test.go`](gatekeeper/artifact_assessment_test.go) and `TestGateDecisionSource_buildsDecision` in [`gatekeeper/gate_decision_test.go`](gatekeeper/gate_decision_test.go)): sets **every** input explicitly inside the test and compares the **entire** output struct with `cmp.Diff(want, got)`.
 2. **Focused behavioral tables assert only on the full output member(s) they actually test**:
    - `TestArtifactAssessmentSource_aggregatesPolicyVerdicts` varies `verdict1` and `verdict2`, leaves `ctrl.artifact` untouched, and asserts `got.Allowed` plus the **full** `got.Verdicts` slice with `cmp.Diff(tc.wantVerdicts, got.Verdicts)` — never asserting on `ArtifactID` or `Digest`, and never writing partial checks like `len(got.Verdicts) == 2`.
    - `TestGateDecisionSource_authorTrustAndEnvironment` varies `trust` and `env` and asserts only `got.Allowed` and full `got.BlockingReasons` — never coupling to unrelated fields like `RequestedBy` or `Assessments`.
 
-When you later add a new field to `ArtifactRecord` or `GateDecision`, you update the one `builds*` E2E test — not every behavioral table in the file.
+When you later add a new field to `ArtifactRecord` or `GateDecision`, you update the one `builds*` test — not every behavioral table in the file.
 
 ## 4. Exercise real `fx` wiring in every unit test
 

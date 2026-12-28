@@ -35,14 +35,12 @@ func dryRunBoundaryModule() fx.Option {
 }
 
 func provideDryRunPayload() fx.Option {
-	return fx.Provide(scope.Scoped(dryRunPayloadModule.produce, scope.WithName("dryRunPayload")))
+	return fx.Provide(func() source.Source[DryRunScope, dryRunPayload] {
+		return scope.Memoize(decodeDryRunPayload, scope.WithName("dryRunPayload"))
+	})
 }
 
-type dryRunPayloadModule struct {
-	fx.In
-}
-
-func (dryRunPayloadModule) produce(_ context.Context, s DryRunScope) (dryRunPayload, error) {
+func decodeDryRunPayload(_ context.Context, s DryRunScope) (dryRunPayload, error) {
 	return wire.DecodeJSONStrict[dryRunPayload](s.Req.Body)
 }
 

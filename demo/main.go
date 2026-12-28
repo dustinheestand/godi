@@ -38,7 +38,7 @@ func main() {
 	directoryURL := flag.String("directory-url", "", "base URL of external Directory/Tickets HTTP+JSON service (default: local dev upstream)")
 	flag.Parse()
 
-	clk := clock.NewSystem()
+	clk := &clock.Clock{}
 	env, err := devfixture.Bootstrap(*stateDir, *artifactsURL, *directoryURL, clk.Now().UTC())
 	if err != nil {
 		log.Fatalf("bootstrap dev fixture: %v", err)

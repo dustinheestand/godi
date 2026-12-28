@@ -23,7 +23,7 @@ type commitPromoteHandlerController struct {
 	lastRecord  RecordPromotionRequest
 }
 
-func setUpCommitPromoteHandler(t *testing.T) (*CommitPromoteHandler, *commitPromoteHandlerController) {
+func setUpCommitPromoteHandler(t *testing.T) (commitPromoteFunc, *commitPromoteHandlerController) {
 	t.Helper()
 	ctrl := &commitPromoteHandlerController{}
 	var record RecordPromotionFunc = func(_ context.Context, r RecordPromotionRequest) (domain.PromotionReceipt, error) {
@@ -34,7 +34,7 @@ func setUpCommitPromoteHandler(t *testing.T) (*CommitPromoteHandler, *commitProm
 		}
 		return ctrl.receipt, nil
 	}
-	sut := buildWithFx[*CommitPromoteHandler](t,
+	sut := buildWithFx[commitPromoteFunc](t,
 		provideCommitPromoteHandler(),
 		fx.Supply(
 			fakesource.ProducingEntries(t, &ctrl.decisions),
@@ -69,11 +69,11 @@ func TestCommitPromoteHandler_writesPromotionWhenAllowed(t *testing.T) {
 	}
 	ctrl.receipt = domain.PromotionReceipt{PromotionID: "promo-0001", TicketID: "CI-1"}
 
-	got, err := sut.Handle(t.Context(), req)
+	got, err := sut(t.Context(), req)
 	if err != nil {
-		t.Fatalf("Handle: %v", err)
+		t.Fatalf("commitPromote: %v", err)
 	}
-	want := PromoteResult{
+	want := wire.PromoteResponse{
 		Decision: domain.GateDecision{
 			Allowed:     true,
 			TargetEnv:   domain.EnvProd,
@@ -83,7 +83,7 @@ func TestCommitPromoteHandler_writesPromotionWhenAllowed(t *testing.T) {
 		Receipt: &domain.PromotionReceipt{PromotionID: "promo-0001", TicketID: "CI-1"},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
-		t.Fatalf("PromoteResult mismatch (-want +got):\n%s", diff)
+		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
 	}
 	if ctrl.recordCalls != 1 {
 		t.Fatalf("expected 1 record call, got %d", ctrl.recordCalls)
@@ -113,18 +113,18 @@ func TestCommitPromoteHandler_skipsWriteWhenBlocked(t *testing.T) {
 		},
 	}
 
-	got, err := sut.Handle(t.Context(), req)
+	got, err := sut(t.Context(), req)
 	if err != nil {
-		t.Fatalf("Handle: %v", err)
+		t.Fatalf("commitPromote: %v", err)
 	}
-	want := PromoteResult{
+	want := wire.PromoteResponse{
 		Decision: domain.GateDecision{
 			Allowed:         false,
 			BlockingReasons: []string{"policy blocked"},
 		},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
-		t.Fatalf("PromoteResult mismatch (-want +got):\n%s", diff)
+		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
 	}
 	if ctrl.recordCalls != 0 {
 		t.Fatalf("expected 0 record calls, got %d", ctrl.recordCalls)
@@ -163,7 +163,7 @@ func TestCommitPromoteHandler_propagatesErrors(t *testing.T) {
 			}
 			ctrl.recordErr = tc.recordErr
 
-			if _, err := sut.Handle(t.Context(), req); !errors.Is(err, tc.wantErr) {
+			if _, err := sut(t.Context(), req); !errors.Is(err, tc.wantErr) {
 				t.Fatalf("got err %v, want %v", err, tc.wantErr)
 			}
 		})

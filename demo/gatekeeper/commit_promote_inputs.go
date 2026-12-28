@@ -42,14 +42,12 @@ func commitPromoteBoundaryModule() fx.Option {
 }
 
 func provideCommitPromotePayload() fx.Option {
-	return fx.Provide(scope.Scoped(commitPromotePayloadModule.produce, scope.WithName("commitPromotePayload")))
+	return fx.Provide(func() source.Source[CommitPromoteScope, commitWebhookPayload] {
+		return scope.Memoize(decodeCommitPromotePayload, scope.WithName("commitPromotePayload"))
+	})
 }
 
-type commitPromotePayloadModule struct {
-	fx.In
-}
-
-func (commitPromotePayloadModule) produce(_ context.Context, s CommitPromoteScope) (commitWebhookPayload, error) {
+func decodeCommitPromotePayload(_ context.Context, s CommitPromoteScope) (commitWebhookPayload, error) {
 	return wire.DecodeJSONPermissive[commitWebhookPayload](s.Req.Body)
 }
 
@@ -121,14 +119,12 @@ func (m commitPromoteArtifactsModule) produce(ctx context.Context, s CommitPromo
 }
 
 func provideCommitPromoteTicket() fx.Option {
-	return fx.Provide(scope.Scoped(commitPromoteTicketModule.produce, scope.WithName("commitPromoteTicket")))
+	return fx.Provide(func() source.Source[CommitPromoteScope, domain.TicketID] {
+		return scope.Memoize(extractCommitPromoteTicket, scope.WithName("commitPromoteTicket"))
+	})
 }
 
-type commitPromoteTicketModule struct {
-	fx.In
-}
-
-func (commitPromoteTicketModule) produce(_ context.Context, s CommitPromoteScope) (domain.TicketID, error) {
+func extractCommitPromoteTicket(_ context.Context, s CommitPromoteScope) (domain.TicketID, error) {
 	raw := ""
 	if s.Req.Headers != nil {
 		raw = s.Req.Headers.Get(HeaderWebhookDelivery)

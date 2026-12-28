@@ -31,7 +31,7 @@ Instead of one monolithic in-memory fake, outbound dependencies are split into f
 | [`collab/policyfile`](collab/policyfile/policyfile.go) | **Filesystem Read** (`fs.FS` / `os.DirFS`) | Reads live `freeze.json` from disk once per request (editable while the server is running). | `policyfiletest` (real `*policyfile.Store` over controllable `fs.FS`) |
 | [`collab/keystore`](collab/keystore/keystore.go) | **Filesystem Read + Crypto** (`fs.FS` + `crypto/ed25519`) | Reads `<key_id>.pub` PKIX PEM files from disk and verifies Ed25519 signatures over artifact digests. | `keystoretest` (real Ed25519 keypairs + PEM files on controllable `fs.FS`) |
 | [`collab/ledger`](collab/ledger/ledger.go) | **Durable Disk Write** (`os.File` append-only JSONL) | Appends and `fsync`s JSONL receipts to `promotions.jsonl`, replaying on startup to preserve conflict detection across restarts. | `ledgertest` (real `*ledger.FileStore` in `t.TempDir()`) |
-| [`collab/auth`](collab/auth/auth.go) & [`collab/clock`](collab/clock/clock.go) | **Ambient HTTP Headers & Wall Clock** | Extracts `X-Caller-*` headers via `auth.HTTPMiddleware`; reads real `time.Now()` via `clock.NewSystem()`. | `clocktest` |
+| [`collab/auth`](collab/auth/auth.go) & [`collab/clock`](collab/clock/clock.go) | **Ambient HTTP Headers & Wall Clock** | Extracts `X-Caller-*` headers via `auth.HTTPMiddleware`; reads real `time.Now()` via `&clock.Clock{}`. | `clocktest` |
 
 ## Package layout
 

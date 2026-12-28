@@ -12,27 +12,12 @@ import (
 	"github.com/dustinheestand/godi/source"
 )
 
-// PromoteResult holds the pure domain decision and optional write receipt
-// returned by PromoteHandler and CommitPromoteHandler.
-type PromoteResult struct {
-	Decision domain.GateDecision
-	Receipt  *domain.PromotionReceipt
-}
+type promoteFunc func(ctx context.Context, req wire.InboundRequest) (wire.PromoteResponse, error)
 
-// PromoteHandler serves POST /v1/releases/{ticket_id}/promote, evaluating the
-// shared GateScope graph and invoking the promotion write handler when allowed.
-//
-// Because inbound JSON decoding and path validation live in memoized boundary
-// Sources, the handler never touches raw wire bytes directly—reading Artifacts
-// and Ticket hits PromoteScope's existing cache.
-type PromoteHandler struct {
-	decision  source.Source[GateScope, domain.GateDecision]
-	artifacts source.Source[GateScope, []domain.ArtifactID]
-	ticket    source.Source[PromoteScope, domain.TicketID]
-	record    RecordPromotionFunc
-}
-
-type promoteHandlerIn struct {
+// promoteHandlerModule serves POST /v1/releases/{ticket_id}/promote, evaluating
+// the shared GateScope graph and invoking the promotion write handler when
+// allowed. Reading Artifacts and Ticket hits PromoteScope's existing cache.
+type promoteHandlerModule struct {
 	fx.In
 	Decision  source.Source[GateScope, domain.GateDecision]
 	Artifacts source.Source[GateScope, []domain.ArtifactID]
@@ -41,40 +26,31 @@ type promoteHandlerIn struct {
 }
 
 func providePromoteHandler() fx.Option {
-	return fx.Provide(newPromoteHandler)
+	return fx.Provide(func(m promoteHandlerModule) promoteFunc { return m.handle })
 }
 
-func newPromoteHandler(in promoteHandlerIn) *PromoteHandler {
-	return &PromoteHandler{
-		decision:  in.Decision,
-		artifacts: in.Artifacts,
-		ticket:    in.Ticket,
-		record:    in.Record,
-	}
-}
-
-func (h *PromoteHandler) Handle(ctx context.Context, req wire.InboundRequest) (PromoteResult, error) {
+func (m promoteHandlerModule) handle(ctx context.Context, req wire.InboundRequest) (wire.PromoteResponse, error) {
 	s := PromoteScope{Req: req}
 	ctx = scope.Enter(ctx, s)
 
-	decision, err := h.decision(ctx, s)
+	decision, err := m.Decision(ctx, s)
 	if err != nil {
-		return PromoteResult{}, fmt.Errorf("promote release: %w", err)
+		return wire.PromoteResponse{}, fmt.Errorf("promote release: %w", err)
 	}
 	if !decision.Allowed {
-		return PromoteResult{Decision: decision}, nil
+		return wire.PromoteResponse{Decision: decision}, nil
 	}
 
-	artifacts, err := h.artifacts(ctx, s)
+	artifacts, err := m.Artifacts(ctx, s)
 	if err != nil {
-		return PromoteResult{}, fmt.Errorf("promote release: %w", err)
+		return wire.PromoteResponse{}, fmt.Errorf("promote release: %w", err)
 	}
-	ticket, err := h.ticket(ctx, s)
+	ticket, err := m.Ticket(ctx, s)
 	if err != nil {
-		return PromoteResult{}, fmt.Errorf("promote release: %w", err)
+		return wire.PromoteResponse{}, fmt.Errorf("promote release: %w", err)
 	}
 
-	receipt, err := h.record(ctx, RecordPromotionRequest{
+	receipt, err := m.Record(ctx, RecordPromotionRequest{
 		Env:        decision.TargetEnv,
 		Artifacts:  artifacts,
 		PromotedBy: decision.Initiator,
@@ -82,9 +58,9 @@ func (h *PromoteHandler) Handle(ctx context.Context, req wire.InboundRequest) (P
 		TicketID:   ticket,
 	})
 	if err != nil {
-		return PromoteResult{}, fmt.Errorf("promote release: %w", err)
+		return wire.PromoteResponse{}, fmt.Errorf("promote release: %w", err)
 	}
-	return PromoteResult{
+	return wire.PromoteResponse{
 		Decision: decision,
 		Receipt:  &receipt,
 	}, nil

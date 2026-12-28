@@ -47,24 +47,24 @@ func ParseEnvironment(raw string) (Environment, error) {
 // FreezeWindow represents a deployment freeze window loaded from operational
 // policy configuration. A zero Start or End means no freeze is active.
 type FreezeWindow struct {
-	Start  time.Time
-	End    time.Time
-	Reason string
+	Start  time.Time `json:"start"`
+	End    time.Time `json:"end"`
+	Reason string    `json:"reason"`
 }
 
 // Caller represents ambient authenticated identity attached to an incoming request.
 type Caller struct {
-	Subject string
-	Team    string
-	IsBot   bool
+	Subject string `json:"subject"`
+	Team    string `json:"team"`
+	IsBot   bool   `json:"is_bot,omitempty"`
 }
 
 // AuthorProfile is raw historical metadata about an engineer or release initiator.
 type AuthorProfile struct {
-	Handle          AuthorHandle
-	TenureDays      int
-	RecentIncidents int
-	SecurityTrained bool
+	Handle          AuthorHandle `json:"handle"`
+	TenureDays      int          `json:"tenure_days"`
+	RecentIncidents int          `json:"recent_incidents"`
+	SecurityTrained bool         `json:"security_trained"`
 }
 
 // AuthorRiskScore is a 0–100 risk score derived from AuthorProfile
@@ -96,17 +96,37 @@ func (t TrustLevel) String() string {
 	}
 }
 
+func (t TrustLevel) MarshalText() ([]byte, error) {
+	return []byte(t.String()), nil
+}
+
+func (t *TrustLevel) UnmarshalText(text []byte) error {
+	switch string(text) {
+	case "untrusted":
+		*t = TrustUntrusted
+	case "standard":
+		*t = TrustStandard
+	case "trusted":
+		*t = TrustTrusted
+	case "maintainer":
+		*t = TrustMaintainer
+	default:
+		return fmt.Errorf("invalid trust level %q", string(text))
+	}
+	return nil
+}
+
 // ArtifactRecord holds immutable build provenance for a release artifact.
 // KeyID and Signature hold the signing key identifier and base64-encoded
 // Ed25519 signature over Digest (empty when unsigned).
 type ArtifactRecord struct {
-	ID        ArtifactID
-	Digest    string
-	CommitSHA CommitSHA
-	BuiltBy   AuthorHandle
-	KeyID     string
-	Signature string
-	CreatedAt time.Time
+	ID        ArtifactID   `json:"id"`
+	Digest    string       `json:"digest"`
+	CommitSHA CommitSHA    `json:"commit_sha"`
+	BuiltBy   AuthorHandle `json:"built_by"`
+	KeyID     string       `json:"key_id"`
+	Signature string       `json:"signature"`
+	CreatedAt time.Time    `json:"created_at"`
 }
 
 // SignatureState classifies the outcome of verifying an artifact's signature.
@@ -141,41 +161,41 @@ type VulnReport struct {
 
 // PolicyVerdict is the output of one MultiBinder policy plugin for a single artifact.
 type PolicyVerdict struct {
-	Policy string
-	Passed bool
-	Reason string
+	Policy string `json:"policy"`
+	Passed bool   `json:"passed"`
+	Reason string `json:"reason"`
 }
 
 // ArtifactAssessment aggregates all policy verdicts for one artifact in a bundle.
 type ArtifactAssessment struct {
-	ArtifactID ArtifactID
-	Digest     string
-	Verdicts   []PolicyVerdict
-	Allowed    bool
+	ArtifactID ArtifactID      `json:"artifact_id"`
+	Digest     string          `json:"digest"`
+	Verdicts   []PolicyVerdict `json:"verdicts"`
+	Allowed    bool            `json:"allowed"`
 }
 
 // GateDecision is the aggregated evaluation produced by the pure data graph.
 type GateDecision struct {
-	Allowed         bool
-	TargetEnv       Environment
-	Initiator       AuthorHandle
-	InitiatorTrust  TrustLevel
-	RequestedBy     Caller
-	GateVerdicts    []PolicyVerdict
-	Assessments     []ArtifactAssessment
-	BlockingReasons []string
+	Allowed         bool                 `json:"allowed"`
+	TargetEnv       Environment          `json:"target_env"`
+	Initiator       AuthorHandle         `json:"initiator"`
+	InitiatorTrust  TrustLevel           `json:"initiator_trust"`
+	RequestedBy     Caller               `json:"requested_by"`
+	GateVerdicts    []PolicyVerdict      `json:"gate_verdicts,omitempty"`
+	Assessments     []ArtifactAssessment `json:"assessments"`
+	BlockingReasons []string             `json:"blocking_reasons,omitempty"`
 }
 
 // PromotionReceipt is returned by the write handler when a promotion is committed.
 // Post-write state flows explicitly through the receipt rather than re-querying
 // memoized read sources.
 type PromotionReceipt struct {
-	PromotionID   string
-	Env           Environment
-	ArtifactIDs   []ArtifactID
-	PromotedBy    AuthorHandle
-	ApprovedBy    Caller
-	TicketID      TicketID
-	RecordedAt    time.Time
-	LedgerVersion int64
+	PromotionID   string       `json:"promotion_id"`
+	Env           Environment  `json:"env"`
+	ArtifactIDs   []ArtifactID `json:"artifact_ids"`
+	PromotedBy    AuthorHandle `json:"promoted_by"`
+	ApprovedBy    Caller       `json:"approved_by"`
+	TicketID      TicketID     `json:"ticket_id"`
+	RecordedAt    time.Time    `json:"recorded_at"`
+	LedgerVersion int64        `json:"ledger_version"`
 }

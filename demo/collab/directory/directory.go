@@ -25,13 +25,6 @@ type Client struct {
 	HTTPClient *http.Client
 }
 
-type authorWire struct {
-	Handle          string `json:"handle"`
-	TenureDays      int    `json:"tenure_days"`
-	RecentIncidents int    `json:"recent_incidents"`
-	SecurityTrained bool   `json:"security_trained"`
-}
-
 type userByEmailWire struct {
 	Handle string `json:"handle"`
 }
@@ -42,16 +35,7 @@ type ticketRouteWire struct {
 
 func (c *Client) LookupAuthor(ctx context.Context, handle domain.AuthorHandle) (domain.AuthorProfile, error) {
 	path := "/v1/authors/" + url.PathEscape(string(handle))
-	w, err := getJSON[authorWire](ctx, c, path, fmt.Sprintf("author %q", handle))
-	if err != nil {
-		return domain.AuthorProfile{}, err
-	}
-	return domain.AuthorProfile{
-		Handle:          domain.AuthorHandle(w.Handle),
-		TenureDays:      w.TenureDays,
-		RecentIncidents: w.RecentIncidents,
-		SecurityTrained: w.SecurityTrained,
-	}, nil
+	return getJSON[domain.AuthorProfile](ctx, c, path, fmt.Sprintf("author %q", handle))
 }
 
 func (c *Client) LookupAuthorByEmail(ctx context.Context, email string) (domain.AuthorHandle, error) {

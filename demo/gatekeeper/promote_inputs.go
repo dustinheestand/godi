@@ -49,14 +49,12 @@ func promoteBoundaryModule() fx.Option {
 }
 
 func providePromotePayload() fx.Option {
-	return fx.Provide(scope.Scoped(promotePayloadModule.produce, scope.WithName("promotePayload")))
+	return fx.Provide(func() source.Source[PromoteScope, promotePayload] {
+		return scope.Memoize(decodePromotePayload, scope.WithName("promotePayload"))
+	})
 }
 
-type promotePayloadModule struct {
-	fx.In
-}
-
-func (promotePayloadModule) produce(_ context.Context, s PromoteScope) (promotePayload, error) {
+func decodePromotePayload(_ context.Context, s PromoteScope) (promotePayload, error) {
 	return wire.DecodeJSONStrict[promotePayload](s.Req.Body)
 }
 
@@ -129,14 +127,12 @@ func (m promoteRequestedEnvModule) produce(ctx context.Context, s PromoteScope) 
 }
 
 func providePromoteTicket() fx.Option {
-	return fx.Provide(scope.Scoped(promoteTicketModule.produce, scope.WithName("promoteTicket")))
+	return fx.Provide(func() source.Source[PromoteScope, domain.TicketID] {
+		return scope.Memoize(extractPromoteTicket, scope.WithName("promoteTicket"))
+	})
 }
 
-type promoteTicketModule struct {
-	fx.In
-}
-
-func (promoteTicketModule) produce(_ context.Context, s PromoteScope) (domain.TicketID, error) {
+func extractPromoteTicket(_ context.Context, s PromoteScope) (domain.TicketID, error) {
 	raw := ""
 	if s.Req.Path != nil {
 		raw = s.Req.Path[PathParamTicketID]

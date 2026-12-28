@@ -61,23 +61,6 @@ type promoKey struct {
 	id  domain.ArtifactID
 }
 
-type receiptLine struct {
-	PromotionID   string    `json:"promotion_id"`
-	Env           string    `json:"env"`
-	ArtifactIDs   []string  `json:"artifact_ids"`
-	PromotedBy    string    `json:"promoted_by"`
-	ApprovedBy    callerRec `json:"approved_by"`
-	TicketID      string    `json:"ticket_id"`
-	RecordedAt    time.Time `json:"recorded_at"`
-	LedgerVersion int64     `json:"ledger_version"`
-}
-
-type callerRec struct {
-	Subject string `json:"subject"`
-	Team    string `json:"team"`
-	IsBot   bool   `json:"is_bot,omitempty"`
-}
-
 // FileStore is a durable, concurrency-safe append-only JSONL Store on disk.
 // On open, it replays any existing lines to restore monotonic versioning and
 // duplicate-promotion conflict checks across restarts.
@@ -113,11 +96,10 @@ func OpenFileStore(path string) (*FileStore, error) {
 		if len(line) == 0 {
 			continue
 		}
-		var rec receiptLine
-		if err := json.Unmarshal(line, &rec); err != nil {
+		var receipt domain.PromotionReceipt
+		if err := json.Unmarshal(line, &receipt); err != nil {
 			return nil, fmt.Errorf("ledger: corrupt JSONL at %s:%d: %w", path, lineNum, err)
 		}
-		receipt := rec.toDomain()
 		s.records = append(s.records, receipt)
 		if receipt.LedgerVersion > s.version {
 			s.version = receipt.LedgerVersion
@@ -154,7 +136,7 @@ func (s *FileStore) Append(_ context.Context, in RecordInput) (domain.PromotionR
 		LedgerVersion: nextVersion,
 	}
 
-	raw, err := json.Marshal(toReceiptLine(receipt))
+	raw, err := json.Marshal(receipt)
 	if err != nil {
 		return domain.PromotionReceipt{}, fmt.Errorf("ledger: encoding receipt: %w", err)
 	}
@@ -187,46 +169,4 @@ func appendLine(path string, line []byte) error {
 	syncErr := f.Sync()
 	closeErr := f.Close()
 	return errors.Join(writeErr, syncErr, closeErr)
-}
-
-func toReceiptLine(r domain.PromotionReceipt) receiptLine {
-	ids := make([]string, len(r.ArtifactIDs))
-	for i, id := range r.ArtifactIDs {
-		ids[i] = string(id)
-	}
-	return receiptLine{
-		PromotionID: r.PromotionID,
-		Env:         string(r.Env),
-		ArtifactIDs: ids,
-		PromotedBy:  string(r.PromotedBy),
-		ApprovedBy: callerRec{
-			Subject: r.ApprovedBy.Subject,
-			Team:    r.ApprovedBy.Team,
-			IsBot:   r.ApprovedBy.IsBot,
-		},
-		TicketID:      string(r.TicketID),
-		RecordedAt:    r.RecordedAt,
-		LedgerVersion: r.LedgerVersion,
-	}
-}
-
-func (r receiptLine) toDomain() domain.PromotionReceipt {
-	ids := make([]domain.ArtifactID, len(r.ArtifactIDs))
-	for i, id := range r.ArtifactIDs {
-		ids[i] = domain.ArtifactID(id)
-	}
-	return domain.PromotionReceipt{
-		PromotionID: r.PromotionID,
-		Env:         domain.Environment(r.Env),
-		ArtifactIDs: ids,
-		PromotedBy:  domain.AuthorHandle(r.PromotedBy),
-		ApprovedBy: domain.Caller{
-			Subject: r.ApprovedBy.Subject,
-			Team:    r.ApprovedBy.Team,
-			IsBot:   r.ApprovedBy.IsBot,
-		},
-		TicketID:      domain.TicketID(r.TicketID),
-		RecordedAt:    r.RecordedAt,
-		LedgerVersion: r.LedgerVersion,
-	}
 }

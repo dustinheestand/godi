@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/dustinheestand/godi/demo/domain"
 )
@@ -26,16 +25,6 @@ type Client struct {
 	HTTPClient *http.Client
 }
 
-type artifactWire struct {
-	ID        string    `json:"id"`
-	Digest    string    `json:"digest"`
-	CommitSHA string    `json:"commit_sha"`
-	BuiltBy   string    `json:"built_by"`
-	KeyID     string    `json:"key_id"`
-	Signature string    `json:"signature"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
 type scanWire struct {
 	ArtifactID string `json:"artifact_id"`
 	Findings   struct {
@@ -47,19 +36,7 @@ type scanWire struct {
 
 func (c *Client) LookupArtifact(ctx context.Context, id domain.ArtifactID) (domain.ArtifactRecord, error) {
 	path := "/v1/artifacts/" + url.PathEscape(string(id))
-	w, err := getJSON[artifactWire](ctx, c, path, fmt.Sprintf("artifact %q", id))
-	if err != nil {
-		return domain.ArtifactRecord{}, err
-	}
-	return domain.ArtifactRecord{
-		ID:        domain.ArtifactID(w.ID),
-		Digest:    w.Digest,
-		CommitSHA: domain.CommitSHA(w.CommitSHA),
-		BuiltBy:   domain.AuthorHandle(w.BuiltBy),
-		KeyID:     w.KeyID,
-		Signature: w.Signature,
-		CreatedAt: w.CreatedAt,
-	}, nil
+	return getJSON[domain.ArtifactRecord](ctx, c, path, fmt.Sprintf("artifact %q", id))
 }
 
 func (c *Client) LookupVulnReport(ctx context.Context, digest string) (domain.VulnReport, error) {

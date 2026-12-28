@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -119,7 +120,7 @@ func TestDecodeJSONPermissive_ignoresUnknownFields(t *testing.T) {
 	}
 }
 
-func TestResponseConstructors_convertDomainTypes(t *testing.T) {
+func TestResponses_roundTripDomainJSON(t *testing.T) {
 	ts := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	caller := domain.Caller{Subject: "releng-bot", Team: "release", IsBot: true}
 	decision := domain.GateDecision{
@@ -150,50 +151,19 @@ func TestResponseConstructors_convertDomainTypes(t *testing.T) {
 		LedgerVersion: 1,
 	}
 
-	wantDecision := GateDecisionJSON{
-		Allowed:        true,
-		TargetEnv:      "prod",
-		Initiator:      "alice",
-		InitiatorTrust: "maintainer",
-		RequestedBy:    CallerJSON{Subject: "releng-bot", Team: "release", IsBot: true},
-		GateVerdicts:   []PolicyVerdictJSON{{Policy: "freeze-window", Passed: true, Reason: "no active prod freeze"}},
-		Assessments: []ArtifactAssessmentJSON{
-			{
-				ArtifactID: "api@v1",
-				Digest:     "sha256:aaa",
-				Verdicts:   []PolicyVerdictJSON{{Policy: "signature", Passed: true, Reason: "signed"}},
-				Allowed:    true,
-			},
-		},
-		BlockingReasons: []string{"none"},
+	raw, err := json.Marshal(PromoteResponse{Decision: decision, Receipt: &receipt})
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
 	}
-
-	gotDry := NewDryRunResponse(decision)
-	if diff := cmp.Diff(DryRunResponse{Decision: wantDecision}, gotDry); diff != "" {
-		t.Fatalf("DryRunResponse mismatch (-want +got):\n%s", diff)
+	if !strings.Contains(string(raw), `"initiator_trust":"maintainer"`) {
+		t.Fatalf("expected string trust level in JSON, got %s", raw)
 	}
-
-	gotProm := NewPromoteResponse(decision, &receipt)
-	wantProm := PromoteResponse{
-		Decision: wantDecision,
-		Receipt: &PromotionReceiptJSON{
-			PromotionID:   "promo-0001",
-			Env:           "prod",
-			ArtifactIDs:   []string{"api@v1"},
-			PromotedBy:    "alice",
-			ApprovedBy:    CallerJSON{Subject: "releng-bot", Team: "release", IsBot: true},
-			TicketID:      "REL-1",
-			RecordedAt:    ts,
-			LedgerVersion: 1,
-		},
+	var got PromoteResponse
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
 	}
-	if diff := cmp.Diff(wantProm, gotProm); diff != "" {
-		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
-	}
-
-	gotBlocked := NewPromoteResponse(decision, nil)
-	if diff := cmp.Diff(PromoteResponse{Decision: wantDecision}, gotBlocked); diff != "" {
-		t.Fatalf("blocked PromoteResponse mismatch (-want +got):\n%s", diff)
+	if diff := cmp.Diff(PromoteResponse{Decision: decision, Receipt: &receipt}, got); diff != "" {
+		t.Fatalf("PromoteResponse round-trip mismatch (-want +got):\n%s", diff)
 	}
 }
 

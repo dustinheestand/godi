@@ -16,10 +16,10 @@ type dryRunHandlerController struct {
 	decisions []fakesource.Entry[GateScope, domain.GateDecision]
 }
 
-func setUpDryRunHandler(t *testing.T) (*DryRunHandler, *dryRunHandlerController) {
+func setUpDryRunHandler(t *testing.T) (dryRunFunc, *dryRunHandlerController) {
 	t.Helper()
 	ctrl := &dryRunHandlerController{}
-	sut := buildWithFx[*DryRunHandler](t,
+	sut := buildWithFx[dryRunFunc](t,
 		provideDryRunHandler(),
 		fx.Supply(fakesource.ProducingEntries(t, &ctrl.decisions)),
 	)
@@ -29,22 +29,22 @@ func setUpDryRunHandler(t *testing.T) (*DryRunHandler, *dryRunHandlerController)
 func TestDryRunHandler_returnsDecision(t *testing.T) {
 	req := wire.InboundRequest{Body: []byte(`{"opaque":true}`)}
 	sut, ctrl := setUpDryRunHandler(t)
-	want := domain.GateDecision{
+	decision := domain.GateDecision{
 		Allowed:        true,
 		TargetEnv:      domain.EnvProd,
 		Initiator:      "alice",
 		InitiatorTrust: domain.TrustMaintainer,
 	}
 	ctrl.decisions = []fakesource.Entry[GateScope, domain.GateDecision]{
-		{Scope: DryRunScope{Req: req}, Value: want},
+		{Scope: DryRunScope{Req: req}, Value: decision},
 	}
 
-	got, err := sut.Handle(t.Context(), req)
+	got, err := sut(t.Context(), req)
 	if err != nil {
-		t.Fatalf("Handle: %v", err)
+		t.Fatalf("dryRun: %v", err)
 	}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Fatalf("GateDecision mismatch (-want +got):\n%s", diff)
+	if diff := cmp.Diff(wire.DryRunResponse{Decision: decision}, got); diff != "" {
+		t.Fatalf("DryRunResponse mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -56,7 +56,7 @@ func TestDryRunHandler_propagatesDecisionError(t *testing.T) {
 		{Scope: DryRunScope{Req: req}, Err: boom},
 	}
 
-	if _, err := sut.Handle(t.Context(), req); !errors.Is(err, boom) {
+	if _, err := sut(t.Context(), req); !errors.Is(err, boom) {
 		t.Fatalf("got err %v, want %v", err, boom)
 	}
 }

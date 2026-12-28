@@ -1,0 +1,39 @@
+# Agent Guidelines for `godi`
+
+**Guiding rule:** Go programs should be as simple as possible, but no simpler. Go has first-class functions and value structs—do not carry over Java object ceremony.
+
+## 1. Prefer bare functions over single-method objects or interfaces
+
+- If a consumer only invokes one operation, depend on a `func` (or `source.Source[S, T]`), not a single-method struct (`*FooHandler.Handle`) and not a single-method interface (`Runner`, `ClockSource`, `FooGetter`).
+- Reserve structs with methods for components that genuinely own state or a cohesive multi-method behavioral API (e.g., `*artifacts.Client`, `*directory.Client`, `*ledger.Ledger`).
+- **Configure-time structs eliminate defensive encapsulation:** Making an object that closes over dependencies/config a *runtime* concept forces defensive ceremony (unexported fields, separate `fx.In` param structs, constructors, getters) so consumers cannot mutate it. When that struct exists only at *configure time*—a bare `fx.In` `*Module` struct whose value-receiver method is returned as a `source.Source` or bare `func`—nothing outside DI ever sees it, so no defensive wrapper is needed.
+- When a node has zero DI dependencies, skip the empty `struct{ fx.In }` and use `scope.Memoize` or a bare function directly.
+
+## 2. Prefer bare struct literals over constructors and reflexive DTO clones
+
+- Construct plain value structs directly (`wire.PromoteResponse{Decision: d, Receipt: r}`). Write a `New*` constructor only when initialization enforces invariants, acquires resources, or allocates hidden state (e.g., `ledger.OpenFileStore`). Design zero values to be useful when practical (`&clock.Clock{}` uses `time.Now`; `&gitrepo.Client{RepoDir: dir}` executes `git`).
+- Do not clone domain structs into parallel `*JSON` / `*DTO` types with field-by-field mappers unless the wire schema genuinely diverges or is untrusted. Keep untrusted, endpoint-specific *inbound* payloads separate from `domain`, but let matching outbound responses and JSON records marshal domain structs directly via `json:` tags and `encoding.TextMarshaler`.
+- Do not introduce duplicate intermediate types that mirror another struct's exact fields.
+
+## 3. Keep control flow explicit and scannable
+
+- Keep HTTP routing tables flat and explicit in one place ([`demo/gatekeeper/http.go`](demo/gatekeeper/http.go)) so the full API surface and route order are immediately auditable. Factor repeated request/response framing into a small generic helper (`jsonRoute`) rather than duplicating closures or scattering routes into unordered `fx` value groups.
+- Use `fx` MultiBinder groups (`group:"..."`) for genuinely unordered, composable plugin sets (such as policy rules), and sort aggregated outputs deterministically.
+
+## 4. `godi` architecture invariants
+
+- **Inbound requests are untrusted I/O:** Concrete RPC scopes wrap raw `wire.InboundRequest` snapshots directly; decoding, validation, and async boundary resolution happen lazily inside memoized `source.Source` nodes returning `(T, error)`.
+- **Pure marker scope interfaces:** Polymorphic scopes (`AuthorScope`, `GateScope`) expose zero data getters so downstream modules cannot bypass injected `source.Source` dependencies.
+- **One-way reads, explicit writes:** Read-only derivation lives in `source.Source` nodes; writes are owned by RPC handlers via injected write functions returning receipts.
+
+## 5. Strictly two testing tiers: unit tests and integration tests
+
+Use **unit tests** and **integration tests** (do not introduce "E2E" as a separate tier):
+
+- **Unit tests:** Exercise real `fx` wiring (`buildWithFx`). Wire real collaborators *only* where the module under test directly interacts with stateful/external dependencies (via their behavioral `*test` package); supply plain data via `fakesource` for everything else. Never define mock interfaces. Follow [`demo/TESTING.md`](demo/TESTING.md): one behavioral axis per top-level test, explicit table fields (no `setup func` closures), zero hidden domain defaults in `setUp*`, opaque `scopeToken`, and `t.Context()`.
+- **Integration tests:** Live in an external test package (`package <pkg>_test`), exercise the service strictly through its external boundary (`http.Handler`), run the full unmodified `ServiceModule()` via a shared `setUpIntegration` helper, and reuse the behavioral `*test` fakes owned by each outside-world collaborator package. Never leak internal scopes or handler types into integration tests, and never prune internal edges with `fx.Replace`.
+
+## 6. Repository verification invariants
+
+- Keep **100.0% statement coverage** across every production package in `demo/` under `go test -count=1 -race -cover ./...`, with zero TCP sockets opened during tests.
+- When changing `demo/gatekeeper/`, `demo/conventional/`, or shared `demo/` packages, rebuild and verify both 5-step evolution branches (`evolution/godi` and `evolution/conventional`) and regenerate `docs/data.js` with `cd demo && go run ./tools/gencompare`.

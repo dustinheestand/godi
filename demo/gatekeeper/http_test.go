@@ -16,39 +16,38 @@ import (
 	"github.com/dustinheestand/godi/demo/collab/ledger"
 	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/demo/wire"
-	"github.com/dustinheestand/godi/fakesource"
 )
 
 type httpRouterController struct {
-	decisions      []fakesource.Entry[GateScope, domain.GateDecision]
-	artifacts      []fakesource.Entry[GateScope, []domain.ArtifactID]
-	promoteTickets []fakesource.Entry[PromoteScope, domain.TicketID]
-	commitTickets  []fakesource.Entry[CommitPromoteScope, domain.TicketID]
-	receipt        domain.PromotionReceipt
-	recordErr      error
+	dryRunResp  wire.DryRunResponse
+	dryRunErr   error
+	promoteResp wire.PromoteResponse
+	promoteErr  error
+	commitResp  wire.PromoteResponse
+	commitErr   error
+	lastReq     wire.InboundRequest
 }
 
 func setUpHTTPHandler(t *testing.T, extra ...fx.Option) (http.Handler, *httpRouterController) {
 	t.Helper()
 	ctrl := &httpRouterController{}
-	var record RecordPromotionFunc = func(_ context.Context, _ RecordPromotionRequest) (domain.PromotionReceipt, error) {
-		if ctrl.recordErr != nil {
-			return domain.PromotionReceipt{}, ctrl.recordErr
+	var (
+		dryRun dryRunFunc = func(_ context.Context, req wire.InboundRequest) (wire.DryRunResponse, error) {
+			ctrl.lastReq = req
+			return ctrl.dryRunResp, ctrl.dryRunErr
 		}
-		return ctrl.receipt, nil
-	}
+		promote promoteFunc = func(_ context.Context, req wire.InboundRequest) (wire.PromoteResponse, error) {
+			ctrl.lastReq = req
+			return ctrl.promoteResp, ctrl.promoteErr
+		}
+		commitPromote commitPromoteFunc = func(_ context.Context, req wire.InboundRequest) (wire.PromoteResponse, error) {
+			ctrl.lastReq = req
+			return ctrl.commitResp, ctrl.commitErr
+		}
+	)
 	opts := []fx.Option{
-		provideDryRunHandler(),
-		providePromoteHandler(),
-		provideCommitPromoteHandler(),
 		provideHTTPHandler(),
-		fx.Supply(
-			fakesource.ProducingEntries(t, &ctrl.decisions),
-			fakesource.ProducingEntries(t, &ctrl.artifacts),
-			fakesource.ProducingEntries(t, &ctrl.promoteTickets),
-			fakesource.ProducingEntries(t, &ctrl.commitTickets),
-			record,
-		),
+		fx.Supply(dryRun, promote, commitPromote),
 	}
 	opts = append(opts, extra...)
 	return buildWithFx[http.Handler](t, opts...), ctrl
@@ -57,42 +56,31 @@ func setUpHTTPHandler(t *testing.T, extra ...fx.Option) (http.Handler, *httpRout
 func TestHTTPHandler_routesAllThreeEndpoints(t *testing.T) {
 	h, ctrl := setUpHTTPHandler(t)
 
-	dryReq := httptest.NewRequest(http.MethodPost, "/v1/dry-run", strings.NewReader(`{"raw":1}`))
-	dryScope := DryRunScope{Req: wire.InboundRequest{Body: []byte(`{"raw":1}`), Headers: http.Header{}}}
-	ctrl.decisions = []fakesource.Entry[GateScope, domain.GateDecision]{
-		{Scope: dryScope, Value: domain.GateDecision{Allowed: true, TargetEnv: domain.EnvProd, Initiator: "alice", InitiatorTrust: domain.TrustMaintainer}},
+	ctrl.dryRunResp = wire.DryRunResponse{
+		Decision: domain.GateDecision{Allowed: true, TargetEnv: domain.EnvProd, Initiator: "alice", InitiatorTrust: domain.TrustMaintainer},
 	}
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, dryReq)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("dry-run status = %d, body = %s", rec.Code, rec.Body.String())
+	dryRec := httptest.NewRecorder()
+	h.ServeHTTP(dryRec, httptest.NewRequest(http.MethodPost, "/v1/dry-run", strings.NewReader(`{"raw":1}`)))
+	if dryRec.Code != http.StatusOK {
+		t.Fatalf("dry-run status = %d, body = %s", dryRec.Code, dryRec.Body.String())
 	}
 	var dryGot wire.DryRunResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &dryGot); err != nil {
+	if err := json.Unmarshal(dryRec.Body.Bytes(), &dryGot); err != nil {
 		t.Fatalf("unmarshal dry-run: %v", err)
 	}
-	if !dryGot.Decision.Allowed || dryGot.Decision.InitiatorTrust != "maintainer" {
-		t.Fatalf("unexpected dry-run response: %+v", dryGot)
+	if diff := cmp.Diff(ctrl.dryRunResp, dryGot); diff != "" {
+		t.Fatalf("DryRunResponse mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(wire.InboundRequest{Body: []byte(`{"raw":1}`), Headers: http.Header{}}, ctrl.lastReq); diff != "" {
+		t.Fatalf("dry-run InboundRequest mismatch (-want +got):\n%s", diff)
 	}
 
-	promReq := httptest.NewRequest(http.MethodPost, "/v1/releases/REL-9/promote", strings.NewReader(`{"raw":2}`))
-	promScope := PromoteScope{Req: wire.InboundRequest{
-		Body:    []byte(`{"raw":2}`),
-		Path:    map[string]string{PathParamTicketID: "REL-9"},
-		Headers: http.Header{},
-	}}
-	ctrl.decisions = []fakesource.Entry[GateScope, domain.GateDecision]{
-		{Scope: promScope, Value: domain.GateDecision{Allowed: true, TargetEnv: domain.EnvStaging}},
+	ctrl.promoteResp = wire.PromoteResponse{
+		Decision: domain.GateDecision{Allowed: true, TargetEnv: domain.EnvStaging},
+		Receipt:  &domain.PromotionReceipt{PromotionID: "promo-1", TicketID: "REL-9"},
 	}
-	ctrl.artifacts = []fakesource.Entry[GateScope, []domain.ArtifactID]{
-		{Scope: promScope, Value: []domain.ArtifactID{"api@v1"}},
-	}
-	ctrl.promoteTickets = []fakesource.Entry[PromoteScope, domain.TicketID]{
-		{Scope: promScope, Value: "REL-9"},
-	}
-	ctrl.receipt = domain.PromotionReceipt{PromotionID: "promo-1", TicketID: "REL-9"}
 	promRec := httptest.NewRecorder()
-	h.ServeHTTP(promRec, promReq)
+	h.ServeHTTP(promRec, httptest.NewRequest(http.MethodPost, "/v1/releases/REL-9/promote", strings.NewReader(`{"raw":2}`)))
 	if promRec.Code != http.StatusOK {
 		t.Fatalf("promote status = %d, body = %s", promRec.Code, promRec.Body.String())
 	}
@@ -100,26 +88,24 @@ func TestHTTPHandler_routesAllThreeEndpoints(t *testing.T) {
 	if err := json.Unmarshal(promRec.Body.Bytes(), &promGot); err != nil {
 		t.Fatalf("unmarshal promote: %v", err)
 	}
-	if promGot.Receipt == nil || promGot.Receipt.PromotionID != "promo-1" {
-		t.Fatalf("unexpected promote response: %+v", promGot)
+	if diff := cmp.Diff(ctrl.promoteResp, promGot); diff != "" {
+		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
+	}
+	wantPromReq := wire.InboundRequest{
+		Body:    []byte(`{"raw":2}`),
+		Path:    map[string]string{PathParamTicketID: "REL-9"},
+		Headers: http.Header{},
+	}
+	if diff := cmp.Diff(wantPromReq, ctrl.lastReq); diff != "" {
+		t.Fatalf("promote InboundRequest mismatch (-want +got):\n%s", diff)
 	}
 
+	ctrl.commitResp = wire.PromoteResponse{
+		Decision: domain.GateDecision{Allowed: true, TargetEnv: domain.EnvProd},
+		Receipt:  &domain.PromotionReceipt{PromotionID: "promo-2", TicketID: "CI-9"},
+	}
 	ciReq := httptest.NewRequest(http.MethodPost, "/webhooks/git-tag", strings.NewReader(`{"raw":3}`))
 	ciReq.Header.Set(HeaderWebhookDelivery, "CI-9")
-	ciScope := CommitPromoteScope{Req: wire.InboundRequest{
-		Body:    []byte(`{"raw":3}`),
-		Headers: http.Header{HeaderWebhookDelivery: []string{"CI-9"}},
-	}}
-	ctrl.decisions = []fakesource.Entry[GateScope, domain.GateDecision]{
-		{Scope: ciScope, Value: domain.GateDecision{Allowed: true, TargetEnv: domain.EnvProd}},
-	}
-	ctrl.artifacts = []fakesource.Entry[GateScope, []domain.ArtifactID]{
-		{Scope: ciScope, Value: []domain.ArtifactID{"api@v1"}},
-	}
-	ctrl.commitTickets = []fakesource.Entry[CommitPromoteScope, domain.TicketID]{
-		{Scope: ciScope, Value: "CI-9"},
-	}
-	ctrl.receipt = domain.PromotionReceipt{PromotionID: "promo-2", TicketID: "CI-9"}
 	ciRec := httptest.NewRecorder()
 	h.ServeHTTP(ciRec, ciReq)
 	if ciRec.Code != http.StatusOK {
@@ -129,8 +115,15 @@ func TestHTTPHandler_routesAllThreeEndpoints(t *testing.T) {
 	if err := json.Unmarshal(ciRec.Body.Bytes(), &ciGot); err != nil {
 		t.Fatalf("unmarshal commit-promote: %v", err)
 	}
-	if ciGot.Receipt == nil || ciGot.Receipt.PromotionID != "promo-2" {
-		t.Fatalf("unexpected commit-promote response: %+v", ciGot)
+	if diff := cmp.Diff(ctrl.commitResp, ciGot); diff != "" {
+		t.Fatalf("commit-promote PromoteResponse mismatch (-want +got):\n%s", diff)
+	}
+	wantCIReq := wire.InboundRequest{
+		Body:    []byte(`{"raw":3}`),
+		Headers: http.Header{HeaderWebhookDelivery: []string{"CI-9"}},
+	}
+	if diff := cmp.Diff(wantCIReq, ctrl.lastReq); diff != "" {
+		t.Fatalf("commit-promote InboundRequest mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -151,28 +144,12 @@ func TestHTTPHandler_mapsErrorCategoriesToStatusCodes(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h, ctrl := setUpHTTPHandler(t)
-			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(`{}`))
-			switch tc.path {
-			case "/v1/dry-run":
-				ctrl.decisions = []fakesource.Entry[GateScope, domain.GateDecision]{
-					{Scope: DryRunScope{Req: wire.InboundRequest{Body: []byte(`{}`), Headers: http.Header{}}}, Err: tc.err},
-				}
-			case "/v1/releases/REL-1/promote":
-				ctrl.decisions = []fakesource.Entry[GateScope, domain.GateDecision]{
-					{Scope: PromoteScope{Req: wire.InboundRequest{
-						Body:    []byte(`{}`),
-						Path:    map[string]string{PathParamTicketID: "REL-1"},
-						Headers: http.Header{},
-					}}, Err: tc.err},
-				}
-			case "/webhooks/git-tag":
-				ctrl.decisions = []fakesource.Entry[GateScope, domain.GateDecision]{
-					{Scope: CommitPromoteScope{Req: wire.InboundRequest{Body: []byte(`{}`), Headers: http.Header{}}}, Err: tc.err},
-				}
-			}
+			ctrl.dryRunErr = tc.err
+			ctrl.promoteErr = tc.err
+			ctrl.commitErr = tc.err
 
 			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(`{}`)))
 			if rec.Code != tc.wantStatus {
 				t.Fatalf("status = %d, want %d (body=%s)", rec.Code, tc.wantStatus, rec.Body.String())
 			}
@@ -192,9 +169,8 @@ func TestHTTPHandler_rejectsOversizedBodiesWith413(t *testing.T) {
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {
 			h, _ := setUpHTTPHandler(t, fx.Supply(HTTPConfig{MaxBodyBytes: 4}))
-			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("123456789"))
 			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader("123456789")))
 			if rec.Code != http.StatusRequestEntityTooLarge {
 				t.Fatalf("status = %d, want 413", rec.Code)
 			}

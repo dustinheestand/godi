@@ -1,5 +1,5 @@
 // Package gitrepotest constructs a real *gitrepo.Client backed by a fast
-// in-process git CommandRunner alongside a behavioral Controller.
+// in-process git runner function alongside a behavioral Controller.
 package gitrepotest
 
 import (
@@ -16,44 +16,6 @@ import (
 // Controller seeds commit metadata, injects subprocess failures/delays, and
 // counts invocations for a real *gitrepo.Client in tests.
 type Controller struct {
-	runner *testRunner
-}
-
-// New returns a real *gitrepo.Client configured for testing and its Controller.
-func New(t testing.TB) (*gitrepo.Client, *Controller) {
-	t.Helper()
-	r := &testRunner{
-		commits: make(map[domain.CommitSHA]domain.CommitRecord),
-		counts:  make(map[domain.CommitSHA]int),
-	}
-	return &gitrepo.Client{RepoDir: "/test/repo", Runner: r}, &Controller{runner: r}
-}
-
-func (c *Controller) SeedCommit(rec domain.CommitRecord) {
-	c.runner.mu.Lock()
-	c.runner.commits[rec.SHA] = rec
-	c.runner.mu.Unlock()
-}
-
-func (c *Controller) FailLookups(err error) {
-	c.runner.mu.Lock()
-	c.runner.failErr = err
-	c.runner.mu.Unlock()
-}
-
-func (c *Controller) SetLookupDelay(d time.Duration) {
-	c.runner.mu.Lock()
-	c.runner.delay = d
-	c.runner.mu.Unlock()
-}
-
-func (c *Controller) CommitLookupCount(sha domain.CommitSHA) int {
-	c.runner.mu.Lock()
-	defer c.runner.mu.Unlock()
-	return c.runner.counts[sha]
-}
-
-type testRunner struct {
 	mu      sync.Mutex
 	commits map[domain.CommitSHA]domain.CommitRecord
 	counts  map[domain.CommitSHA]int
@@ -61,17 +23,51 @@ type testRunner struct {
 	delay   time.Duration
 }
 
-func (r *testRunner) Run(ctx context.Context, _ string, args ...string) ([]byte, []byte, error) {
+// New returns a real *gitrepo.Client configured for testing and its Controller.
+func New(t testing.TB) (*gitrepo.Client, *Controller) {
+	t.Helper()
+	ctrl := &Controller{
+		commits: make(map[domain.CommitSHA]domain.CommitRecord),
+		counts:  make(map[domain.CommitSHA]int),
+	}
+	return &gitrepo.Client{RepoDir: "/test/repo", Run: ctrl.run}, ctrl
+}
+
+func (c *Controller) SeedCommit(rec domain.CommitRecord) {
+	c.mu.Lock()
+	c.commits[rec.SHA] = rec
+	c.mu.Unlock()
+}
+
+func (c *Controller) FailLookups(err error) {
+	c.mu.Lock()
+	c.failErr = err
+	c.mu.Unlock()
+}
+
+func (c *Controller) SetLookupDelay(d time.Duration) {
+	c.mu.Lock()
+	c.delay = d
+	c.mu.Unlock()
+}
+
+func (c *Controller) CommitLookupCount(sha domain.CommitSHA) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.counts[sha]
+}
+
+func (c *Controller) run(ctx context.Context, _ string, args ...string) ([]byte, []byte, error) {
 	var sha domain.CommitSHA
 	if len(args) > 0 {
 		sha = domain.CommitSHA(args[len(args)-1])
 	}
-	r.mu.Lock()
-	r.counts[sha]++
-	injectErr := r.failErr
-	d := r.delay
-	rec, ok := r.commits[sha]
-	r.mu.Unlock()
+	c.mu.Lock()
+	c.counts[sha]++
+	injectErr := c.failErr
+	d := c.delay
+	rec, ok := c.commits[sha]
+	c.mu.Unlock()
 
 	if injectErr != nil {
 		return nil, []byte(injectErr.Error()), injectErr

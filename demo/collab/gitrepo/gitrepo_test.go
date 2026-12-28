@@ -13,14 +13,10 @@ import (
 	"github.com/dustinheestand/godi/demo/domain"
 )
 
-type stubRunner struct {
-	stdout string
-	stderr string
-	err    error
-}
-
-func (s stubRunner) Run(_ context.Context, _ string, _ ...string) ([]byte, []byte, error) {
-	return []byte(s.stdout), []byte(s.stderr), s.err
+func stubRun(stdout, stderr string, err error) func(context.Context, string, ...string) ([]byte, []byte, error) {
+	return func(context.Context, string, ...string) ([]byte, []byte, error) {
+		return []byte(stdout), []byte(stderr), err
+	}
 }
 
 func initRealGitRepo(t *testing.T) (string, domain.CommitSHA) {
@@ -81,7 +77,7 @@ func TestClient_realGitUnknownRevisionMapsToErrNotFound(t *testing.T) {
 
 func TestClient_handlesInvalidSHACanceledContextAndSubprocessErrors(t *testing.T) {
 	t.Run("flag-like or empty SHA rejected", func(t *testing.T) {
-		c := &gitrepo.Client{Runner: stubRunner{}}
+		c := &gitrepo.Client{Run: stubRun("", "", nil)}
 		for _, bad := range []domain.CommitSHA{"", "--version"} {
 			if _, err := c.LookupCommit(t.Context(), bad); !errors.Is(err, gitrepo.ErrNotFound) {
 				t.Fatalf("SHA %q err = %v, want ErrNotFound", bad, err)
@@ -92,7 +88,7 @@ func TestClient_handlesInvalidSHACanceledContextAndSubprocessErrors(t *testing.T
 	t.Run("canceled context before start", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		c := &gitrepo.Client{Runner: stubRunner{}}
+		c := &gitrepo.Client{Run: stubRun("", "", nil)}
 		if _, err := c.LookupCommit(ctx, "deadbeef"); !errors.Is(err, context.Canceled) {
 			t.Fatalf("got err %v, want context.Canceled", err)
 		}
@@ -100,10 +96,10 @@ func TestClient_handlesInvalidSHACanceledContextAndSubprocessErrors(t *testing.T
 
 	t.Run("context canceled during run", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
-		c := &gitrepo.Client{Runner: runnerFunc(func(_ context.Context, _ string, _ ...string) ([]byte, []byte, error) {
+		c := &gitrepo.Client{Run: func(_ context.Context, _ string, _ ...string) ([]byte, []byte, error) {
 			cancel()
 			return nil, nil, errors.New("signal: killed")
-		})}
+		}}
 		if _, err := c.LookupCommit(ctx, "deadbeef"); !errors.Is(err, context.Canceled) {
 			t.Fatalf("got err %v, want context.Canceled", err)
 		}
@@ -111,22 +107,16 @@ func TestClient_handlesInvalidSHACanceledContextAndSubprocessErrors(t *testing.T
 
 	t.Run("unexpected git error", func(t *testing.T) {
 		boom := errors.New("exit status 128")
-		c := &gitrepo.Client{Runner: stubRunner{stderr: "fatal: not a git repository", err: boom}}
+		c := &gitrepo.Client{Run: stubRun("", "fatal: not a git repository", boom)}
 		if _, err := c.LookupCommit(t.Context(), "deadbeef"); !errors.Is(err, boom) {
 			t.Fatalf("got err %v, want %v", err, boom)
 		}
 	})
 
 	t.Run("empty author email output", func(t *testing.T) {
-		c := &gitrepo.Client{Runner: stubRunner{stdout: "  \n"}}
+		c := &gitrepo.Client{Run: stubRun("  \n", "", nil)}
 		if _, err := c.LookupCommit(t.Context(), "deadbeef"); err == nil {
 			t.Fatal("expected error for empty author email")
 		}
 	})
-}
-
-type runnerFunc func(ctx context.Context, dir string, args ...string) ([]byte, []byte, error)
-
-func (f runnerFunc) Run(ctx context.Context, dir string, args ...string) ([]byte, []byte, error) {
-	return f(ctx, dir, args...)
 }

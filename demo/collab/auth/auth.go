@@ -59,17 +59,9 @@ func CallerFromContext(ctx context.Context) (domain.Caller, error) {
 	return c, nil
 }
 
-type callerModule struct {
-	fx.In
-}
-
-func (callerModule) produce(ctx context.Context) (domain.Caller, error) {
-	return CallerFromContext(ctx)
-}
-
 // Module provides source.Ambient[domain.Caller].
 func Module() fx.Option {
-	return fx.Provide(func(m callerModule) source.Ambient[domain.Caller] {
-		return m.produce
+	return fx.Provide(func() source.Ambient[domain.Caller] {
+		return CallerFromContext
 	})
 }

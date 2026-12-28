@@ -12,18 +12,12 @@ import (
 	"github.com/dustinheestand/godi/source"
 )
 
-// CommitPromoteHandler serves POST /webhooks/git-tag. It enters ONLY
-// CommitPromoteScope once—all CommitPromoteScope, AuthorScope, and GateScope
-// sources (including JSON decoding and lazy async author resolution) share
-// CommitPromoteScope's singleflight cache automatically.
-type CommitPromoteHandler struct {
-	decision  source.Source[GateScope, domain.GateDecision]
-	artifacts source.Source[GateScope, []domain.ArtifactID]
-	ticket    source.Source[CommitPromoteScope, domain.TicketID]
-	record    RecordPromotionFunc
-}
+type commitPromoteFunc func(ctx context.Context, req wire.InboundRequest) (wire.PromoteResponse, error)
 
-type commitPromoteHandlerIn struct {
+// commitPromoteHandlerModule serves POST /webhooks/git-tag. Entering
+// CommitPromoteScope once shares its singleflight cache across all
+// CommitPromoteScope, AuthorScope, and GateScope sources automatically.
+type commitPromoteHandlerModule struct {
 	fx.In
 	Decision  source.Source[GateScope, domain.GateDecision]
 	Artifacts source.Source[GateScope, []domain.ArtifactID]
@@ -32,40 +26,31 @@ type commitPromoteHandlerIn struct {
 }
 
 func provideCommitPromoteHandler() fx.Option {
-	return fx.Provide(newCommitPromoteHandler)
+	return fx.Provide(func(m commitPromoteHandlerModule) commitPromoteFunc { return m.handle })
 }
 
-func newCommitPromoteHandler(in commitPromoteHandlerIn) *CommitPromoteHandler {
-	return &CommitPromoteHandler{
-		decision:  in.Decision,
-		artifacts: in.Artifacts,
-		ticket:    in.Ticket,
-		record:    in.Record,
-	}
-}
-
-func (h *CommitPromoteHandler) Handle(ctx context.Context, req wire.InboundRequest) (PromoteResult, error) {
+func (m commitPromoteHandlerModule) handle(ctx context.Context, req wire.InboundRequest) (wire.PromoteResponse, error) {
 	s := CommitPromoteScope{Req: req}
 	ctx = scope.Enter(ctx, s)
 
-	decision, err := h.decision(ctx, s)
+	decision, err := m.Decision(ctx, s)
 	if err != nil {
-		return PromoteResult{}, fmt.Errorf("commit promote: %w", err)
+		return wire.PromoteResponse{}, fmt.Errorf("commit promote: %w", err)
 	}
 	if !decision.Allowed {
-		return PromoteResult{Decision: decision}, nil
+		return wire.PromoteResponse{Decision: decision}, nil
 	}
 
-	artifacts, err := h.artifacts(ctx, s)
+	artifacts, err := m.Artifacts(ctx, s)
 	if err != nil {
-		return PromoteResult{}, fmt.Errorf("commit promote: %w", err)
+		return wire.PromoteResponse{}, fmt.Errorf("commit promote: %w", err)
 	}
-	ticket, err := h.ticket(ctx, s)
+	ticket, err := m.Ticket(ctx, s)
 	if err != nil {
-		return PromoteResult{}, fmt.Errorf("commit promote: %w", err)
+		return wire.PromoteResponse{}, fmt.Errorf("commit promote: %w", err)
 	}
 
-	receipt, err := h.record(ctx, RecordPromotionRequest{
+	receipt, err := m.Record(ctx, RecordPromotionRequest{
 		Env:        decision.TargetEnv,
 		Artifacts:  artifacts,
 		PromotedBy: decision.Initiator,
@@ -73,9 +58,9 @@ func (h *CommitPromoteHandler) Handle(ctx context.Context, req wire.InboundReque
 		TicketID:   ticket,
 	})
 	if err != nil {
-		return PromoteResult{}, fmt.Errorf("commit promote: %w", err)
+		return wire.PromoteResponse{}, fmt.Errorf("commit promote: %w", err)
 	}
-	return PromoteResult{
+	return wire.PromoteResponse{
 		Decision: decision,
 		Receipt:  &receipt,
 	}, nil

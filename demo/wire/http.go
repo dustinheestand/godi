@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"time"
 
 	"github.com/dustinheestand/godi/demo/domain"
 )
@@ -109,142 +108,15 @@ type ErrorResponse struct {
 	Error string `json:"error"`
 }
 
-// CallerJSON is the wire JSON representation of domain.Caller.
-type CallerJSON struct {
-	Subject string `json:"subject"`
-	Team    string `json:"team"`
-	IsBot   bool   `json:"is_bot,omitempty"`
-}
-
-// PolicyVerdictJSON is the wire JSON representation of domain.PolicyVerdict.
-type PolicyVerdictJSON struct {
-	Policy string `json:"policy"`
-	Passed bool   `json:"passed"`
-	Reason string `json:"reason"`
-}
-
-// ArtifactAssessmentJSON is the wire JSON representation of domain.ArtifactAssessment.
-type ArtifactAssessmentJSON struct {
-	ArtifactID string              `json:"artifact_id"`
-	Digest     string              `json:"digest"`
-	Verdicts   []PolicyVerdictJSON `json:"verdicts"`
-	Allowed    bool                `json:"allowed"`
-}
-
-// GateDecisionJSON is the wire JSON representation of domain.GateDecision.
-type GateDecisionJSON struct {
-	Allowed         bool                     `json:"allowed"`
-	TargetEnv       string                   `json:"target_env"`
-	Initiator       string                   `json:"initiator"`
-	InitiatorTrust  string                   `json:"initiator_trust"`
-	RequestedBy     CallerJSON               `json:"requested_by"`
-	GateVerdicts    []PolicyVerdictJSON      `json:"gate_verdicts,omitempty"`
-	Assessments     []ArtifactAssessmentJSON `json:"assessments"`
-	BlockingReasons []string                 `json:"blocking_reasons,omitempty"`
-}
-
-// PromotionReceiptJSON is the wire JSON representation of domain.PromotionReceipt.
-type PromotionReceiptJSON struct {
-	PromotionID   string     `json:"promotion_id"`
-	Env           string     `json:"env"`
-	ArtifactIDs   []string   `json:"artifact_ids"`
-	PromotedBy    string     `json:"promoted_by"`
-	ApprovedBy    CallerJSON `json:"approved_by"`
-	TicketID      string     `json:"ticket_id"`
-	RecordedAt    time.Time  `json:"recorded_at"`
-	LedgerVersion int64      `json:"ledger_version"`
-}
-
 // DryRunResponse is the JSON response body for POST /v1/dry-run.
 type DryRunResponse struct {
-	Decision GateDecisionJSON `json:"decision"`
+	Decision domain.GateDecision `json:"decision"`
 }
 
 // PromoteResponse is the JSON response body for promotion endpoints.
 type PromoteResponse struct {
-	Decision GateDecisionJSON      `json:"decision"`
-	Receipt  *PromotionReceiptJSON `json:"receipt,omitempty"`
-}
-
-// NewDryRunResponse converts a domain.GateDecision into its JSON response body.
-func NewDryRunResponse(decision domain.GateDecision) DryRunResponse {
-	return DryRunResponse{Decision: toGateDecisionJSON(decision)}
-}
-
-// NewPromoteResponse converts a domain decision and optional receipt into a JSON response body.
-func NewPromoteResponse(decision domain.GateDecision, receipt *domain.PromotionReceipt) PromoteResponse {
-	resp := PromoteResponse{Decision: toGateDecisionJSON(decision)}
-	if receipt != nil {
-		r := toPromotionReceiptJSON(*receipt)
-		resp.Receipt = &r
-	}
-	return resp
-}
-
-func toGateDecisionJSON(d domain.GateDecision) GateDecisionJSON {
-	var gateVerdicts []PolicyVerdictJSON
-	if len(d.GateVerdicts) > 0 {
-		gateVerdicts = make([]PolicyVerdictJSON, len(d.GateVerdicts))
-		for i, v := range d.GateVerdicts {
-			gateVerdicts[i] = PolicyVerdictJSON{
-				Policy: v.Policy,
-				Passed: v.Passed,
-				Reason: v.Reason,
-			}
-		}
-	}
-	assessments := make([]ArtifactAssessmentJSON, len(d.Assessments))
-	for i, a := range d.Assessments {
-		verdicts := make([]PolicyVerdictJSON, len(a.Verdicts))
-		for j, v := range a.Verdicts {
-			verdicts[j] = PolicyVerdictJSON{
-				Policy: v.Policy,
-				Passed: v.Passed,
-				Reason: v.Reason,
-			}
-		}
-		assessments[i] = ArtifactAssessmentJSON{
-			ArtifactID: string(a.ArtifactID),
-			Digest:     a.Digest,
-			Verdicts:   verdicts,
-			Allowed:    a.Allowed,
-		}
-	}
-	return GateDecisionJSON{
-		Allowed:        d.Allowed,
-		TargetEnv:      string(d.TargetEnv),
-		Initiator:      string(d.Initiator),
-		InitiatorTrust: d.InitiatorTrust.String(),
-		RequestedBy: CallerJSON{
-			Subject: d.RequestedBy.Subject,
-			Team:    d.RequestedBy.Team,
-			IsBot:   d.RequestedBy.IsBot,
-		},
-		GateVerdicts:    gateVerdicts,
-		Assessments:     assessments,
-		BlockingReasons: d.BlockingReasons,
-	}
-}
-
-func toPromotionReceiptJSON(r domain.PromotionReceipt) PromotionReceiptJSON {
-	ids := make([]string, len(r.ArtifactIDs))
-	for i, id := range r.ArtifactIDs {
-		ids[i] = string(id)
-	}
-	return PromotionReceiptJSON{
-		PromotionID: r.PromotionID,
-		Env:         string(r.Env),
-		ArtifactIDs: ids,
-		PromotedBy:  string(r.PromotedBy),
-		ApprovedBy: CallerJSON{
-			Subject: r.ApprovedBy.Subject,
-			Team:    r.ApprovedBy.Team,
-			IsBot:   r.ApprovedBy.IsBot,
-		},
-		TicketID:      string(r.TicketID),
-		RecordedAt:    r.RecordedAt,
-		LedgerVersion: r.LedgerVersion,
-	}
+	Decision domain.GateDecision      `json:"decision"`
+	Receipt  *domain.PromotionReceipt `json:"receipt,omitempty"`
 }
 
 // WriteJSON encodes v as JSON and writes it with the given HTTP status code.

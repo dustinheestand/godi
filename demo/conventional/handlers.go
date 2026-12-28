@@ -96,7 +96,7 @@ func (s *Service) handleDryRun(w http.ResponseWriter, r *http.Request) {
 		writeHTTPError(w, err)
 		return
 	}
-	wire.WriteJSON(w, http.StatusOK, wire.NewDryRunResponse(decision))
+	wire.WriteJSON(w, http.StatusOK, wire.DryRunResponse{Decision: decision})
 }
 
 func (s *Service) handlePromote(w http.ResponseWriter, r *http.Request) {
@@ -155,7 +155,7 @@ func (s *Service) handlePromote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !decision.Allowed {
-		wire.WriteJSON(w, http.StatusOK, wire.NewPromoteResponse(decision, nil))
+		wire.WriteJSON(w, http.StatusOK, wire.PromoteResponse{Decision: decision})
 		return
 	}
 
@@ -171,7 +171,7 @@ func (s *Service) handlePromote(w http.ResponseWriter, r *http.Request) {
 		writeHTTPError(w, err)
 		return
 	}
-	wire.WriteJSON(w, http.StatusOK, wire.NewPromoteResponse(decision, &receipt))
+	wire.WriteJSON(w, http.StatusOK, wire.PromoteResponse{Decision: decision, Receipt: &receipt})
 }
 
 func (s *Service) handleCommitPromote(w http.ResponseWriter, r *http.Request) {
@@ -223,7 +223,7 @@ func (s *Service) handleCommitPromote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !decision.Allowed {
-		wire.WriteJSON(w, http.StatusOK, wire.NewPromoteResponse(decision, nil))
+		wire.WriteJSON(w, http.StatusOK, wire.PromoteResponse{Decision: decision})
 		return
 	}
 
@@ -245,7 +245,7 @@ func (s *Service) handleCommitPromote(w http.ResponseWriter, r *http.Request) {
 		writeHTTPError(w, err)
 		return
 	}
-	wire.WriteJSON(w, http.StatusOK, wire.NewPromoteResponse(decision, &receipt))
+	wire.WriteJSON(w, http.StatusOK, wire.PromoteResponse{Decision: decision, Receipt: &receipt})
 }
 
 func parseWebhookTagEnv(rawRef string) (domain.Environment, error) {

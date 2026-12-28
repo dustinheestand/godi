@@ -1,6 +1,7 @@
 package gatekeeper
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -20,9 +21,9 @@ type HTTPConfig struct {
 type httpHandlerIn struct {
 	fx.In
 
-	DryRun        *DryRunHandler
-	Promote       *PromoteHandler
-	CommitPromote *CommitPromoteHandler
+	DryRun        dryRunFunc
+	Promote       promoteFunc
+	CommitPromote commitPromoteFunc
 	Config        HTTPConfig `optional:"true"`
 }
 
@@ -37,49 +38,30 @@ func newHTTPHandler(in httpHandlerIn) http.Handler {
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/dry-run", func(w http.ResponseWriter, r *http.Request) {
-		req, err := wire.ReadInboundRequest(r, maxBody)
-		if err != nil {
-			writeHTTPError(w, err)
-			return
-		}
-		decision, err := in.DryRun.Handle(r.Context(), req)
-		if err != nil {
-			writeHTTPError(w, err)
-			return
-		}
-		wire.WriteJSON(w, http.StatusOK, wire.NewDryRunResponse(decision))
-	})
-
-	mux.HandleFunc("POST /v1/releases/{ticket_id}/promote", func(w http.ResponseWriter, r *http.Request) {
-		req, err := wire.ReadInboundRequest(r, maxBody, PathParamTicketID)
-		if err != nil {
-			writeHTTPError(w, err)
-			return
-		}
-		res, err := in.Promote.Handle(r.Context(), req)
-		if err != nil {
-			writeHTTPError(w, err)
-			return
-		}
-		wire.WriteJSON(w, http.StatusOK, wire.NewPromoteResponse(res.Decision, res.Receipt))
-	})
-
-	mux.HandleFunc("POST /webhooks/git-tag", func(w http.ResponseWriter, r *http.Request) {
-		req, err := wire.ReadInboundRequest(r, maxBody)
-		if err != nil {
-			writeHTTPError(w, err)
-			return
-		}
-		res, err := in.CommitPromote.Handle(r.Context(), req)
-		if err != nil {
-			writeHTTPError(w, err)
-			return
-		}
-		wire.WriteJSON(w, http.StatusOK, wire.NewPromoteResponse(res.Decision, res.Receipt))
-	})
-
+	mux.HandleFunc("POST /v1/dry-run", jsonRoute(maxBody, in.DryRun))
+	mux.HandleFunc("POST /v1/releases/{ticket_id}/promote", jsonRoute(maxBody, in.Promote, PathParamTicketID))
+	mux.HandleFunc("POST /webhooks/git-tag", jsonRoute(maxBody, in.CommitPromote))
 	return auth.HTTPMiddleware(mux)
+}
+
+func jsonRoute[Resp any](
+	maxBody int64,
+	fn func(context.Context, wire.InboundRequest) (Resp, error),
+	pathKeys ...string,
+) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		req, err := wire.ReadInboundRequest(r, maxBody, pathKeys...)
+		if err != nil {
+			writeHTTPError(w, err)
+			return
+		}
+		resp, err := fn(r.Context(), req)
+		if err != nil {
+			writeHTTPError(w, err)
+			return
+		}
+		wire.WriteJSON(w, http.StatusOK, resp)
+	}
 }
 
 func writeHTTPError(w http.ResponseWriter, err error) {

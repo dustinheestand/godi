@@ -15,10 +15,10 @@ import (
 
 func TestClock_systemClockReturnsCurrentTime(t *testing.T) {
 	before := time.Now()
-	got := clock.NewSystem().Now()
+	got := (&clock.Clock{}).Now()
 	after := time.Now()
 	if got.Before(before) || got.After(after) {
-		t.Fatalf("NewSystem().Now() = %v, want between %v and %v", got, before, after)
+		t.Fatalf("(&clock.Clock{}).Now() = %v, want between %v and %v", got, before, after)
 	}
 }
 

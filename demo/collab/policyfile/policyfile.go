@@ -14,19 +14,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"time"
 
 	"github.com/dustinheestand/godi/demo/domain"
 )
 
 // DefaultFreezePath is the filename read when Store.FreezePath is empty.
 const DefaultFreezePath = "freeze.json"
-
-type freezeWire struct {
-	Start  time.Time `json:"start"`
-	End    time.Time `json:"end"`
-	Reason string    `json:"reason"`
-}
 
 // Store reads operational policy files from FS.
 type Store struct {
@@ -55,13 +48,9 @@ func (s *Store) ReadFreezeWindow(ctx context.Context) (domain.FreezeWindow, erro
 
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	var w freezeWire
+	var w domain.FreezeWindow
 	if err := dec.Decode(&w); err != nil {
 		return domain.FreezeWindow{}, fmt.Errorf("policyfile: decoding %q: %w", path, err)
 	}
-	return domain.FreezeWindow{
-		Start:  w.Start,
-		End:    w.End,
-		Reason: w.Reason,
-	}, nil
+	return w, nil
 }

@@ -1,5 +1,5 @@
-// Package clocktest constructs a real *clock.Clock backed by a private,
-// controllable Source alongside a behavioral Controller.
+// Package clocktest constructs a real *clock.Clock backed by a controllable
+// Controller.
 package clocktest
 
 import (
@@ -12,39 +12,31 @@ import (
 
 // Controller drives a deterministic *clock.Clock in tests.
 type Controller struct {
-	src *testSource
+	mu  sync.RWMutex
+	now time.Time
 }
 
 // New returns a real *clock.Clock frozen at initial along with its Controller.
 func New(t testing.TB, initial time.Time) (*clock.Clock, *Controller) {
 	t.Helper()
-	ts := &testSource{now: initial}
-	return &clock.Clock{Source: ts}, &Controller{src: ts}
+	ctrl := &Controller{now: initial}
+	return &clock.Clock{NowFunc: ctrl.Now}, ctrl
 }
 
 func (c *Controller) Set(t time.Time) {
-	c.src.mu.Lock()
-	c.src.now = t
-	c.src.mu.Unlock()
+	c.mu.Lock()
+	c.now = t
+	c.mu.Unlock()
 }
 
 func (c *Controller) Advance(d time.Duration) {
-	c.src.mu.Lock()
-	c.src.now = c.src.now.Add(d)
-	c.src.mu.Unlock()
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
 }
 
 func (c *Controller) Now() time.Time {
-	return c.src.Now()
-}
-
-type testSource struct {
-	mu  sync.RWMutex
-	now time.Time
-}
-
-func (s *testSource) Now() time.Time {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.now
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.now
 }
