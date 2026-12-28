@@ -899,7 +899,11 @@ func extractCommit(repoDir, sha, pkgPrefix string) (trackCommit, error) {
 
 		var diffText string
 		if st != "untouched" {
-			diffText, err = gitOutput(repoDir, "diff", "--no-color", "-U3", sha+"~1", sha, "--", p)
+			ctxFlag := "-U3"
+			if st == "modified" {
+				ctxFlag = "-U99999"
+			}
+			diffText, err = gitOutput(repoDir, "diff", "--no-color", ctxFlag, sha+"~1", sha, "--", p)
 			if err != nil {
 				return trackCommit{}, err
 			}

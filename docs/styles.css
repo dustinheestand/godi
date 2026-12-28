@@ -936,6 +936,46 @@ a:hover {
   color: #f8fafc;
 }
 
+.diff-nav button.is-active {
+  background: #1e3a5f;
+  border-color: var(--accent);
+  color: #bae6fd;
+}
+
+.diff-expander {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: max-content;
+  border: 0;
+  border-top: 1px solid rgba(56, 189, 248, 0.14);
+  border-bottom: 1px solid rgba(56, 189, 248, 0.14);
+  background: rgba(56, 189, 248, 0.09);
+  color: #7dd3fc;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  padding: 4px 12px;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.12s, color 0.12s;
+}
+
+.diff-expander:hover {
+  background: rgba(56, 189, 248, 0.18);
+  color: #e0f2fe;
+}
+
+.diff-expander-icon {
+  font-weight: 700;
+  opacity: 0.9;
+}
+
+.diff-expander-range {
+  color: #94a3b8;
+  font-size: 0.69rem;
+}
+
 .diff-body {
   position: relative;
   margin: 0;

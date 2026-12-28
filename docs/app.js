@@ -21,6 +21,8 @@
       conventional: null,
       godi: null,
     },
+    fullFile: {}, // `${stepIndex}:${side}:${path}` -> boolean
+    expandedGaps: {}, // `${stepIndex}:${side}:${path}` -> Set<string>
     featureTestIdx: 0, // 0..3 -> Steps 1..4
     traceIndex: 0, // default to webhook-git-tag
     selectedDagNode: null,
@@ -426,7 +428,11 @@
     return track.files.filter((f) => f.status !== "untouched");
   }
 
-  function renderUnifiedDiffLines(diffText) {
+  function diffFileKey(side, path) {
+    return `${state.stepIndex}:${side}:${path}`;
+  }
+
+  function parseUnifiedDiff(diffText) {
     const rawLines = (diffText || "").split("\n");
     if (rawLines.length > 0 && rawLines[rawLines.length - 1] === "") {
       rawLines.pop();
@@ -453,32 +459,128 @@
           oldLn = Number(m[1]);
           newLn = Number(m[2]);
         }
-        rows.push(`<div class="diff-row hunk">${esc(line)}</div>`);
+        rows.push({ type: "hunk", text: line });
         continue;
       }
       if (line.startsWith("\\ No newline")) {
-        rows.push(`<div class="diff-row hunk">${esc(line)}</div>`);
+        rows.push({ type: "meta", text: line });
         continue;
       }
       if (line.startsWith("+")) {
-        rows.push(
-          `<div class="diff-row add"><span class="diff-ln"></span><span class="diff-ln">${newLn++}</span><span class="diff-sign">+</span><span class="diff-code">${esc(line.slice(1))}</span></div>`,
-        );
+        rows.push({ type: "add", oldLn: null, newLn: newLn++, text: line.slice(1) });
         continue;
       }
       if (line.startsWith("-")) {
-        rows.push(
-          `<div class="diff-row del"><span class="diff-ln">${oldLn++}</span><span class="diff-ln"></span><span class="diff-sign">-</span><span class="diff-code">${esc(line.slice(1))}</span></div>`,
-        );
+        rows.push({ type: "del", oldLn: oldLn++, newLn: null, text: line.slice(1) });
         continue;
       }
       const text = line.startsWith(" ") ? line.slice(1) : line;
-      rows.push(
-        `<div class="diff-row"><span class="diff-ln">${oldLn++}</span><span class="diff-ln">${newLn++}</span><span class="diff-sign"> </span><span class="diff-code">${esc(text)}</span></div>`,
-      );
+      rows.push({ type: "ctx", oldLn: oldLn++, newLn: newLn++, text });
     }
 
-    return rows.join("");
+    return rows;
+  }
+
+  function renderDiffRow(r) {
+    if (r.type === "hunk" || r.type === "meta") {
+      return `<div class="diff-row hunk">${esc(r.text)}</div>`;
+    }
+    if (r.type === "add") {
+      return `<div class="diff-row add"><span class="diff-ln"></span><span class="diff-ln">${r.newLn}</span><span class="diff-sign">+</span><span class="diff-code">${esc(r.text)}</span></div>`;
+    }
+    if (r.type === "del") {
+      return `<div class="diff-row del"><span class="diff-ln">${r.oldLn}</span><span class="diff-ln"></span><span class="diff-sign">-</span><span class="diff-code">${esc(r.text)}</span></div>`;
+    }
+    return `<div class="diff-row"><span class="diff-ln">${r.oldLn}</span><span class="diff-ln">${r.newLn}</span><span class="diff-sign"> </span><span class="diff-code">${esc(r.text)}</span></div>`;
+  }
+
+  function renderFileDiff(file, fileKey) {
+    const rows = parseUnifiedDiff(file.diff);
+
+    // Added files already show 100% of lines; no context folding needed.
+    if (file.status !== "modified") {
+      return {
+        html: rows.map(renderDiffRow).join(""),
+        canExpandFull: false,
+        isFullyExpanded: true,
+      };
+    }
+
+    // For modified files (stored with full -U99999 context), fold unchanged
+    // runs outside ±3 lines of any edit into clickable GitHub-style expanders.
+    const codeRows = rows.filter((r) => r.type !== "hunk");
+    const CONTEXT = 3;
+    const keep = new Array(codeRows.length).fill(false);
+
+    for (let i = 0; i < codeRows.length; i++) {
+      if (codeRows[i].type === "add" || codeRows[i].type === "del" || codeRows[i].type === "meta") {
+        const lo = Math.max(0, i - CONTEXT);
+        const hi = Math.min(codeRows.length - 1, i + CONTEXT);
+        for (let j = lo; j <= hi; j++) {
+          keep[j] = true;
+        }
+      }
+    }
+
+    // Group contiguous hidden context ranges; avoid collapsing tiny 1–2 line gaps.
+    const gaps = [];
+    let i = 0;
+    while (i < codeRows.length) {
+      if (!keep[i]) {
+        let j = i;
+        while (j < codeRows.length && !keep[j]) j++;
+        if (j - i >= 3) {
+          gaps.push({ start: i, end: j - 1, id: `${i}-${j - 1}` });
+        } else {
+          for (let k = i; k < j; k++) keep[k] = true;
+        }
+        i = j;
+      } else {
+        i++;
+      }
+    }
+
+    const canExpandFull = gaps.length > 0;
+    const expandedSet = state.expandedGaps[fileKey] || new Set();
+    const allGapsOpened = canExpandFull && gaps.every((g) => expandedSet.has(g.id));
+    const isFullyExpanded = !canExpandFull || Boolean(state.fullFile[fileKey]) || allGapsOpened;
+
+    if (isFullyExpanded) {
+      return {
+        html: codeRows.map(renderDiffRow).join(""),
+        canExpandFull,
+        isFullyExpanded: true,
+      };
+    }
+
+    const gapByStart = new Map(gaps.map((g) => [g.start, g]));
+    const htmlParts = [];
+    for (let idx = 0; idx < codeRows.length; ) {
+      const gap = gapByStart.get(idx);
+      if (gap && !expandedSet.has(gap.id)) {
+        const count = gap.end - gap.start + 1;
+        const firstLn = codeRows[gap.start].newLn || codeRows[gap.start].oldLn;
+        const lastLn = codeRows[gap.end].newLn || codeRows[gap.end].oldLn;
+        const rangeLabel = firstLn && lastLn ? `lines ${firstLn}–${lastLn}` : "";
+        htmlParts.push(`
+          <button type="button" class="diff-expander" data-expand-file="${esc(fileKey)}" data-expand-gap="${esc(gap.id)}" title="Show these ${count} unchanged lines">
+            <span class="diff-expander-icon">&#8597;</span>
+            <span>Expand ${count} unchanged lines</span>
+            ${rangeLabel ? `<span class="diff-expander-range">(${esc(rangeLabel)})</span>` : ""}
+          </button>
+        `);
+        idx = gap.end + 1;
+        continue;
+      }
+      htmlParts.push(renderDiffRow(codeRows[idx]));
+      idx++;
+    }
+
+    return {
+      html: htmlParts.join(""),
+      canExpandFull,
+      isFullyExpanded: false,
+    };
   }
 
   function scrollPaneToFile(side, path) {
@@ -531,8 +633,13 @@
     let bodyHTML = "";
     if (state.diffMode === "all") {
       const sections = changed
-        .map(
-          (f) => `
+        .map((f) => {
+          const fKey = diffFileKey(side, f.path);
+          const rendered = renderFileDiff(f, fKey);
+          const fullBtn = rendered.canExpandFull
+            ? `<button type="button" class="${rendered.isFullyExpanded ? "is-active" : ""}" data-toggle-full="${esc(fKey)}" title="${rendered.isFullyExpanded ? "Collapse unchanged context back to diff hunks" : "Expand entire file with diff highlights"}">${rendered.isFullyExpanded ? "Diff only" : "Full file"}</button>`
+            : "";
+          return `
             <div data-file-section="${esc(f.path)}">
               <div class="diff-box-head sticky-file-head">
                 <div class="diff-file-title">
@@ -541,14 +648,20 @@
                   <span class="diff-stat-add">+${f.added}</span>
                   <span class="diff-stat-del">-${f.removed}</span>
                 </div>
+                ${fullBtn ? `<div class="diff-nav">${fullBtn}</div>` : ""}
               </div>
-              ${renderUnifiedDiffLines(f.diff)}
+              ${rendered.html}
             </div>
-          `,
-        )
+          `;
+        })
         .join("");
       bodyHTML = `<div class="diff-body diff-body-all">${sections}</div>`;
     } else {
+      const fKey = diffFileKey(side, file.path);
+      const rendered = renderFileDiff(file, fKey);
+      const fullBtn = rendered.canExpandFull
+        ? `<button type="button" class="${rendered.isFullyExpanded ? "is-active" : ""}" data-toggle-full="${esc(fKey)}" title="${rendered.isFullyExpanded ? "Collapse unchanged context back to diff hunks" : "Expand entire file with diff highlights"}">${rendered.isFullyExpanded ? "Diff only" : "Full file"}</button>`
+        : "";
       bodyHTML = `
         <div class="diff-box-head">
           <div class="diff-file-title">
@@ -558,12 +671,13 @@
             <span class="diff-stat-del">-${file.removed}</span>
           </div>
           <div class="diff-nav">
+            ${fullBtn}
             <span style="font-size:0.72rem;color:#94a3b8;font-family:var(--font-mono);">${idx + 1}/${changed.length}</span>
             <button type="button" data-dir="-1" title="Previous changed file">&larr;</button>
             <button type="button" data-dir="1" title="Next changed file">&rarr;</button>
           </div>
         </div>
-        <div class="diff-body">${renderUnifiedDiffLines(file.diff)}</div>
+        <div class="diff-body">${rendered.html}</div>
       `;
     }
 
@@ -584,6 +698,42 @@
       <div class="diff-file-tabs">${tabsHTML}</div>
       ${bodyHTML}
     `;
+
+    const rerenderPreservingScroll = () => {
+      const curBody = box.querySelector(".diff-body");
+      const top = curBody ? curBody.scrollTop : 0;
+      const left = curBody ? curBody.scrollLeft : 0;
+      renderDiffBox(side, containerId, label);
+      const nextBody = box.querySelector(".diff-body");
+      if (nextBody) {
+        nextBody.scrollTop = top;
+        nextBody.scrollLeft = left;
+      }
+    };
+
+    box.querySelectorAll("button[data-toggle-full]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.getAttribute("data-toggle-full");
+        const isCurrentlyFull = btn.classList.contains("is-active");
+        state.fullFile[key] = !isCurrentlyFull;
+        if (isCurrentlyFull) {
+          delete state.expandedGaps[key];
+        }
+        rerenderPreservingScroll();
+      });
+    });
+
+    box.querySelectorAll("button[data-expand-gap]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.getAttribute("data-expand-file");
+        const gapId = btn.getAttribute("data-expand-gap");
+        if (!state.expandedGaps[key]) {
+          state.expandedGaps[key] = new Set();
+        }
+        state.expandedGaps[key].add(gapId);
+        rerenderPreservingScroll();
+      });
+    });
 
     box.querySelectorAll(".diff-file-tab").forEach((tab) => {
       tab.addEventListener("click", () => {
