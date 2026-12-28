@@ -47,7 +47,7 @@ type Deps struct {
 	Keystore     *keystore.Store
 	PolicyFile   *policyfile.Store
 	Ledger       *ledger.Ledger
-	Clock        *clock.Clock
+	Now          clock.NowFunc
 	MaxProdAge   time.Duration
 	MaxBodyBytes int64
 }
@@ -76,7 +76,7 @@ func newHarness(t *testing.T, newHandler Factory, maxBody int64) *harness {
 	ks, ksCtrl := keystoretest.New(t)
 	pf, pfCtrl := policyfiletest.New(t)
 	led, ledCtrl := ledgertest.New(t)
-	clk, clkCtrl := clocktest.New(t, now)
+	nowFn, clkCtrl := clocktest.New(t, now)
 
 	h := newHandler(t, Deps{
 		Artifacts:    artClient,
@@ -85,7 +85,7 @@ func newHarness(t *testing.T, newHandler Factory, maxBody int64) *harness {
 		Keystore:     ks,
 		PolicyFile:   pf,
 		Ledger:       led,
-		Clock:        clk,
+		Now:          nowFn,
 		MaxProdAge:   24 * time.Hour,
 		MaxBodyBytes: maxBody,
 	})
@@ -137,7 +137,7 @@ var ignoreVerdicts = cmp.Options{
 // Run executes the complete black-box HTTP contract suite against newHandler.
 func Run(t *testing.T, newHandler Factory) {
 	t.Run("DryRun_evaluatesAllowedAndBlockedArtifactsWithDedup", func(t *testing.T) {
-		h := newHarness(t, newHandler, 0)
+		h := newHarness(t, newHandler, wire.DefaultMaxBodyBytes)
 		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
 		h.seedSignedBundle("api@v1", "worker@v1", "web@v1")
 
@@ -220,7 +220,7 @@ func Run(t *testing.T, newHandler Factory) {
 	})
 
 	t.Run("GatePolicies_blockOncePerRequestAndReadLiveFreezeFile", func(t *testing.T) {
-		h := newHarness(t, newHandler, 0)
+		h := newHarness(t, newHandler, wire.DefaultMaxBodyBytes)
 		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
 		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "bob", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1})
 		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "eve", TenureDays: 10, SecurityTrained: false, RecentIncidents: 2})
@@ -326,7 +326,7 @@ func Run(t *testing.T, newHandler Factory) {
 	})
 
 	t.Run("Promote_explicitEnvSkipsTicketLookupAndOmittedEnvRoutesLazily", func(t *testing.T) {
-		h := newHarness(t, newHandler, 0)
+		h := newHarness(t, newHandler, wire.DefaultMaxBodyBytes)
 		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
 		h.dir.SeedTicketRoute("REL-ROUTED", domain.EnvProd)
 		h.seedSignedBundle("api@v1", "worker@v1", "web@v1")
@@ -381,7 +381,7 @@ func Run(t *testing.T, newHandler Factory) {
 	})
 
 	t.Run("CommitPromote_runsAuthorAndArtifactBranchesInParallelWithSingleflight", func(t *testing.T) {
-		h := newHarness(t, newHandler, 0)
+		h := newHarness(t, newHandler, wire.DefaultMaxBodyBytes)
 		h.git.SeedCommit(domain.CommitRecord{SHA: "cafe123", AuthorEmail: "alice@example.com"})
 		h.dir.SeedEmail("alice@example.com", "alice")
 		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
@@ -445,7 +445,7 @@ func Run(t *testing.T, newHandler Factory) {
 	})
 
 	t.Run("SignatureVerification_rejectsTamperedAndUntrustedKeysEvenInDev", func(t *testing.T) {
-		h := newHarness(t, newHandler, 0)
+		h := newHarness(t, newHandler, wire.DefaultMaxBodyBytes)
 		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
 		h.art.SeedArtifact(domain.ArtifactRecord{
 			ID: "tampered@v1", Digest: "sha256:tampered", CommitSHA: "abc",
@@ -485,7 +485,7 @@ func Run(t *testing.T, newHandler Factory) {
 	})
 
 	t.Run("ErrorStatusMapping_handlesInboundAndOutboundFailures", func(t *testing.T) {
-		h := newHarness(t, newHandler, 0)
+		h := newHarness(t, newHandler, wire.DefaultMaxBodyBytes)
 		h.git.SeedCommit(domain.CommitRecord{SHA: "deadbeef", AuthorEmail: "alice@example.com"})
 		h.dir.SeedEmail("alice@example.com", "alice")
 		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})

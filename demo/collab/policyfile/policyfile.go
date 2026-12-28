@@ -1,10 +1,9 @@
 // Package policyfile reads live operational policy configuration (such as the
-// production deployment freeze window) from a filesystem via fs.FS.
+// production deployment freeze window) via an injected ReadFileFunc.
 //
-// Reading from fs.FS (e.g. os.DirFS over a mounted ConfigMap directory) allows
-// operators to edit freeze.json without restarting the service, while godi's
-// per-request singleflight memoization ensures the file is read at most once
-// per incoming RPC regardless of how many artifacts are evaluated.
+// Module asks DI for Config and ReadFileFunc with zero secret defaults:
+// production supplies Config{FreezePath: DefaultFreezePath} and
+// ReadFromFS(os.DirFS(...)); tests use policyfiletest.Module.
 package policyfile
 
 import (
@@ -15,15 +14,46 @@ import (
 	"fmt"
 	"io/fs"
 
+	"go.uber.org/fx"
+
 	"github.com/dustinheestand/godi/demo/domain"
 )
 
-// DefaultFreezePath is the filename read when Store.FreezePath is empty.
+// DefaultFreezePath is the standard freeze policy filename supplied in production.
 const DefaultFreezePath = "freeze.json"
 
-// Store reads operational policy files from FS.
+// Config holds the filename of the freeze window JSON policy file.
+type Config struct {
+	FreezePath string
+}
+
+// ReadFileFunc reads a named policy file (returning fs.ErrNotExist when absent).
+type ReadFileFunc func(name string) ([]byte, error)
+
+// ReadFromFS adapts an fs.FS (e.g. os.DirFS) into a ReadFileFunc.
+func ReadFromFS(fsys fs.FS) ReadFileFunc {
+	return func(name string) ([]byte, error) {
+		return fs.ReadFile(fsys, name)
+	}
+}
+
+type moduleIn struct {
+	fx.In
+
+	Config   Config
+	ReadFile ReadFileFunc
+}
+
+// Module provides *Store wired from injected Config and ReadFileFunc.
+func Module() fx.Option {
+	return fx.Provide(func(in moduleIn) *Store {
+		return &Store{ReadFile: in.ReadFile, FreezePath: in.Config.FreezePath}
+	})
+}
+
+// Store reads operational policy files via ReadFile.
 type Store struct {
-	FS         fs.FS
+	ReadFile   ReadFileFunc
 	FreezePath string
 }
 
@@ -34,23 +64,19 @@ func (s *Store) ReadFreezeWindow(ctx context.Context) (domain.FreezeWindow, erro
 	if err := ctx.Err(); err != nil {
 		return domain.FreezeWindow{}, err
 	}
-	path := s.FreezePath
-	if path == "" {
-		path = DefaultFreezePath
-	}
-	raw, err := fs.ReadFile(s.FS, path)
+	raw, err := s.ReadFile(s.FreezePath)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return domain.FreezeWindow{}, nil
 		}
-		return domain.FreezeWindow{}, fmt.Errorf("policyfile: reading %q: %w", path, err)
+		return domain.FreezeWindow{}, fmt.Errorf("policyfile: reading %q: %w", s.FreezePath, err)
 	}
 
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var w domain.FreezeWindow
 	if err := dec.Decode(&w); err != nil {
-		return domain.FreezeWindow{}, fmt.Errorf("policyfile: decoding %q: %w", path, err)
+		return domain.FreezeWindow{}, fmt.Errorf("policyfile: decoding %q: %w", s.FreezePath, err)
 	}
 	return w, nil
 }

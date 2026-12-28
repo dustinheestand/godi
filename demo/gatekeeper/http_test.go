@@ -28,7 +28,7 @@ type httpRouterController struct {
 	lastReq     wire.InboundRequest
 }
 
-func setUpHTTPHandler(t *testing.T, extra ...fx.Option) (http.Handler, *httpRouterController) {
+func setUpHTTPHandler(t *testing.T, cfg HTTPConfig) (http.Handler, *httpRouterController) {
 	t.Helper()
 	ctrl := &httpRouterController{}
 	var (
@@ -45,16 +45,14 @@ func setUpHTTPHandler(t *testing.T, extra ...fx.Option) (http.Handler, *httpRout
 			return ctrl.commitResp, ctrl.commitErr
 		}
 	)
-	opts := []fx.Option{
+	return buildWithFx[http.Handler](t,
 		provideHTTPHandler(),
-		fx.Supply(dryRun, promote, commitPromote),
-	}
-	opts = append(opts, extra...)
-	return buildWithFx[http.Handler](t, opts...), ctrl
+		fx.Supply(dryRun, promote, commitPromote, cfg),
+	), ctrl
 }
 
 func TestHTTPHandler_routesAllThreeEndpoints(t *testing.T) {
-	h, ctrl := setUpHTTPHandler(t)
+	h, ctrl := setUpHTTPHandler(t, HTTPConfig{MaxBodyBytes: wire.DefaultMaxBodyBytes})
 
 	ctrl.dryRunResp = wire.DryRunResponse{
 		Decision: domain.GateDecision{Allowed: true, TargetEnv: domain.EnvProd, Initiator: "alice", InitiatorTrust: domain.TrustMaintainer},
@@ -143,7 +141,7 @@ func TestHTTPHandler_mapsErrorCategoriesToStatusCodes(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, ctrl := setUpHTTPHandler(t)
+			h, ctrl := setUpHTTPHandler(t, HTTPConfig{MaxBodyBytes: wire.DefaultMaxBodyBytes})
 			ctrl.dryRunErr = tc.err
 			ctrl.promoteErr = tc.err
 			ctrl.commitErr = tc.err
@@ -168,7 +166,7 @@ func TestHTTPHandler_rejectsOversizedBodiesWith413(t *testing.T) {
 	paths := []string{"/v1/dry-run", "/v1/releases/REL-1/promote", "/webhooks/git-tag"}
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {
-			h, _ := setUpHTTPHandler(t, fx.Supply(HTTPConfig{MaxBodyBytes: 4}))
+			h, _ := setUpHTTPHandler(t, HTTPConfig{MaxBodyBytes: 4})
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader("123456789")))
 			if rec.Code != http.StatusRequestEntityTooLarge {

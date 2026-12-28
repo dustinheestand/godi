@@ -11,7 +11,8 @@
 
 ## 2. Prefer bare struct literals over constructors and reflexive DTO clones
 
-- Construct plain value structs directly (`wire.PromoteResponse{Decision: d, Receipt: r}`). Write a `New*` constructor only when initialization enforces invariants, acquires resources, or allocates hidden state (e.g., `ledger.Open`). Design zero values to be useful when practical (`&clock.Clock{}` uses `time.Now`; `&gitrepo.Client{RepoDir: dir}` executes `git`).
+- Construct plain value structs directly (`wire.PromoteResponse{Decision: d, Receipt: r}`). Write a `New*` constructor only when initialization enforces invariants, acquires resources, or allocates hidden state (e.g., `ledger.Open`).
+- **No secret nil/zero defaults or `optional:"true"` fallbacks:** Having a DI framework means a module must never be opinionated about its own collaborators or silently fall back to real I/O (`time.Now`, `http.DefaultClient`, `os/exec`, `os.ReadFile`, `AppendLine`), silent no-ops, or default config values. Every module asks the DI machinery (`fx`) for all of its collaborators and config explicitly; production wiring (`demo/main.go`) supplies real leaf implementations (`httpClient.Do`, `gitrepo.ExecGit`, `os.ReadFile`, `ledger.AppendLine`, `time.Now`, `os.DirFS`) and explicit config, while `*test` packages expose `Module(t)` wiring the real collaborator `Module()` with fake leaf seams.
 - Do not clone domain structs into parallel `*JSON` / `*DTO` types with field-by-field mappers unless the wire schema genuinely diverges or is untrusted. Keep untrusted, endpoint-specific *inbound* payloads separate from `domain`, but let matching outbound responses and JSON records marshal domain structs directly via `json:` tags and `encoding.TextMarshaler`.
 - Do not introduce duplicate intermediate types that mirror another struct's exact fields.
 
@@ -30,8 +31,8 @@
 
 Use **unit tests** and **integration tests** (do not introduce "E2E" as a separate tier):
 
-- **Unit tests:** Exercise real `fx` wiring (`buildWithFx`). Wire real collaborators *only* where the module under test directly interacts with stateful/external dependencies (via their behavioral `*test` package); supply plain data via `fakesource` for everything else. Never define mock interfaces. Follow [`demo/TESTING.md`](demo/TESTING.md): one behavioral axis per top-level test, explicit table fields (no `setup func` closures), zero hidden domain defaults in `setUp*`, opaque `scopeToken`, and `t.Context()`.
-- **Integration tests:** Live in an external test package (`package <pkg>_test`), exercise the service strictly through its external boundary (`http.Handler`), run the full unmodified `ServiceModule()` via a shared `setUpIntegration` helper, and reuse the behavioral `*test` fakes owned by each outside-world collaborator package. Never leak internal scopes or handler types into integration tests, and never prune internal edges with `fx.Replace`.
+- **Unit tests:** Exercise real `fx` wiring (`buildWithFx`). Wire real collaborators *only* where the module under test directly interacts with stateful/external dependencies (via their behavioral `*test.Module(t)`); supply plain data via `fakesource` for everything else. Never define mock interfaces. Follow [`demo/TESTING.md`](demo/TESTING.md): one behavioral axis per top-level test, explicit table fields (no `setup func` closures), zero hidden domain defaults in `setUp*`, opaque `scopeToken`, and `t.Context()`.
+- **Integration tests:** Live in an external test package (`package <pkg>_test`), exercise the service strictly through its external boundary (`http.Handler`), run the full unmodified `ServiceModule()` via a shared `setUpIntegration` helper, and reuse the behavioral `*test.Module(t)` fakes owned by each outside-world collaborator package. Never leak internal scopes or handler types into integration tests, and never prune internal edges with `fx.Replace`.
 
 ## 6. Repository verification invariants
 

@@ -1,5 +1,5 @@
-// Package directorytest wires a real *directory.Client over an in-process
-// HTTP+JSON RoundTripper alongside a behavioral Controller.
+// Package directorytest wires directory.Module() (or a real *directory.Client)
+// over an in-process HTTP+JSON RoundTripper alongside a behavioral Controller.
 package directorytest
 
 import (
@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"go.uber.org/fx"
+
 	"github.com/dustinheestand/godi/demo/collab/directory"
 	"github.com/dustinheestand/godi/demo/domain"
 )
@@ -23,11 +25,8 @@ type Controller struct {
 	srv *fakeServer
 }
 
-// New returns a real *directory.Client backed by an in-process HTTP+JSON
-// transport and its behavioral Controller.
-func New(t testing.TB) (*directory.Client, *Controller) {
-	t.Helper()
-	srv := &fakeServer{
+func newFakeServer() *fakeServer {
+	return &fakeServer{
 		authors:      make(map[domain.AuthorHandle]domain.AuthorProfile),
 		emails:       make(map[string]domain.AuthorHandle),
 		ticketRoutes: make(map[domain.TicketID]domain.Environment),
@@ -35,11 +34,33 @@ func New(t testing.TB) (*directory.Client, *Controller) {
 		emailCounts:  make(map[string]int),
 		ticketCounts: make(map[domain.TicketID]int),
 	}
+}
+
+// New returns a real *directory.Client backed by an in-process HTTP+JSON
+// transport and its behavioral Controller.
+func New(t testing.TB) (*directory.Client, *Controller) {
+	t.Helper()
+	srv := newFakeServer()
 	client := &directory.Client{
-		BaseURL:    "http://directory.test",
-		HTTPClient: &http.Client{Transport: srv},
+		BaseURL: "http://directory.test",
+		Do:      (&http.Client{Transport: srv}).Do,
 	}
 	return client, &Controller{srv: srv}
+}
+
+// Module wires directory.Module() over an in-process HTTP+JSON transport and
+// returns its behavioral Controller.
+func Module(t testing.TB) (fx.Option, *Controller) {
+	t.Helper()
+	srv := newFakeServer()
+	opt := fx.Options(
+		directory.Module(),
+		fx.Supply(
+			directory.Config{BaseURL: "http://directory.test"},
+			directory.DoFunc((&http.Client{Transport: srv}).Do),
+		),
+	)
+	return opt, &Controller{srv: srv}
 }
 
 func (c *Controller) SeedAuthor(p domain.AuthorProfile) {
@@ -163,12 +184,7 @@ func (s *fakeServer) RoundTrip(r *http.Request) (*http.Response, error) {
 			return rec.Result(), nil
 		}
 		rec.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(rec).Encode(map[string]any{
-			"handle":           p.Handle,
-			"tenure_days":      p.TenureDays,
-			"recent_incidents": p.RecentIncidents,
-			"security_trained": p.SecurityTrained,
-		})
+		_ = json.NewEncoder(rec).Encode(p)
 		return rec.Result(), nil
 
 	case rawPath == "/v1/users":

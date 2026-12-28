@@ -8,18 +8,21 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"go.uber.org/fx"
+	"go.uber.org/fx/fxtest"
 
 	"github.com/dustinheestand/godi/demo/collab/directory"
 	"github.com/dustinheestand/godi/demo/collab/directory/directorytest"
 	"github.com/dustinheestand/godi/demo/domain"
 )
 
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 func TestClient_decodesAuthorEmailAndTicketRoute(t *testing.T) {
-	c, ctrl := directorytest.New(t)
+	dirMod, ctrl := directorytest.Module(t)
+	var c *directory.Client
+	app := fxtest.New(t, fx.NopLogger, dirMod, fx.Populate(&c))
+	app.RequireStart()
+	defer app.RequireStop()
+
 	wantAuthor := domain.AuthorProfile{Handle: "alice", TenureDays: 500, RecentIncidents: 1, SecurityTrained: true}
 	ctrl.SeedAuthor(wantAuthor)
 	ctrl.SeedEmail("alice@example.com", "alice")
@@ -68,11 +71,11 @@ func TestClient_handlesUpstreamProtocolAndValidationErrors(t *testing.T) {
 	t.Run("non-200 status", func(t *testing.T) {
 		c := &directory.Client{
 			BaseURL: "http://directory.test",
-			HTTPClient: &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			Do: func(_ *http.Request) (*http.Response, error) {
 				rec := httptest.NewRecorder()
 				rec.WriteHeader(http.StatusBadGateway)
 				return rec.Result(), nil
-			})},
+			},
 		}
 		if _, err := c.LookupAuthor(t.Context(), "alice"); err == nil {
 			t.Fatal("expected error for HTTP 502")
@@ -82,12 +85,12 @@ func TestClient_handlesUpstreamProtocolAndValidationErrors(t *testing.T) {
 	t.Run("malformed JSON", func(t *testing.T) {
 		c := &directory.Client{
 			BaseURL: "http://directory.test",
-			HTTPClient: &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			Do: func(_ *http.Request) (*http.Response, error) {
 				rec := httptest.NewRecorder()
 				rec.WriteHeader(http.StatusOK)
 				_, _ = rec.WriteString(`{"handle":`)
 				return rec.Result(), nil
-			})},
+			},
 		}
 		if _, err := c.LookupAuthor(t.Context(), "alice"); err == nil {
 			t.Fatal("expected error for malformed JSON")
@@ -97,12 +100,12 @@ func TestClient_handlesUpstreamProtocolAndValidationErrors(t *testing.T) {
 	t.Run("empty handle for email", func(t *testing.T) {
 		c := &directory.Client{
 			BaseURL: "http://directory.test",
-			HTTPClient: &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			Do: func(_ *http.Request) (*http.Response, error) {
 				rec := httptest.NewRecorder()
 				rec.WriteHeader(http.StatusOK)
 				_, _ = rec.WriteString(`{"handle":"  "}`)
 				return rec.Result(), nil
-			})},
+			},
 		}
 		if _, err := c.LookupAuthorByEmail(t.Context(), "alice@example.com"); err == nil {
 			t.Fatal("expected error for empty handle")
@@ -112,12 +115,12 @@ func TestClient_handlesUpstreamProtocolAndValidationErrors(t *testing.T) {
 	t.Run("invalid env in ticket route", func(t *testing.T) {
 		c := &directory.Client{
 			BaseURL: "http://directory.test",
-			HTTPClient: &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			Do: func(_ *http.Request) (*http.Response, error) {
 				rec := httptest.NewRecorder()
 				rec.WriteHeader(http.StatusOK)
 				_, _ = rec.WriteString(`{"env":"mars"}`)
 				return rec.Result(), nil
-			})},
+			},
 		}
 		if _, err := c.LookupTicketEnv(t.Context(), "REL-1"); err == nil {
 			t.Fatal("expected error for invalid env")
@@ -131,10 +134,13 @@ func TestClient_handlesUpstreamProtocolAndValidationErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("canceled context uses default client path", func(t *testing.T) {
+	t.Run("transport error propagates", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		c := &directory.Client{BaseURL: "http://directory.test"}
+		c := &directory.Client{
+			BaseURL: "http://directory.test",
+			Do:      func(r *http.Request) (*http.Response, error) { return nil, r.Context().Err() },
+		}
 		if _, err := c.LookupAuthor(ctx, "alice"); !errors.Is(err, context.Canceled) {
 			t.Fatalf("got err %v, want context.Canceled", err)
 		}

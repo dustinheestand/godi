@@ -1,8 +1,9 @@
 // Package keystore loads trusted Ed25519 public keys (<key_id>.pub in PKIX PEM
-// format) from an fs.FS and cryptographically verifies artifact signatures.
+// format) via an injected ReadFileFunc and cryptographically verifies artifact
+// signatures.
 //
-// Production code carries zero test hooks; tests wire a real *Store over a
-// controllable fs.FS via keystoretest (with real Ed25519 keypairs).
+// Module asks DI for ReadFileFunc with zero secret defaults: production
+// supplies ReadFromFS(os.DirFS(...)); tests use keystoretest.Module.
 package keystore
 
 import (
@@ -15,10 +16,29 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
+
+	"go.uber.org/fx"
 )
 
 // ErrUnknownKey indicates that no trusted public key matches the requested key ID.
 var ErrUnknownKey = errors.New("keystore: unknown signing key")
+
+// ReadFileFunc reads a named public key file (returning fs.ErrNotExist when absent).
+type ReadFileFunc func(name string) ([]byte, error)
+
+// ReadFromFS adapts an fs.FS (e.g. os.DirFS) into a ReadFileFunc.
+func ReadFromFS(fsys fs.FS) ReadFileFunc {
+	return func(name string) ([]byte, error) {
+		return fs.ReadFile(fsys, name)
+	}
+}
+
+// Module provides *Store wired from an injected ReadFileFunc.
+func Module() fx.Option {
+	return fx.Provide(func(readFile ReadFileFunc) *Store {
+		return &Store{ReadFile: readFile}
+	})
+}
 
 // EncodePublicKeyPEM encodes an Ed25519 public key as a standard PKIX PEM block.
 func EncodePublicKeyPEM(pub ed25519.PublicKey) ([]byte, error) {
@@ -29,12 +49,12 @@ func EncodePublicKeyPEM(pub ed25519.PublicKey) ([]byte, error) {
 	return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), nil
 }
 
-// Store verifies artifact digest signatures against trusted PEM keys on FS.
+// Store verifies artifact digest signatures against trusted PEM keys loaded via ReadFile.
 type Store struct {
-	FS fs.FS
+	ReadFile ReadFileFunc
 }
 
-// VerifyDigest reads <keyID>.pub from FS and verifies the base64-encoded
+// VerifyDigest reads <keyID>.pub via ReadFile and verifies the base64-encoded
 // Ed25519 signature over digest.
 //
 //   - Unknown/unsafe keyIDs return (false, ErrUnknownKey).
@@ -50,7 +70,7 @@ func (s *Store) VerifyDigest(ctx context.Context, keyID, digest, signatureB64 st
 		return false, fmt.Errorf("%w: %q", ErrUnknownKey, keyID)
 	}
 
-	raw, err := fs.ReadFile(s.FS, filename)
+	raw, err := s.ReadFile(filename)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return false, fmt.Errorf("%w: %q", ErrUnknownKey, keyID)

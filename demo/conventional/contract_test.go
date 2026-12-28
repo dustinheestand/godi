@@ -17,7 +17,7 @@ func TestContract_ConventionalImplementation(t *testing.T) {
 			Keystore:     deps.Keystore,
 			PolicyFile:   deps.PolicyFile,
 			Ledger:       deps.Ledger,
-			Clock:        deps.Clock,
+			Now:          deps.Now,
 			MaxProdAge:   deps.MaxProdAge,
 			MaxBodyBytes: deps.MaxBodyBytes,
 		})

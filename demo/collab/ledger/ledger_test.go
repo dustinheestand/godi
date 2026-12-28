@@ -9,8 +9,11 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"go.uber.org/fx"
+	"go.uber.org/fx/fxtest"
 
 	"github.com/dustinheestand/godi/demo/collab/ledger"
+	"github.com/dustinheestand/godi/demo/collab/ledger/ledgertest"
 	"github.com/dustinheestand/godi/demo/domain"
 )
 
@@ -18,7 +21,7 @@ func TestLedger_persistsJSONLAndReplaysAcrossRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "promotions.jsonl")
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 
-	led1, err := ledger.Open(path)
+	led1, err := ledger.Open(path, os.ReadFile, ledger.AppendLine)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -57,7 +60,7 @@ func TestLedger_persistsJSONLAndReplaysAcrossRestart(t *testing.T) {
 	_ = f.Close()
 
 	// Re-open from disk as a simulated restart.
-	led2, err := ledger.Open(path)
+	led2, err := ledger.Open(path, os.ReadFile, ledger.AppendLine)
 	if err != nil {
 		t.Fatalf("re-open Ledger: %v", err)
 	}
@@ -91,9 +94,30 @@ func TestLedger_persistsJSONLAndReplaysAcrossRestart(t *testing.T) {
 	}
 }
 
+func TestLedgerModule_wiresFromInjectedCollaborators(t *testing.T) {
+	ledMod, ctrl := ledgertest.Module(t)
+	var led *ledger.Ledger
+	app := fxtest.New(t, fx.NopLogger, ledMod, fx.Populate(&led))
+	app.RequireStart()
+	defer app.RequireStop()
+
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	got, err := led.RecordPromotion(t.Context(), ledger.RecordInput{
+		Env:         domain.EnvProd,
+		ArtifactIDs: []domain.ArtifactID{"api@v1"},
+		Now:         now,
+	})
+	if err != nil {
+		t.Fatalf("RecordPromotion: %v", err)
+	}
+	if diff := cmp.Diff([]domain.PromotionReceipt{got}, ctrl.RecordedPromotions()); diff != "" {
+		t.Fatalf("RecordedPromotions mismatch (-want +got):\n%s", diff)
+	}
+}
+
 func TestLedger_errorPaths(t *testing.T) {
 	t.Run("canceled context", func(t *testing.T) {
-		led, err := ledger.Open(filepath.Join(t.TempDir(), "promotions.jsonl"))
+		led, err := ledger.Open(filepath.Join(t.TempDir(), "promotions.jsonl"), os.ReadFile, ledger.AppendLine)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -105,7 +129,7 @@ func TestLedger_errorPaths(t *testing.T) {
 	})
 
 	t.Run("open directory as file fails", func(t *testing.T) {
-		if _, err := ledger.Open(t.TempDir()); err == nil {
+		if _, err := ledger.Open(t.TempDir(), os.ReadFile, ledger.AppendLine); err == nil {
 			t.Fatal("expected error opening directory as JSONL file")
 		}
 	})
@@ -115,14 +139,14 @@ func TestLedger_errorPaths(t *testing.T) {
 		if err := os.WriteFile(path, []byte("{not-json\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ledger.Open(path); err == nil {
+		if _, err := ledger.Open(path, os.ReadFile, ledger.AppendLine); err == nil {
 			t.Fatal("expected error for corrupt JSONL")
 		}
 	})
 
 	t.Run("unwritable path fails append without mutating state", func(t *testing.T) {
 		missingDirPath := filepath.Join(t.TempDir(), "missing-subdir", "promotions.jsonl")
-		led, err := ledger.Open(missingDirPath)
+		led, err := ledger.Open(missingDirPath, os.ReadFile, ledger.AppendLine)
 		if err != nil {
 			t.Fatalf("Open: %v", err)
 		}
@@ -138,9 +162,12 @@ func TestLedger_errorPaths(t *testing.T) {
 		}
 	})
 
-	t.Run("custom WriteLine seam on zero-value Ledger propagates errors", func(t *testing.T) {
+	t.Run("injected WriteLineFunc error propagates cleanly", func(t *testing.T) {
 		boom := errors.New("disk full")
-		led := &ledger.Ledger{WriteLine: func(string, []byte) error { return boom }}
+		led, err := ledger.Open(filepath.Join(t.TempDir(), "promotions.jsonl"), os.ReadFile, func(string, []byte) error { return boom })
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
 		if _, err := led.RecordPromotion(t.Context(), ledger.RecordInput{
 			Env:         domain.EnvProd,
 			ArtifactIDs: []domain.ArtifactID{"api@v1"},
@@ -151,7 +178,7 @@ func TestLedger_errorPaths(t *testing.T) {
 	})
 
 	t.Run("unencodable timestamp fails marshal cleanly", func(t *testing.T) {
-		led, err := ledger.Open(filepath.Join(t.TempDir(), "promotions.jsonl"))
+		led, err := ledger.Open(filepath.Join(t.TempDir(), "promotions.jsonl"), os.ReadFile, ledger.AppendLine)
 		if err != nil {
 			t.Fatal(err)
 		}

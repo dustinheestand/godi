@@ -26,11 +26,12 @@ func setUpVulnReport(t *testing.T, scopeToken ArtifactScope) (
 	*vulnReportController,
 ) {
 	t.Helper()
-	artClient, artCtrl := artifactstest.New(t)
+	artMod, artCtrl := artifactstest.Module(t)
 	ctrl := &vulnReportController{artifacts: artCtrl}
 	sut := buildWithFx[source.Source[ArtifactScope, domain.VulnReport]](t,
 		provideVulnReport(),
-		fx.Supply(artClient, fakesource.Producing(t, scopeToken, &ctrl.artifact, &ctrl.artifactErr)),
+		artMod,
+		fx.Supply(fakesource.Producing(t, scopeToken, &ctrl.artifact, &ctrl.artifactErr)),
 	)
 	return sut, ctrl
 }

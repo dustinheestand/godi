@@ -26,11 +26,12 @@ func setUpAuthorByEmail(t *testing.T, scopeToken CommitPromoteScope) (
 	*authorByEmailController,
 ) {
 	t.Helper()
-	dir, dirCtrl := directorytest.New(t)
+	dirMod, dirCtrl := directorytest.Module(t)
 	ctrl := &authorByEmailController{directory: dirCtrl}
 	sut := buildWithFx[source.Source[CommitPromoteScope, domain.AuthorHandle]](t,
 		provideAuthorByEmail(),
-		fx.Supply(dir, fakesource.Producing(t, scopeToken, &ctrl.commit, &ctrl.commitErr)),
+		dirMod,
+		fx.Supply(fakesource.Producing(t, scopeToken, &ctrl.commit, &ctrl.commitErr)),
 	)
 	return sut, ctrl
 }

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-	"go.uber.org/fx"
 
 	"github.com/dustinheestand/godi/demo/collab/policyfile/policyfiletest"
 	"github.com/dustinheestand/godi/demo/domain"
@@ -14,25 +13,11 @@ import (
 	"github.com/dustinheestand/godi/source"
 )
 
-func TestFreezeWindowSource_omittedStoreReturnsZeroWindow(t *testing.T) {
-	sut := buildWithFx[source.Source[GateScope, domain.FreezeWindow]](t, provideFreezeWindow())
-	scopeToken := opaqueGateScope{}
-	ctx := scope.Enter(t.Context(), scopeToken)
-
-	got, err := sut(ctx, scopeToken)
-	if err != nil {
-		t.Fatalf("sut: %v", err)
-	}
-	if diff := cmp.Diff(domain.FreezeWindow{}, got); diff != "" {
-		t.Fatalf("FreezeWindow mismatch (-want +got):\n%s", diff)
-	}
-}
-
 func TestFreezeWindowSource_readsFileOncePerScope(t *testing.T) {
-	pf, pfCtrl := policyfiletest.New(t)
+	pfMod, pfCtrl := policyfiletest.Module(t)
 	sut := buildWithFx[source.Source[GateScope, domain.FreezeWindow]](t,
 		provideFreezeWindow(),
-		fx.Supply(pf),
+		pfMod,
 	)
 	want := domain.FreezeWindow{
 		Start:  time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC),
@@ -58,10 +43,10 @@ func TestFreezeWindowSource_readsFileOncePerScope(t *testing.T) {
 }
 
 func TestFreezeWindowSource_propagatesPolicyFileError(t *testing.T) {
-	pf, pfCtrl := policyfiletest.New(t)
+	pfMod, pfCtrl := policyfiletest.Module(t)
 	sut := buildWithFx[source.Source[GateScope, domain.FreezeWindow]](t,
 		provideFreezeWindow(),
-		fx.Supply(pf),
+		pfMod,
 	)
 	boom := errors.New("disk read failed")
 	pfCtrl.FailReads(boom)

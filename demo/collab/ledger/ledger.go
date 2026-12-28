@@ -1,8 +1,9 @@
 // Package ledger implements a durable, append-only promotion ledger backed by
-// a JSONL (newline-delimited JSON) file on disk.
+// a JSONL (newline-delimited JSON) file.
 //
-// Production code carries zero test-only hooks; ledgertest wires a real
-// *Ledger in t.TempDir() via Ledger.WriteLine.
+// Module asks DI for Config, ReadFileFunc, and WriteLineFunc with zero secret
+// defaults: production supplies os.ReadFile and AppendLine; tests use
+// ledgertest.Module.
 package ledger
 
 import (
@@ -16,10 +17,38 @@ import (
 	"sync"
 	"time"
 
+	"go.uber.org/fx"
+
 	"github.com/dustinheestand/godi/demo/domain"
 )
 
 var ErrAlreadyPromoted = errors.New("ledger: artifact already promoted to environment")
+
+// Config holds the path of the JSONL ledger file.
+type Config struct {
+	Path string
+}
+
+// ReadFileFunc reads the existing JSONL ledger file on startup replay.
+type ReadFileFunc func(path string) ([]byte, error)
+
+// WriteLineFunc persists a single encoded JSONL receipt line.
+type WriteLineFunc func(path string, line []byte) error
+
+type moduleIn struct {
+	fx.In
+
+	Config    Config
+	ReadFile  ReadFileFunc
+	WriteLine WriteLineFunc
+}
+
+// Module provides *Ledger wired from injected Config, ReadFileFunc, and WriteLineFunc.
+func Module() fx.Option {
+	return fx.Provide(func(in moduleIn) (*Ledger, error) {
+		return Open(in.Config.Path, in.ReadFile, in.WriteLine)
+	})
+}
 
 // RecordInput describes a release promotion write request.
 type RecordInput struct {
@@ -36,16 +65,13 @@ type promoKey struct {
 	id  domain.ArtifactID
 }
 
-// Ledger is a durable, concurrency-safe append-only JSONL promotion ledger on
-// disk. On Open, it replays existing lines to restore monotonic versioning and
+// Ledger is a durable, concurrency-safe append-only JSONL promotion ledger. On
+// Open, it replays existing lines to restore monotonic versioning and
 // duplicate-promotion conflict checks across restarts.
-//
-// WriteLine optionally overrides how each encoded JSONL line is persisted;
-// when nil, Ledger appends and fsyncs directly to the backing file via AppendLine.
 type Ledger struct {
-	WriteLine func(path string, line []byte) error
+	path      string
+	writeLine WriteLineFunc
 
-	path     string
 	mu       sync.Mutex
 	version  int64
 	promoted map[promoKey]bool
@@ -53,13 +79,14 @@ type Ledger struct {
 }
 
 // Open opens (or initializes on first write) an append-only JSONL ledger at
-// path, replaying any existing committed receipts from disk.
-func Open(path string) (*Ledger, error) {
+// path using readFile for startup replay and writeLine for persisting commits.
+func Open(path string, readFile ReadFileFunc, writeLine WriteLineFunc) (*Ledger, error) {
 	l := &Ledger{
-		path:     path,
-		promoted: make(map[promoKey]bool),
+		path:      path,
+		writeLine: writeLine,
+		promoted:  make(map[promoKey]bool),
 	}
-	data, err := os.ReadFile(path)
+	data, err := readFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return l, nil
@@ -100,9 +127,6 @@ func (l *Ledger) RecordPromotion(ctx context.Context, in RecordInput) (domain.Pr
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if l.promoted == nil {
-		l.promoted = make(map[promoKey]bool)
-	}
 	for _, id := range in.ArtifactIDs {
 		if l.promoted[promoKey{env: in.Env, id: id}] {
 			return domain.PromotionReceipt{}, fmt.Errorf("%w: %s -> %s", ErrAlreadyPromoted, id, in.Env)
@@ -128,11 +152,7 @@ func (l *Ledger) RecordPromotion(ctx context.Context, in RecordInput) (domain.Pr
 	if err != nil {
 		return domain.PromotionReceipt{}, fmt.Errorf("ledger: encoding receipt: %w", err)
 	}
-	writeLine := l.WriteLine
-	if writeLine == nil {
-		writeLine = AppendLine
-	}
-	if err := writeLine(l.path, append(raw, '\n')); err != nil {
+	if err := l.writeLine(l.path, append(raw, '\n')); err != nil {
 		return domain.PromotionReceipt{}, err
 	}
 

@@ -8,29 +8,18 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/dustinheestand/godi/source"
-	"github.com/dustinheestand/godi/demo/collab/clock"
 	"github.com/dustinheestand/godi/demo/collab/clock/clocktest"
+	"github.com/dustinheestand/godi/source"
 )
 
-func TestClock_systemClockReturnsCurrentTime(t *testing.T) {
-	before := time.Now()
-	got := (&clock.Clock{}).Now()
-	after := time.Now()
-	if got.Before(before) || got.After(after) {
-		t.Fatalf("(&clock.Clock{}).Now() = %v, want between %v and %v", got, before, after)
-	}
-}
-
-func TestClockModule_readsFromInjectedClock(t *testing.T) {
+func TestClockModule_readsFromInjectedNowFunc(t *testing.T) {
 	base := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	clk, ctrl := clocktest.New(t, base)
+	clkMod, ctrl := clocktest.Module(t, base)
 
 	var nowSrc source.Ambient[time.Time]
 	app := fxtest.New(t,
 		fx.NopLogger,
-		fx.Supply(clk),
-		clock.Module(),
+		clkMod,
 		fx.Populate(&nowSrc),
 	)
 	app.RequireStart()

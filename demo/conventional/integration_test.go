@@ -72,7 +72,7 @@ type integrationEnv struct {
 	keystoreStore   *keystore.Store
 	policyStore     *policyfile.Store
 	ledger          *ledger.Ledger
-	clock           *clock.Clock
+	nowFn           clock.NowFunc
 	handler         http.Handler
 }
 
@@ -91,7 +91,7 @@ func newIntegrationEnv(t *testing.T) *integrationEnv {
 
 	initGitRepo(t, repoDir)
 
-	led, err := ledger.Open(filepath.Join(root, "promotions.jsonl"))
+	led, err := ledger.Open(filepath.Join(root, "promotions.jsonl"), os.ReadFile, ledger.AppendLine)
 	if err != nil {
 		t.Fatalf("open ledger: %v", err)
 	}
@@ -111,30 +111,31 @@ func newIntegrationEnv(t *testing.T) *integrationEnv {
 		authorLookups: make(map[domain.AuthorHandle]int),
 		ticketLookups: make(map[domain.TicketID]int),
 		emailLookups:  make(map[string]int),
-		keystoreStore: &keystore.Store{FS: os.DirFS(keysDir)},
-		policyStore:   &policyfile.Store{FS: os.DirFS(configDir)},
-		gitRepoClient: &gitrepo.Client{RepoDir: repoDir},
+		keystoreStore: &keystore.Store{ReadFile: keystore.ReadFromFS(os.DirFS(keysDir))},
+		policyStore:   &policyfile.Store{ReadFile: policyfile.ReadFromFS(os.DirFS(configDir)), FreezePath: policyfile.DefaultFreezePath},
+		gitRepoClient: &gitrepo.Client{RepoDir: repoDir, Run: gitrepo.ExecGit},
 		ledger:        led,
-		clock:         &clock.Clock{NowFunc: func() time.Time { return now }},
+		nowFn:         func() time.Time { return now },
 	}
 
 	env.artifactsClient = &artifacts.Client{
-		BaseURL:    "http://artifacts.test",
-		HTTPClient: inProcessHTTPClient(env.artifactsMux()),
+		BaseURL: "http://artifacts.test",
+		Do:      inProcessHTTPClient(env.artifactsMux()).Do,
 	}
 	env.directoryClient = &directory.Client{
-		BaseURL:    "http://directory.test",
-		HTTPClient: inProcessHTTPClient(env.directoryMux()),
+		BaseURL: "http://directory.test",
+		Do:      inProcessHTTPClient(env.directoryMux()).Do,
 	}
 	env.handler = NewService(Config{
-		Artifacts:  env.artifactsClient,
-		Directory:  env.directoryClient,
-		GitRepo:    env.gitRepoClient,
-		Keystore:   env.keystoreStore,
-		PolicyFile: env.policyStore,
-		Ledger:     env.ledger,
-		Clock:      env.clock,
-		MaxProdAge: 24 * time.Hour,
+		Artifacts:    env.artifactsClient,
+		Directory:    env.directoryClient,
+		GitRepo:      env.gitRepoClient,
+		Keystore:     env.keystoreStore,
+		PolicyFile:   env.policyStore,
+		Ledger:       env.ledger,
+		Now:          env.nowFn,
+		MaxProdAge:   24 * time.Hour,
+		MaxBodyBytes: wire.DefaultMaxBodyBytes,
 	}).HTTPHandler()
 	return env
 }

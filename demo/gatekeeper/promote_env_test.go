@@ -28,12 +28,12 @@ func setUpPromoteEnv(t *testing.T, scopeToken PromoteScope) (
 	*promoteEnvController,
 ) {
 	t.Helper()
-	dir, dirCtrl := directorytest.New(t)
+	dirMod, dirCtrl := directorytest.Module(t)
 	ctrl := &promoteEnvController{directory: dirCtrl}
 	sut := buildWithFx[source.Source[PromoteScope, domain.Environment]](t,
 		providePromoteEnv(),
+		dirMod,
 		fx.Supply(
-			dir,
 			fakesource.Producing(t, scopeToken, &ctrl.requestedEnv, &ctrl.requestedEnvErr),
 			fakesource.Producing(t, scopeToken, &ctrl.ticket, &ctrl.ticketErr),
 		),

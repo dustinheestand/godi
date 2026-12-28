@@ -1,8 +1,5 @@
-// Package gitrepo resolves commit metadata by spawning a real `git` subprocess
-// via os/exec.CommandContext.
-//
-// Production code carries zero test hooks; tests may run real git repos in
-// t.TempDir() or inject a fast controllable Runner via gitrepotest.
+// Package gitrepo resolves commit metadata by invoking an injected git
+// command runner (ExecGit in production, fake RunFunc via gitrepotest in tests).
 package gitrepo
 
 import (
@@ -12,13 +9,24 @@ import (
 	"os/exec"
 	"strings"
 
+	"go.uber.org/fx"
+
 	"github.com/dustinheestand/godi/demo/domain"
 )
 
 // ErrNotFound wraps domain.ErrNotFound when git reports an unknown revision.
 var ErrNotFound = fmt.Errorf("gitrepo: %w", domain.ErrNotFound)
 
-func execGit(ctx context.Context, dir string, args ...string) ([]byte, []byte, error) {
+// Config holds the local repository directory queried by Client.
+type Config struct {
+	RepoDir string
+}
+
+// RunFunc executes a git command in dir and returns stdout, stderr, and error.
+type RunFunc func(ctx context.Context, dir string, args ...string) (stdout, stderr []byte, err error)
+
+// ExecGit executes a real `git` subprocess via os/exec.CommandContext.
+func ExecGit(ctx context.Context, dir string, args ...string) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer
@@ -28,11 +36,24 @@ func execGit(ctx context.Context, dir string, args ...string) ([]byte, []byte, e
 	return stdout.Bytes(), stderr.Bytes(), err
 }
 
+type moduleIn struct {
+	fx.In
+
+	Config Config
+	Run    RunFunc
+}
+
+// Module provides *Client wired from injected Config and RunFunc.
+func Module() fx.Option {
+	return fx.Provide(func(in moduleIn) *Client {
+		return &Client{RepoDir: in.Config.RepoDir, Run: in.Run}
+	})
+}
+
 // Client queries a local git repository for commit provenance.
-// If Run is nil, Client executes real `git` commands via os/exec.
 type Client struct {
 	RepoDir string
-	Run     func(ctx context.Context, dir string, args ...string) (stdout, stderr []byte, err error)
+	Run     RunFunc
 }
 
 func (c *Client) LookupCommit(ctx context.Context, sha domain.CommitSHA) (domain.CommitRecord, error) {
@@ -44,11 +65,7 @@ func (c *Client) LookupCommit(ctx context.Context, sha domain.CommitSHA) (domain
 		return domain.CommitRecord{}, fmt.Errorf("%w: commit %q", ErrNotFound, sha)
 	}
 
-	run := c.Run
-	if run == nil {
-		run = execGit
-	}
-	stdout, stderr, err := run(ctx, c.RepoDir, "show", "-s", "--format=%ae", rawSHA)
+	stdout, stderr, err := c.Run(ctx, c.RepoDir, "show", "-s", "--format=%ae", rawSHA)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return domain.CommitRecord{}, ctxErr

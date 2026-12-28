@@ -27,6 +27,7 @@ import (
 	"github.com/dustinheestand/godi/demo/collab/policyfile"
 	"github.com/dustinheestand/godi/demo/gatekeeper"
 	"github.com/dustinheestand/godi/demo/internal/devfixture"
+	"github.com/dustinheestand/godi/demo/wire"
 	"github.com/dustinheestand/godi/scope"
 )
 
@@ -38,30 +39,37 @@ func main() {
 	directoryURL := flag.String("directory-url", "", "base URL of external Directory/Tickets HTTP+JSON service (default: local dev upstream)")
 	flag.Parse()
 
-	clk := &clock.Clock{}
-	env, err := devfixture.Bootstrap(*stateDir, *artifactsURL, *directoryURL, clk.Now().UTC())
+	env, err := devfixture.Bootstrap(*stateDir, *artifactsURL, *directoryURL, time.Now().UTC())
 	if err != nil {
 		log.Fatalf("bootstrap dev fixture: %v", err)
-	}
-
-	led, err := ledger.Open(env.LedgerPath)
-	if err != nil {
-		log.Fatalf("open ledger %s: %v", env.LedgerPath, err)
 	}
 
 	httpClient := &http.Client{Timeout: 5 * time.Second}
 	app := fx.New(
 		fx.NopLogger,
 		fx.Supply(
-			&artifacts.Client{BaseURL: env.ArtifactsURL, HTTPClient: httpClient},
-			&directory.Client{BaseURL: env.DirectoryURL, HTTPClient: httpClient},
-			&gitrepo.Client{RepoDir: env.RepoDir},
-			&keystore.Store{FS: os.DirFS(env.KeysDir)},
-			&policyfile.Store{FS: os.DirFS(env.ConfigDir)},
-			led,
-			clk,
+			artifacts.Config{BaseURL: env.ArtifactsURL},
+			artifacts.DoFunc(httpClient.Do),
+			directory.Config{BaseURL: env.DirectoryURL},
+			directory.DoFunc(httpClient.Do),
+			gitrepo.Config{RepoDir: env.RepoDir},
+			gitrepo.RunFunc(gitrepo.ExecGit),
+			keystore.ReadFromFS(os.DirFS(env.KeysDir)),
+			policyfile.Config{FreezePath: policyfile.DefaultFreezePath},
+			policyfile.ReadFromFS(os.DirFS(env.ConfigDir)),
+			ledger.Config{Path: env.LedgerPath},
+			ledger.ReadFileFunc(os.ReadFile),
+			ledger.WriteLineFunc(ledger.AppendLine),
+			clock.NowFunc(time.Now),
 			gatekeeper.FreshnessConfig{MaxProdAge: 24 * time.Hour},
+			gatekeeper.HTTPConfig{MaxBodyBytes: wire.DefaultMaxBodyBytes},
 		),
+		artifacts.Module(),
+		directory.Module(),
+		gitrepo.Module(),
+		keystore.Module(),
+		policyfile.Module(),
+		ledger.Module(),
 		auth.Module(),
 		clock.Module(),
 		gatekeeper.ServiceModule(),

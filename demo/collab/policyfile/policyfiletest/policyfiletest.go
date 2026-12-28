@@ -1,5 +1,5 @@
-// Package policyfiletest wires a real *policyfile.Store over a controllable
-// in-memory fs.FS alongside a behavioral Controller.
+// Package policyfiletest wires policyfile.Module() (or a real *policyfile.Store)
+// over a controllable in-memory ReadFileFunc alongside a behavioral Controller.
 package policyfiletest
 
 import (
@@ -7,7 +7,8 @@ import (
 	"io/fs"
 	"sync"
 	"testing"
-	"testing/fstest"
+
+	"go.uber.org/fx"
 
 	"github.com/dustinheestand/godi/demo/collab/policyfile"
 	"github.com/dustinheestand/godi/demo/domain"
@@ -15,55 +16,6 @@ import (
 
 // Controller drives the freeze.json file seen by a real *policyfile.Store.
 type Controller struct {
-	tfs *testFS
-}
-
-// New returns a real *policyfile.Store and its behavioral Controller.
-func New(t testing.TB) (*policyfile.Store, *Controller) {
-	t.Helper()
-	tfs := &testFS{}
-	return &policyfile.Store{FS: tfs}, &Controller{tfs: tfs}
-}
-
-func (c *Controller) SetFreezeWindow(w domain.FreezeWindow) {
-	data, err := json.Marshal(map[string]any{
-		"start":  w.Start,
-		"end":    w.End,
-		"reason": w.Reason,
-	})
-	if err != nil {
-		panic(err)
-	}
-	c.SetRawJSON(data)
-}
-
-func (c *Controller) SetRawJSON(data []byte) {
-	c.tfs.mu.Lock()
-	c.tfs.data = append([]byte(nil), data...)
-	c.tfs.exists = true
-	c.tfs.mu.Unlock()
-}
-
-func (c *Controller) Clear() {
-	c.tfs.mu.Lock()
-	c.tfs.data = nil
-	c.tfs.exists = false
-	c.tfs.mu.Unlock()
-}
-
-func (c *Controller) FailReads(err error) {
-	c.tfs.mu.Lock()
-	c.tfs.readErr = err
-	c.tfs.mu.Unlock()
-}
-
-func (c *Controller) ReadCount() int {
-	c.tfs.mu.Lock()
-	defer c.tfs.mu.Unlock()
-	return c.tfs.reads
-}
-
-type testFS struct {
 	mu      sync.Mutex
 	data    []byte
 	exists  bool
@@ -71,13 +23,71 @@ type testFS struct {
 	reads   int
 }
 
-func (f *testFS) Open(name string) (fs.File, error) {
-	f.mu.Lock()
-	f.reads++
-	err := f.readErr
-	exists := f.exists
-	data := append([]byte(nil), f.data...)
-	f.mu.Unlock()
+// New returns a real *policyfile.Store and its behavioral Controller.
+func New(t testing.TB) (*policyfile.Store, *Controller) {
+	t.Helper()
+	ctrl := &Controller{}
+	return &policyfile.Store{
+		ReadFile:   ctrl.readFile,
+		FreezePath: policyfile.DefaultFreezePath,
+	}, ctrl
+}
+
+// Module wires policyfile.Module() backed by an in-memory ReadFileFunc and returns its Controller.
+func Module(t testing.TB) (fx.Option, *Controller) {
+	t.Helper()
+	ctrl := &Controller{}
+	opt := fx.Options(
+		policyfile.Module(),
+		fx.Supply(
+			policyfile.Config{FreezePath: policyfile.DefaultFreezePath},
+			policyfile.ReadFileFunc(ctrl.readFile),
+		),
+	)
+	return opt, ctrl
+}
+
+func (c *Controller) SetFreezeWindow(w domain.FreezeWindow) {
+	data, err := json.Marshal(w)
+	if err != nil {
+		panic(err)
+	}
+	c.SetRawJSON(data)
+}
+
+func (c *Controller) SetRawJSON(data []byte) {
+	c.mu.Lock()
+	c.data = append([]byte(nil), data...)
+	c.exists = true
+	c.mu.Unlock()
+}
+
+func (c *Controller) Clear() {
+	c.mu.Lock()
+	c.data = nil
+	c.exists = false
+	c.mu.Unlock()
+}
+
+func (c *Controller) FailReads(err error) {
+	c.mu.Lock()
+	c.readErr = err
+	c.mu.Unlock()
+}
+
+func (c *Controller) ReadCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.reads
+}
+
+func (c *Controller) readFile(name string) ([]byte, error) {
+	c.mu.Lock()
+	c.reads++
+	err := c.readErr
+	exists := c.exists
+	data := append([]byte(nil), c.data...)
+	c.mu.Unlock()
 
 	if err != nil {
 		return nil, err
@@ -85,5 +95,5 @@ func (f *testFS) Open(name string) (fs.File, error) {
 	if !exists {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 	}
-	return fstest.MapFS{name: &fstest.MapFile{Data: data}}.Open(name)
+	return data, nil
 }

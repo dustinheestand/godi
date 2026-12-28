@@ -25,7 +25,6 @@ import (
 	"github.com/dustinheestand/godi/demo/collab/ledger"
 	"github.com/dustinheestand/godi/demo/collab/policyfile"
 	"github.com/dustinheestand/godi/demo/domain"
-	"github.com/dustinheestand/godi/demo/wire"
 )
 
 // Config holds collaborators and settings for constructing a Service.
@@ -36,7 +35,7 @@ type Config struct {
 	Keystore         *keystore.Store
 	PolicyFile       *policyfile.Store
 	Ledger           *ledger.Ledger
-	Clock            *clock.Clock
+	Now              clock.NowFunc
 	MaxProdAge       time.Duration
 	MaxBodyBytes     int64
 	GatePolicies     []GatePolicy
@@ -52,7 +51,7 @@ type Service struct {
 	keystore         *keystore.Store
 	policyFile       *policyfile.Store
 	ledger           *ledger.Ledger
-	clock            *clock.Clock
+	now              clock.NowFunc
 	maxBodyBytes     int64
 	gatePolicies     []GatePolicy
 	artifactPolicies []ArtifactPolicy
@@ -60,10 +59,6 @@ type Service struct {
 
 // NewService builds a Service with default policies when none are overridden.
 func NewService(cfg Config) *Service {
-	maxBody := cfg.MaxBodyBytes
-	if maxBody <= 0 {
-		maxBody = wire.DefaultMaxBodyBytes
-	}
 	gatePolicies := cfg.GatePolicies
 	if gatePolicies == nil {
 		gatePolicies = DefaultGatePolicies()
@@ -79,8 +74,8 @@ func NewService(cfg Config) *Service {
 		keystore:         cfg.Keystore,
 		policyFile:       cfg.PolicyFile,
 		ledger:           cfg.Ledger,
-		clock:            cfg.Clock,
-		maxBodyBytes:     maxBody,
+		now:              cfg.Now,
+		maxBodyBytes:     cfg.MaxBodyBytes,
 		gatePolicies:     gatePolicies,
 		artifactPolicies: artifactPolicies,
 	}
@@ -105,7 +100,7 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 	if err != nil {
 		return domain.GateDecision{}, err
 	}
-	now := s.clock.Now()
+	now := s.now()
 
 	var (
 		author  domain.AuthorHandle
@@ -146,9 +141,6 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 	})
 
 	g.Go(func(ctx context.Context) error {
-		if s.policyFile == nil {
-			return nil
-		}
 		w, err := s.policyFile.ReadFreezeWindow(ctx)
 		if err != nil {
 			return fmt.Errorf("reading freeze window: %w", err)

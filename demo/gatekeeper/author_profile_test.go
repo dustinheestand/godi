@@ -26,11 +26,12 @@ func setUpAuthorProfile(t *testing.T, scopeToken AuthorScope) (
 	*authorProfileController,
 ) {
 	t.Helper()
-	dir, dirCtrl := directorytest.New(t)
+	dirMod, dirCtrl := directorytest.Module(t)
 	ctrl := &authorProfileController{directory: dirCtrl}
 	sut := buildWithFx[source.Source[AuthorScope, domain.AuthorProfile]](t,
 		provideAuthorProfile(),
-		fx.Supply(dir, fakesource.Producing(t, scopeToken, &ctrl.author, &ctrl.authorErr)),
+		dirMod,
+		fx.Supply(fakesource.Producing(t, scopeToken, &ctrl.author, &ctrl.authorErr)),
 	)
 	return sut, ctrl
 }

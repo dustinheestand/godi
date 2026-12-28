@@ -8,12 +8,15 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"go.uber.org/fx"
+	"go.uber.org/fx/fxtest"
 
 	"github.com/dustinheestand/godi/demo/collab/gitrepo"
+	"github.com/dustinheestand/godi/demo/collab/gitrepo/gitrepotest"
 	"github.com/dustinheestand/godi/demo/domain"
 )
 
-func stubRun(stdout, stderr string, err error) func(context.Context, string, ...string) ([]byte, []byte, error) {
+func stubRun(stdout, stderr string, err error) gitrepo.RunFunc {
 	return func(context.Context, string, ...string) ([]byte, []byte, error) {
 		return []byte(stdout), []byte(stderr), err
 	}
@@ -54,7 +57,7 @@ func initRealGitRepo(t *testing.T) (string, domain.CommitSHA) {
 
 func TestClient_realGitSubprocessResolvesAuthorEmail(t *testing.T) {
 	dir, sha := initRealGitRepo(t)
-	c := &gitrepo.Client{RepoDir: dir}
+	c := &gitrepo.Client{RepoDir: dir, Run: gitrepo.ExecGit}
 
 	got, err := c.LookupCommit(t.Context(), sha)
 	if err != nil {
@@ -68,10 +71,28 @@ func TestClient_realGitSubprocessResolvesAuthorEmail(t *testing.T) {
 
 func TestClient_realGitUnknownRevisionMapsToErrNotFound(t *testing.T) {
 	dir, _ := initRealGitRepo(t)
-	c := &gitrepo.Client{RepoDir: dir}
+	c := &gitrepo.Client{RepoDir: dir, Run: gitrepo.ExecGit}
 
 	if _, err := c.LookupCommit(t.Context(), "0000000000000000000000000000000000000000"); !errors.Is(err, gitrepo.ErrNotFound) || !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("got err %v, want ErrNotFound", err)
+	}
+}
+
+func TestGitRepoModule_wiresFromInjectedCollaborators(t *testing.T) {
+	repoMod, ctrl := gitrepotest.Module(t)
+	var c *gitrepo.Client
+	app := fxtest.New(t, fx.NopLogger, repoMod, fx.Populate(&c))
+	app.RequireStart()
+	defer app.RequireStop()
+
+	want := domain.CommitRecord{SHA: "cafe123", AuthorEmail: "alice@example.com"}
+	ctrl.SeedCommit(want)
+	got, err := c.LookupCommit(t.Context(), "cafe123")
+	if err != nil {
+		t.Fatalf("LookupCommit: %v", err)
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatalf("CommitRecord mismatch (-want +got):\n%s", diff)
 	}
 }
 

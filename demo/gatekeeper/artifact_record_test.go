@@ -27,11 +27,12 @@ func setUpArtifactRecord(t *testing.T, scopeToken ArtifactScope) (
 	*artifactRecordController,
 ) {
 	t.Helper()
-	artClient, artCtrl := artifactstest.New(t)
+	artMod, artCtrl := artifactstest.Module(t)
 	ctrl := &artifactRecordController{artifacts: artCtrl}
 	sut := buildWithFx[source.Source[ArtifactScope, domain.ArtifactRecord]](t,
 		provideArtifactRecord(),
-		fx.Supply(artClient, fakesource.Producing(t, scopeToken, &ctrl.artifactID, &ctrl.artifactIDErr)),
+		artMod,
+		fx.Supply(fakesource.Producing(t, scopeToken, &ctrl.artifactID, &ctrl.artifactIDErr)),
 	)
 	return sut, ctrl
 }

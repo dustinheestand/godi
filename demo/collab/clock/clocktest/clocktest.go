@@ -1,5 +1,5 @@
-// Package clocktest constructs a real *clock.Clock backed by a controllable
-// Controller.
+// Package clocktest wires clock.Module() (or a bare clock.NowFunc) backed by a
+// controllable Controller.
 package clocktest
 
 import (
@@ -7,20 +7,29 @@ import (
 	"testing"
 	"time"
 
+	"go.uber.org/fx"
+
 	"github.com/dustinheestand/godi/demo/collab/clock"
 )
 
-// Controller drives a deterministic *clock.Clock in tests.
+// Controller drives a deterministic wall clock in tests.
 type Controller struct {
 	mu  sync.RWMutex
 	now time.Time
 }
 
-// New returns a real *clock.Clock frozen at initial along with its Controller.
-func New(t testing.TB, initial time.Time) (*clock.Clock, *Controller) {
+// New returns a controllable clock.NowFunc frozen at initial along with its Controller.
+func New(t testing.TB, initial time.Time) (clock.NowFunc, *Controller) {
 	t.Helper()
 	ctrl := &Controller{now: initial}
-	return &clock.Clock{NowFunc: ctrl.Now}, ctrl
+	return ctrl.Now, ctrl
+}
+
+// Module wires clock.Module() backed by a controllable clock.NowFunc frozen at initial.
+func Module(t testing.TB, initial time.Time) (fx.Option, *Controller) {
+	t.Helper()
+	nowFn, ctrl := New(t, initial)
+	return fx.Options(clock.Module(), fx.Supply(nowFn)), ctrl
 }
 
 func (c *Controller) Set(t time.Time) {

@@ -2,9 +2,10 @@ package conventional
 
 import (
 	"errors"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,11 +17,8 @@ import (
 	"github.com/dustinheestand/godi/demo/collab/ledger"
 	"github.com/dustinheestand/godi/demo/collab/policyfile"
 	"github.com/dustinheestand/godi/demo/domain"
+	"github.com/dustinheestand/godi/demo/wire"
 )
-
-type errFS struct{ err error }
-
-func (f errFS) Open(string) (fs.File, error) { return nil, f.err }
 
 func TestPolicies_boundaryCases(t *testing.T) {
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -135,7 +133,8 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 	// Custom GatePolicies slice exercises multi-policy sorting.
 	customH := NewService(Config{
 		Artifacts: env.artifactsClient, Directory: env.directoryClient, GitRepo: env.gitRepoClient,
-		Keystore: env.keystoreStore, Ledger: env.ledger, Clock: env.clock,
+		Keystore: env.keystoreStore, PolicyFile: env.policyStore, Ledger: env.ledger, Now: env.nowFn,
+		MaxBodyBytes: wire.DefaultMaxBodyBytes,
 		GatePolicies: []GatePolicy{
 			AuthorTrustPolicy,
 			func(GateEvalInput) domain.PolicyVerdict { return domain.PolicyVerdict{Policy: "a-custom", Passed: true} },
@@ -159,7 +158,7 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 	// Body too large across all three endpoints.
 	smallH := NewService(Config{
 		Artifacts: env.artifactsClient, Directory: env.directoryClient, GitRepo: env.gitRepoClient,
-		Keystore: env.keystoreStore, Ledger: env.ledger, Clock: env.clock, MaxBodyBytes: 2,
+		Keystore: env.keystoreStore, PolicyFile: env.policyStore, Ledger: env.ledger, Now: env.nowFn, MaxBodyBytes: 2,
 	}).HTTPHandler()
 	for _, path := range []string{"/v1/dry-run", "/v1/releases/REL-1/promote", "/webhooks/git-tag"} {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("12345"))
@@ -170,17 +169,11 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 		}
 	}
 
-	// Nil policyFile works cleanly, and webhook blocked skips write.
-	noPF := NewService(Config{
-		Artifacts: env.artifactsClient, Directory: env.directoryClient, GitRepo: env.gitRepoClient,
-		Keystore: env.keystoreStore, Ledger: env.ledger, Clock: env.clock, MaxProdAge: 24 * time.Hour,
-	}).HTTPHandler()
-	req := httptest.NewRequest(http.MethodPost, "/webhooks/git-tag",
-		strings.NewReader(`{"ref":"refs/tags/prod/v1","head_commit":{"id":"`+string(sha)+`"},"artifacts":["api@v1"]}`))
-	req.Header.Set(auth.HeaderCallerSubject, "ci")
-	rec := httptest.NewRecorder()
-	noPF.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
+	// Blocked webhook skips write and returns 200 with Allowed=false.
+	if rec := env.post("/webhooks/git-tag",
+		`{"ref":"refs/tags/prod/v1","head_commit":{"id":"`+string(sha)+`"},"artifacts":["api@v1"]}`,
+		authed,
+	); rec.Code != http.StatusOK {
 		t.Fatalf("blocked webhook status = %d, want 200", rec.Code)
 	}
 
@@ -201,8 +194,9 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 	t.Run("policyfile error -> 500", func(t *testing.T) {
 		h := NewService(Config{
 			Artifacts: env.artifactsClient, Directory: env.directoryClient, GitRepo: env.gitRepoClient,
-			Keystore: env.keystoreStore, PolicyFile: &policyfile.Store{FS: errFS{boom}},
-			Ledger: env.ledger, Clock: env.clock,
+			Keystore:   env.keystoreStore,
+			PolicyFile: &policyfile.Store{ReadFile: func(string) ([]byte, error) { return nil, boom }, FreezePath: policyfile.DefaultFreezePath},
+			Ledger:     env.ledger, Now: env.nowFn, MaxBodyBytes: wire.DefaultMaxBodyBytes,
 		}).HTTPHandler()
 		r := httptest.NewRequest(http.MethodPost, "/v1/dry-run", strings.NewReader(`{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"dev"}`))
 		r.Header.Set(auth.HeaderCallerSubject, "ci")
@@ -216,8 +210,8 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 	t.Run("keystore error -> 500", func(t *testing.T) {
 		h := NewService(Config{
 			Artifacts: env.artifactsClient, Directory: env.directoryClient, GitRepo: env.gitRepoClient,
-			Keystore: &keystore.Store{FS: errFS{boom}}, PolicyFile: env.policyStore,
-			Ledger: env.ledger, Clock: env.clock,
+			Keystore: &keystore.Store{ReadFile: func(string) ([]byte, error) { return nil, boom }}, PolicyFile: env.policyStore,
+			Ledger: env.ledger, Now: env.nowFn, MaxBodyBytes: wire.DefaultMaxBodyBytes,
 		}).HTTPHandler()
 		r := httptest.NewRequest(http.MethodPost, "/v1/dry-run", strings.NewReader(`{"change":{"author":"alice","artifacts":["ok@v1"]},"target_track":"dev"}`))
 		r.Header.Set(auth.HeaderCallerSubject, "ci")
@@ -257,10 +251,14 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 	})
 
 	t.Run("ledger commit error -> 500 on promote and webhook", func(t *testing.T) {
+		failLedger, err := ledger.Open(filepath.Join(t.TempDir(), "promotions.jsonl"), os.ReadFile, func(string, []byte) error { return boom })
+		if err != nil {
+			t.Fatalf("open failing ledger: %v", err)
+		}
 		h := NewService(Config{
 			Artifacts: env.artifactsClient, Directory: env.directoryClient, GitRepo: env.gitRepoClient,
 			Keystore: env.keystoreStore, PolicyFile: env.policyStore,
-			Ledger: &ledger.Ledger{WriteLine: func(string, []byte) error { return boom }}, Clock: env.clock,
+			Ledger: failLedger, Now: env.nowFn, MaxBodyBytes: wire.DefaultMaxBodyBytes,
 		}).HTTPHandler()
 		r1 := httptest.NewRequest(http.MethodPost, "/v1/releases/REL-ERR/promote", strings.NewReader(`{"release":{"initiator":"alice","bundle":{"refs":["ok@v1"]}},"destination":{"env":"prod"}}`))
 		r1.Header.Set(auth.HeaderCallerSubject, "ci")

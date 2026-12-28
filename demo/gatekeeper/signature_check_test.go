@@ -25,11 +25,12 @@ func setUpSignatureCheck(t *testing.T, scopeToken ArtifactScope) (
 	*signatureCheckController,
 ) {
 	t.Helper()
-	ks, ksCtrl := keystoretest.New(t)
+	ksMod, ksCtrl := keystoretest.Module(t)
 	ctrl := &signatureCheckController{keystore: ksCtrl}
 	sut := buildWithFx[source.Source[ArtifactScope, domain.SignatureCheck]](t,
 		provideSignatureCheck(),
-		fx.Supply(ks, fakesource.Producing(t, scopeToken, &ctrl.artifact, &ctrl.artifactErr)),
+		ksMod,
+		fx.Supply(fakesource.Producing(t, scopeToken, &ctrl.artifact, &ctrl.artifactErr)),
 	)
 	return sut, ctrl
 }

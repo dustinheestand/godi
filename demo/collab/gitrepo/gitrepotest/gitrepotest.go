@@ -1,5 +1,5 @@
-// Package gitrepotest constructs a real *gitrepo.Client backed by a fast
-// in-process git runner function alongside a behavioral Controller.
+// Package gitrepotest wires gitrepo.Module() (or a real *gitrepo.Client) backed
+// by a fast in-process git runner function alongside a behavioral Controller.
 package gitrepotest
 
 import (
@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"go.uber.org/fx"
 
 	"github.com/dustinheestand/godi/demo/collab/gitrepo"
 	"github.com/dustinheestand/godi/demo/domain"
@@ -23,14 +25,32 @@ type Controller struct {
 	delay   time.Duration
 }
 
-// New returns a real *gitrepo.Client configured for testing and its Controller.
-func New(t testing.TB) (*gitrepo.Client, *Controller) {
-	t.Helper()
-	ctrl := &Controller{
+func newController() *Controller {
+	return &Controller{
 		commits: make(map[domain.CommitSHA]domain.CommitRecord),
 		counts:  make(map[domain.CommitSHA]int),
 	}
+}
+
+// New returns a real *gitrepo.Client configured for testing and its Controller.
+func New(t testing.TB) (*gitrepo.Client, *Controller) {
+	t.Helper()
+	ctrl := newController()
 	return &gitrepo.Client{RepoDir: "/test/repo", Run: ctrl.run}, ctrl
+}
+
+// Module wires gitrepo.Module() backed by an in-process RunFunc and returns its Controller.
+func Module(t testing.TB) (fx.Option, *Controller) {
+	t.Helper()
+	ctrl := newController()
+	opt := fx.Options(
+		gitrepo.Module(),
+		fx.Supply(
+			gitrepo.Config{RepoDir: "/test/repo"},
+			gitrepo.RunFunc(ctrl.run),
+		),
+	)
+	return opt, ctrl
 }
 
 func (c *Controller) SeedCommit(rec domain.CommitRecord) {

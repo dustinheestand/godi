@@ -13,7 +13,7 @@ import (
 	"github.com/dustinheestand/godi/demo/wire"
 )
 
-// HTTPConfig optionally configures the HTTP transport layer.
+// HTTPConfig configures the HTTP transport layer.
 type HTTPConfig struct {
 	MaxBodyBytes int64
 }
@@ -24,7 +24,7 @@ type httpHandlerIn struct {
 	DryRun        dryRunFunc
 	Promote       promoteFunc
 	CommitPromote commitPromoteFunc
-	Config        HTTPConfig `optional:"true"`
+	Config        HTTPConfig
 }
 
 func provideHTTPHandler() fx.Option {
@@ -33,9 +33,6 @@ func provideHTTPHandler() fx.Option {
 
 func newHTTPHandler(in httpHandlerIn) http.Handler {
 	maxBody := in.Config.MaxBodyBytes
-	if maxBody <= 0 {
-		maxBody = wire.DefaultMaxBodyBytes
-	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/dry-run", jsonRoute(maxBody, in.DryRun))

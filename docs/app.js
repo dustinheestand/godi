@@ -432,13 +432,13 @@
   function isHarnessGodiLine(line) {
     const t = line.trim();
     return (
-      t.includes("artifactstest.New(") ||
-      t.includes("directorytest.New(") ||
-      t.includes("gitrepotest.New(") ||
-      t.includes("keystoretest.New(") ||
-      t.includes("policyfiletest.New(") ||
-      t.includes("ledgertest.New(") ||
-      t.includes("clocktest.New(") ||
+      t.includes("artifactstest.Module(") ||
+      t.includes("directorytest.Module(") ||
+      t.includes("gitrepotest.Module(") ||
+      t.includes("keystoretest.Module(") ||
+      t.includes("policyfiletest.Module(") ||
+      t.includes("ledgertest.Module(") ||
+      t.includes("clocktest.Module(") ||
       t.includes("ServiceModule()")
     );
   }

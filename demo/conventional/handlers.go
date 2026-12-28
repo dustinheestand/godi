@@ -165,7 +165,7 @@ func (s *Service) handlePromote(w http.ResponseWriter, r *http.Request) {
 		PromotedBy:  decision.Initiator,
 		ApprovedBy:  decision.RequestedBy,
 		TicketID:    ticket,
-		Now:         s.clock.Now(),
+		Now:         s.now(),
 	})
 	if err != nil {
 		writeHTTPError(w, err)
@@ -239,7 +239,7 @@ func (s *Service) handleCommitPromote(w http.ResponseWriter, r *http.Request) {
 		PromotedBy:  decision.Initiator,
 		ApprovedBy:  decision.RequestedBy,
 		TicketID:    domain.TicketID(ticketStr),
-		Now:         s.clock.Now(),
+		Now:         s.now(),
 	})
 	if err != nil {
 		writeHTTPError(w, err)

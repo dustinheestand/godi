@@ -29,7 +29,6 @@ import (
 
 	"github.com/dustinheestand/godi/demo/collab/artifacts/artifactstest"
 	"github.com/dustinheestand/godi/demo/collab/auth"
-	"github.com/dustinheestand/godi/demo/collab/clock"
 	"github.com/dustinheestand/godi/demo/collab/clock/clocktest"
 	"github.com/dustinheestand/godi/demo/collab/directory/directorytest"
 	"github.com/dustinheestand/godi/demo/collab/gitrepo/gitrepotest"
@@ -38,6 +37,7 @@ import (
 	"github.com/dustinheestand/godi/demo/collab/policyfile/policyfiletest"
 	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/demo/gatekeeper"
+	"github.com/dustinheestand/godi/demo/wire"
 	"github.com/dustinheestand/godi/scope"
 )
 
@@ -537,49 +537,49 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 	edgeFakes := []edgeFakeReuseItem{
 		{
 			Collaborator:    "collab/artifacts",
-			FakePackage:     "artifactstest.New(t)",
+			FakePackage:     "artifactstest.Module(t)",
 			IOModality:      "Outbound HTTP+JSON",
-			RealCodeTested:  "Real *artifacts.Client URL building, HTTP status mapping, JSON decode over in-process RoundTripper",
+			RealCodeTested:  "Real artifacts.Module() + *artifacts.Client URL building, HTTP status mapping, JSON decode over in-process RoundTripper",
 			UnitTestFile:    "artifact_record_test.go, vuln_report_test.go",
 			IntegrationUsed: "integration_test.go (unmodified ServiceModule)",
 		},
 		{
 			Collaborator:    "collab/directory",
-			FakePackage:     "directorytest.New(t)",
+			FakePackage:     "directorytest.Module(t)",
 			IOModality:      "Outbound HTTP+JSON",
-			RealCodeTested:  "Real *directory.Client HTTP requests, query escaping, JSON parsing & 404 mapping",
+			RealCodeTested:  "Real directory.Module() + *directory.Client HTTP requests, query escaping, JSON parsing & 404 mapping",
 			UnitTestFile:    "author_profile_test.go, author_by_email_test.go, promote_env_test.go",
 			IntegrationUsed: "integration_test.go (unmodified ServiceModule)",
 		},
 		{
 			Collaborator:    "collab/gitrepo",
-			FakePackage:     "gitrepotest.New(t)",
+			FakePackage:     "gitrepotest.Module(t)",
 			IOModality:      "exec: git show",
-			RealCodeTested:  "Real *gitrepo.Client argument construction, stdout/stderr parsing & unknown-object mapping",
+			RealCodeTested:  "Real gitrepo.Module() + *gitrepo.Client argument construction, stdout/stderr parsing & unknown-object mapping",
 			UnitTestFile:    "commit_record_test.go",
 			IntegrationUsed: "integration_test.go (unmodified ServiceModule)",
 		},
 		{
 			Collaborator:    "collab/keystore",
-			FakePackage:     "keystoretest.New(t)",
-			IOModality:      "fs.FS + Ed25519",
-			RealCodeTested:  "Real PKIX PEM file loading & real crypto/ed25519 signature verification over in-memory fs.FS",
+			FakePackage:     "keystoretest.Module(t)",
+			IOModality:      "ReadFileFunc + Ed25519",
+			RealCodeTested:  "Real keystore.Module() + PKIX PEM loading & real crypto/ed25519 signature verification over in-memory ReadFileFunc",
 			UnitTestFile:    "signature_check_test.go",
 			IntegrationUsed: "integration_test.go (unmodified ServiceModule)",
 		},
 		{
 			Collaborator:    "collab/policyfile",
-			FakePackage:     "policyfiletest.New(t)",
-			IOModality:      "fs.FS live file",
-			RealCodeTested:  "Real freeze.json file open, JSON decode, missing-file handling & live on-disk updates",
+			FakePackage:     "policyfiletest.Module(t)",
+			IOModality:      "ReadFileFunc live file",
+			RealCodeTested:  "Real policyfile.Module() + freeze.json decode, missing-file handling & live updates",
 			UnitTestFile:    "freeze_window_test.go",
 			IntegrationUsed: "integration_test.go (unmodified ServiceModule)",
 		},
 		{
 			Collaborator:    "collab/ledger",
-			FakePackage:     "ledgertest.New(t)",
+			FakePackage:     "ledgertest.Module(t)",
 			IOModality:      "Durable JSONL file",
-			RealCodeTested:  "Real *ledger.Ledger append-only promotions.jsonl + duplicate conflict check in t.TempDir()",
+			RealCodeTested:  "Real ledger.Module() + *ledger.Ledger append-only promotions.jsonl & duplicate conflict check in t.TempDir()",
 			UnitTestFile:    "promotion_writer_test.go",
 			IntegrationUsed: "integration_test.go (unmodified ServiceModule)",
 		},
@@ -608,7 +608,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 				Bullets: []string{
 					"7 one-line calls inside setUpIntegration: artifactstest, directorytest, gitrepotest, keystoretest, policyfiletest, ledgertest, clocktest.",
 					"External package gatekeeper_test: tests strictly over http.Handler with zero internal scopes, zero internal handlers, and zero fx.Replace cutoffs.",
-					"Step 1 adds 1 policyfiletest.New(t) call, Steps 2–3 change 0 lines of setUpIntegration (SeedTicketRoute is already in directorytest), and Step 4 adds 1 gitrepotest.New(t) call.",
+					"Step 1 adds 1 policyfiletest.Module(t) call, Steps 2–3 change 0 lines of setUpIntegration (SeedTicketRoute is already in directorytest), and Step 4 adds 1 gitrepotest.Module(t) call.",
 				},
 				Code: godiHarnessSnippet,
 			},
@@ -1133,13 +1133,13 @@ func runTraceScenario(sc scenarioSpec) (traceBundle, error) {
 	defer tb.cleanupAll()
 
 	baseTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	artClient, artCtrl := artifactstest.New(tb)
-	dirClient, dirCtrl := directorytest.New(tb)
-	gitClient, gitCtrl := gitrepotest.New(tb)
-	ks, ksCtrl := keystoretest.New(tb)
-	pf, pfCtrl := policyfiletest.New(tb)
-	led, ledCtrl := ledgertest.New(tb)
-	clk, _ := clocktest.New(tb, baseTime)
+	artMod, artCtrl := artifactstest.Module(tb)
+	dirMod, dirCtrl := directorytest.Module(tb)
+	gitMod, gitCtrl := gitrepotest.Module(tb)
+	ksMod, ksCtrl := keystoretest.Module(tb)
+	pfMod, pfCtrl := policyfiletest.Module(tb)
+	ledMod, ledCtrl := ledgertest.Module(tb)
+	clkMod, _ := clocktest.Module(tb, baseTime)
 
 	artCtrl.SetLookupDelay(2 * time.Millisecond)
 	dirCtrl.SetLookupDelay(2 * time.Millisecond)
@@ -1178,9 +1178,12 @@ func runTraceScenario(sc scenarioSpec) (traceBundle, error) {
 	var handler http.Handler
 	app := fx.New(
 		fx.NopLogger,
-		fx.Supply(artClient, dirClient, gitClient, ks, pf, led, clk, gatekeeper.FreshnessConfig{MaxProdAge: 24 * time.Hour}),
+		artMod, dirMod, gitMod, ksMod, pfMod, ledMod, clkMod,
+		fx.Supply(
+			gatekeeper.FreshnessConfig{MaxProdAge: 24 * time.Hour},
+			gatekeeper.HTTPConfig{MaxBodyBytes: wire.DefaultMaxBodyBytes},
+		),
 		auth.Module(),
-		clock.Module(),
 		gatekeeper.ServiceModule(),
 		fx.Populate(&handler),
 	)

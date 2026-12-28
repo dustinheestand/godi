@@ -1,6 +1,7 @@
-// Package artifactstest wires a real *artifacts.Client over an in-process
-// HTTP+JSON RoundTripper alongside a behavioral Controller (zero mocks, zero
-// sockets, exercises real URL building, JSON encoding/decoding, and status codes).
+// Package artifactstest wires artifacts.Module() (or a real *artifacts.Client)
+// over an in-process HTTP+JSON RoundTripper alongside a behavioral Controller
+// (zero mocks, zero sockets, exercises real URL building, JSON encoding/decoding,
+// and status codes).
 package artifactstest
 
 import (
@@ -14,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"go.uber.org/fx"
+
 	"github.com/dustinheestand/godi/demo/collab/artifacts"
 	"github.com/dustinheestand/godi/demo/domain"
 )
@@ -24,21 +27,40 @@ type Controller struct {
 	srv *fakeServer
 }
 
-// New returns a real *artifacts.Client backed by an in-process HTTP+JSON
-// transport and its behavioral Controller.
-func New(t testing.TB) (*artifacts.Client, *Controller) {
-	t.Helper()
-	srv := &fakeServer{
+func newFakeServer() *fakeServer {
+	return &fakeServer{
 		artifacts: make(map[domain.ArtifactID]domain.ArtifactRecord),
 		vulns:     make(map[string]domain.VulnReport),
 		artCounts: make(map[domain.ArtifactID]int),
 		vlnCounts: make(map[string]int),
 	}
+}
+
+// New returns a real *artifacts.Client backed by an in-process HTTP+JSON
+// transport and its behavioral Controller.
+func New(t testing.TB) (*artifacts.Client, *Controller) {
+	t.Helper()
+	srv := newFakeServer()
 	client := &artifacts.Client{
-		BaseURL:    "http://artifacts.test",
-		HTTPClient: &http.Client{Transport: srv},
+		BaseURL: "http://artifacts.test",
+		Do:      (&http.Client{Transport: srv}).Do,
 	}
 	return client, &Controller{srv: srv}
+}
+
+// Module wires artifacts.Module() over an in-process HTTP+JSON transport and
+// returns its behavioral Controller.
+func Module(t testing.TB) (fx.Option, *Controller) {
+	t.Helper()
+	srv := newFakeServer()
+	opt := fx.Options(
+		artifacts.Module(),
+		fx.Supply(
+			artifacts.Config{BaseURL: "http://artifacts.test"},
+			artifacts.DoFunc((&http.Client{Transport: srv}).Do),
+		),
+	)
+	return opt, &Controller{srv: srv}
 }
 
 func (c *Controller) SeedArtifact(a domain.ArtifactRecord) {
@@ -141,15 +163,7 @@ func (s *fakeServer) RoundTrip(r *http.Request) (*http.Response, error) {
 			return rec.Result(), nil
 		}
 		rec.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(rec).Encode(map[string]any{
-			"id":         art.ID,
-			"digest":     art.Digest,
-			"commit_sha": art.CommitSHA,
-			"built_by":   art.BuiltBy,
-			"key_id":     art.KeyID,
-			"signature":  art.Signature,
-			"created_at": art.CreatedAt,
-		})
+		_ = json.NewEncoder(rec).Encode(art)
 		return rec.Result(), nil
 
 	case strings.HasPrefix(rawPath, "/v1/scans/"):

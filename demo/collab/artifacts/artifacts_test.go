@@ -9,18 +9,21 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"go.uber.org/fx"
+	"go.uber.org/fx/fxtest"
 
 	"github.com/dustinheestand/godi/demo/collab/artifacts"
 	"github.com/dustinheestand/godi/demo/collab/artifacts/artifactstest"
 	"github.com/dustinheestand/godi/demo/domain"
 )
 
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 func TestClient_decodesArtifactAndVulnJSON(t *testing.T) {
-	c, ctrl := artifactstest.New(t)
+	artMod, ctrl := artifactstest.Module(t)
+	var c *artifacts.Client
+	app := fxtest.New(t, fx.NopLogger, artMod, fx.Populate(&c))
+	app.RequireStart()
+	defer app.RequireStop()
+
 	created := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
 	wantArt := domain.ArtifactRecord{
 		ID:        "api@v2.4.0",
@@ -67,11 +70,11 @@ func TestClient_handlesHTTPErrorsMalformedJSONAndInvalidURL(t *testing.T) {
 	t.Run("non-200 status", func(t *testing.T) {
 		c := &artifacts.Client{
 			BaseURL: "http://artifacts.test",
-			HTTPClient: &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			Do: func(_ *http.Request) (*http.Response, error) {
 				rec := httptest.NewRecorder()
 				rec.WriteHeader(http.StatusServiceUnavailable)
 				return rec.Result(), nil
-			})},
+			},
 		}
 		if _, err := c.LookupArtifact(t.Context(), "api@v1"); err == nil {
 			t.Fatal("expected error for HTTP 503")
@@ -81,12 +84,12 @@ func TestClient_handlesHTTPErrorsMalformedJSONAndInvalidURL(t *testing.T) {
 	t.Run("malformed upstream JSON", func(t *testing.T) {
 		c := &artifacts.Client{
 			BaseURL: "http://artifacts.test",
-			HTTPClient: &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			Do: func(_ *http.Request) (*http.Response, error) {
 				rec := httptest.NewRecorder()
 				rec.WriteHeader(http.StatusOK)
 				_, _ = rec.WriteString(`{"id":`)
 				return rec.Result(), nil
-			})},
+			},
 		}
 		if _, err := c.LookupArtifact(t.Context(), "api@v1"); err == nil {
 			t.Fatal("expected error for malformed JSON")
@@ -100,10 +103,13 @@ func TestClient_handlesHTTPErrorsMalformedJSONAndInvalidURL(t *testing.T) {
 		}
 	})
 
-	t.Run("canceled context uses default client path", func(t *testing.T) {
+	t.Run("transport error propagates", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		c := &artifacts.Client{BaseURL: "http://artifacts.test"}
+		c := &artifacts.Client{
+			BaseURL: "http://artifacts.test",
+			Do:      func(r *http.Request) (*http.Response, error) { return nil, r.Context().Err() },
+		}
 		if _, err := c.LookupArtifact(ctx, "api@v1"); !errors.Is(err, context.Canceled) {
 			t.Fatalf("got err %v, want context.Canceled", err)
 		}

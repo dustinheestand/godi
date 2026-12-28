@@ -22,11 +22,12 @@ type promotionWriterController struct {
 
 func setUpPromotionWriter(t *testing.T) (RecordPromotionFunc, *promotionWriterController) {
 	t.Helper()
-	led, ledCtrl := ledgertest.New(t)
+	ledMod, ledCtrl := ledgertest.Module(t)
 	ctrl := &promotionWriterController{ledger: ledCtrl}
 	sut := buildWithFx[RecordPromotionFunc](t,
 		providePromotionWriter(),
-		fx.Supply(led, fakesource.Ambient(t, &ctrl.now, &ctrl.nowErr)),
+		ledMod,
+		fx.Supply(fakesource.Ambient(t, &ctrl.now, &ctrl.nowErr)),
 	)
 	return sut, ctrl
 }

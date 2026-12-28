@@ -21,13 +21,10 @@ func provideFreezeWindow() fx.Option {
 type freezeWindowModule struct {
 	fx.In
 
-	PolicyFile *policyfile.Store `optional:"true"`
+	PolicyFile *policyfile.Store
 }
 
 func (m freezeWindowModule) produce(ctx context.Context, _ GateScope) (domain.FreezeWindow, error) {
-	if m.PolicyFile == nil {
-		return domain.FreezeWindow{}, nil
-	}
 	w, err := m.PolicyFile.ReadFreezeWindow(ctx)
 	if err != nil {
 		return domain.FreezeWindow{}, fmt.Errorf("producing freezeWindow: %w", err)

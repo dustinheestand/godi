@@ -32,8 +32,7 @@ Use a table **only when every row shares genuinely identical test logic with zer
 
 For example, [`gatekeeper/freeze_policy_test.go`](gatekeeper/freeze_policy_test.go) splits its tests into focused functions instead of one monolithic table:
 
-- `TestFreezeWindowPolicy_configOmittedFromFx` — exercises `optional:"true"` when `FreezeWindowConfig` is not supplied in `fx`.
-- `TestFreezeWindowPolicy_configDefaults` — varies only `cfg` (zero-valued config vs. empty reason fallback).
+- `TestFreezeWindowPolicy_windowBoundariesAndReason` — varies only the freeze window and reason fallback.
 - `TestFreezeWindowPolicy_timeWindowAndEnvironment` — varies only `env` and `now` against a fixed window.
 - `TestFreezeWindowPolicy_overrideRequiresMaintainerAndOncall` — varies only `trust` and `team` during an active prod freeze.
 - `TestFreezeWindowPolicy_propagatesUpstreamErrors` — varies only upstream error injection.
@@ -87,7 +86,7 @@ When you later add a new field to `ArtifactRecord` or `GateDecision`, you update
 
 ## 4. Exercise real `fx` wiring in every unit test
 
-Constructing module structs by hand (`artifactAssessmentModule{Artifact: ...}`) leaves your DI configuration completely untested: `fx.In` struct tags, `optional:"true"`, `group:"..."` MultiBinder result tags, and `scope.Scoped` memoization wrappers are all bypassed.
+Constructing module structs by hand (`artifactAssessmentModule{Artifact: ...}`) leaves your DI configuration completely untested: `fx.In` struct tags, `group:"..."` MultiBinder result tags, and `scope.Scoped` memoization wrappers are all bypassed.
 
 Instead, each module file owns its own `provide<Name>() fx.Option` (composed by `ServiceModule()` and `DefaultPolicyPlugins()` in [`gatekeeper/module.go`](gatekeeper/module.go)), and every unit test builds the real `source.Source` or handler through `fx` using `buildWithFx` / `buildPolicyWithFx` in [`gatekeeper/testhelpers_test.go`](gatekeeper/testhelpers_test.go).
 
@@ -110,5 +109,5 @@ Only per-RPC boundary input modules (`dry_run_inputs.go`, `promote_inputs.go`, `
 - **Inherited scopes (`fakesource.Producing`)**: For dependencies in the module's own scope or an ancestor scope (`s.Parent`), use `fakesource.Producing(t, scopeToken, &ctrl.val, &ctrl.err)`. It verifies `scopeToken` wasn't substituted or mutated via `canonicalSnapshot`, without requiring unit tests to enter every ancestor scope back to the root.
 - **Entered subscopes & fan-out (`fakesource.ProducingEntries`)**: For code that actually constructs and enters a scope—such as `gateDecisionModule` fanning out across `ArtifactScope` via `scope.Map` ([`gatekeeper/gate_decision_test.go`](gatekeeper/gate_decision_test.go)) or RPC handlers calling `scope.Enter(ctx, s)` ([`gatekeeper/promote_handler_test.go`](gatekeeper/promote_handler_test.go))—use `fakesource.ProducingEntries(t, &ctrl.entries)` with a late-bound `[]fakesource.Entry[S, T]{Scope, Value, Err}`. It automatically checks `scope.EnteredCache(ctx, got)`, catches fan-out loops that accidentally share one `scope.Enter` cache across distinct child scopes, matches the full constructed child scope via `canonicalSnapshot`, and fails on unexpected or duplicate scopes—without wrapping fakes in `scope.Memoize`.
 - **Ambient dependencies (`fakesource.Ambient`)**: Late-bound `fakesource.Ambient(t, &ctrl.val, &ctrl.err)` for context-only values like `Caller` and `time.Time`.
-- **Stateful collaborators** (`collab/artifacts`, `collab/directory`, `collab/gitrepo`, `collab/policyfile`, `collab/keystore`, `collab/ledger`, `collab/clock`): Zero test hooks or mutation shortcuts in production code (and 100.0% statement coverage in every collaborator package). Each `*test` package wires the **real** production collaborator behind a behavioral `*Controller` API—real `*http.Client` over in-process `http.RoundTripper` (`artifactstest`, `directorytest`), real `fs.FS` with real Ed25519 PEM keys (`keystoretest`, `policyfiletest`), real JSONL `Ledger` files in `t.TempDir()` (`ledgertest`), and controllable `git` runners (`gitrepotest`) alongside real `git init`/`git commit` tests.
+- **Stateful collaborators** (`collab/artifacts`, `collab/directory`, `collab/gitrepo`, `collab/policyfile`, `collab/keystore`, `collab/ledger`, `collab/clock`): Zero test hooks and zero secret nil/zero defaults in production code (and 100.0% statement coverage in every collaborator package). Each collaborator exposes a `Module()` that asks DI for its own low-level seams (`DoFunc`, `RunFunc`, `ReadFileFunc`, `WriteLineFunc`, `NowFunc`, config); each `*test` package exposes `Module(t)` wiring the **real** collaborator `Module()` with a controllable fake seam—in-process `http.RoundTripper` (`artifactstest`, `directorytest`), in-memory `ReadFileFunc` with real Ed25519 PEM keys (`keystoretest`, `policyfiletest`), real JSONL `Ledger` files in `t.TempDir()` (`ledgertest`), and controllable `git` runners (`gitrepotest`) alongside real `git init`/`git commit` tests.
 - **Context lifecycle:** Every test uses `t.Context()` (never `context.Background()`), entering only the scope owned by the SUT (`scope.Enter(t.Context(), scopeToken)`).

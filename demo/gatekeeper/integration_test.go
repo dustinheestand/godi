@@ -15,7 +15,6 @@ import (
 
 	"github.com/dustinheestand/godi/demo/collab/artifacts/artifactstest"
 	"github.com/dustinheestand/godi/demo/collab/auth"
-	"github.com/dustinheestand/godi/demo/collab/clock"
 	"github.com/dustinheestand/godi/demo/collab/clock/clocktest"
 	"github.com/dustinheestand/godi/demo/collab/directory/directorytest"
 	"github.com/dustinheestand/godi/demo/collab/gitrepo/gitrepotest"
@@ -44,24 +43,27 @@ type integrationController struct {
 }
 
 // setUpIntegration wires the unmodified production ServiceModule() against the
-// behavioral *test fakes owned by each outside-world collaborator package.
+// behavioral *test modules owned by each outside-world collaborator package.
 func setUpIntegration(t *testing.T) (http.Handler, *integrationController) {
 	t.Helper()
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	artClient, artCtrl := artifactstest.New(t)
-	dirClient, dirCtrl := directorytest.New(t)
-	repoClient, repoCtrl := gitrepotest.New(t)
-	ks, ksCtrl := keystoretest.New(t)
-	pf, pfCtrl := policyfiletest.New(t)
-	led, ledCtrl := ledgertest.New(t)
-	clk, clkCtrl := clocktest.New(t, now)
+	artMod, artCtrl := artifactstest.Module(t)
+	dirMod, dirCtrl := directorytest.Module(t)
+	repoMod, repoCtrl := gitrepotest.Module(t)
+	ksMod, ksCtrl := keystoretest.Module(t)
+	pfMod, pfCtrl := policyfiletest.Module(t)
+	ledMod, ledCtrl := ledgertest.Module(t)
+	clkMod, clkCtrl := clocktest.Module(t, now)
 
 	var handler http.Handler
 	app := fxtest.New(t,
 		fx.NopLogger,
-		fx.Supply(artClient, dirClient, repoClient, ks, pf, led, clk, gatekeeper.FreshnessConfig{MaxProdAge: 24 * time.Hour}),
+		artMod, dirMod, repoMod, ksMod, pfMod, ledMod, clkMod,
+		fx.Supply(
+			gatekeeper.FreshnessConfig{MaxProdAge: 24 * time.Hour},
+			gatekeeper.HTTPConfig{MaxBodyBytes: wire.DefaultMaxBodyBytes},
+		),
 		auth.Module(),
-		clock.Module(),
 		gatekeeper.ServiceModule(),
 		fx.Populate(&handler),
 	)

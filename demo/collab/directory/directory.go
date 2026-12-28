@@ -1,8 +1,8 @@
 // Package directory implements an outbound HTTP+JSON RPC client for the
 // Author Directory and Release-Ticket Routing service.
 //
-// Production code carries zero test-only hooks; tests wire a real *Client over
-// an in-process http.RoundTripper via directorytest.
+// Module asks DI for Config and DoFunc with zero secret defaults: production
+// supplies an *http.Client's Do method; tests use directorytest.Module.
 package directory
 
 import (
@@ -13,16 +13,40 @@ import (
 	"net/url"
 	"strings"
 
+	"go.uber.org/fx"
+
 	"github.com/dustinheestand/godi/demo/domain"
 )
 
 // ErrNotFound wraps domain.ErrNotFound when the upstream service returns 404.
 var ErrNotFound = fmt.Errorf("directory: %w", domain.ErrNotFound)
 
+// Config holds the upstream base URL for the Author Directory service.
+type Config struct {
+	BaseURL string
+}
+
+// DoFunc executes an outbound HTTP request (satisfied by (*http.Client).Do).
+type DoFunc func(*http.Request) (*http.Response, error)
+
+type moduleIn struct {
+	fx.In
+
+	Config Config
+	Do     DoFunc
+}
+
+// Module provides *Client wired from injected Config and DoFunc.
+func Module() fx.Option {
+	return fx.Provide(func(in moduleIn) *Client {
+		return &Client{BaseURL: in.Config.BaseURL, Do: in.Do}
+	})
+}
+
 // Client talks HTTP+JSON to the Author Directory & Ticket Routing service.
 type Client struct {
-	BaseURL    string
-	HTTPClient *http.Client
+	BaseURL string
+	Do      DoFunc
 }
 
 type userByEmailWire struct {
@@ -73,11 +97,7 @@ func getJSON[T any](ctx context.Context, c *Client, path, desc string) (T, error
 	}
 	req.Header.Set("Accept", "application/json")
 
-	hc := c.HTTPClient
-	if hc == nil {
-		hc = http.DefaultClient
-	}
-	resp, err := hc.Do(req)
+	resp, err := c.Do(req)
 	if err != nil {
 		return zero, fmt.Errorf("directory: fetching %s: %w", desc, err)
 	}

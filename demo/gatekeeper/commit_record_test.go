@@ -26,11 +26,12 @@ func setUpCommitRecord(t *testing.T, scopeToken CommitPromoteScope) (
 	*commitRecordController,
 ) {
 	t.Helper()
-	repo, repoCtrl := gitrepotest.New(t)
+	repoMod, repoCtrl := gitrepotest.Module(t)
 	ctrl := &commitRecordController{gitRepo: repoCtrl}
 	sut := buildWithFx[source.Source[CommitPromoteScope, domain.CommitRecord]](t,
 		provideCommitRecord(),
-		fx.Supply(repo, fakesource.Producing(t, scopeToken, &ctrl.sha, &ctrl.shaErr)),
+		repoMod,
+		fx.Supply(fakesource.Producing(t, scopeToken, &ctrl.sha, &ctrl.shaErr)),
 	)
 	return sut, ctrl
 }

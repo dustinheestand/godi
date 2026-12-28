@@ -25,7 +25,7 @@ func TestContract_GodiImplementation(t *testing.T) {
 				deps.Keystore,
 				deps.PolicyFile,
 				deps.Ledger,
-				deps.Clock,
+				deps.Now,
 				gatekeeper.FreshnessConfig{MaxProdAge: deps.MaxProdAge},
 				gatekeeper.HTTPConfig{MaxBodyBytes: deps.MaxBodyBytes},
 			),
