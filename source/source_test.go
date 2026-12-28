@@ -3,6 +3,7 @@ package source_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -170,5 +171,26 @@ func TestSourcesFanOutPreservesOrderAndHandlesEmptyAndError(t *testing.T) {
 	}
 	if _, err := failing.FanOut(t.Context(), parentScope{}); !errors.Is(err, sentinel) {
 		t.Fatalf("failing FanOut err = %v, want %v", err, sentinel)
+	}
+}
+
+func TestString_reflectsOnTypeParameters(t *testing.T) {
+	var (
+		nilSrc    source.Source[baseScope, string]
+		valSrc    = source.Const[parentScope](42)
+		srcs      = source.Sources[baseScope, string]{source.Const[baseScope]("a"), source.Const[baseScope]("b")}
+		amb       source.Ambient[time.Time]
+	)
+	if got, want := fmt.Sprint(nilSrc), "Source[source_test.baseScope, string]"; got != want {
+		t.Fatalf("nil Source.String() = %q, want %q", got, want)
+	}
+	if got, want := fmt.Sprint(valSrc), "Source[source_test.parentScope, int]"; got != want {
+		t.Fatalf("Source.String() = %q, want %q", got, want)
+	}
+	if got, want := fmt.Sprint(srcs), "Sources[source_test.baseScope, string](2)"; got != want {
+		t.Fatalf("Sources.String() = %q, want %q", got, want)
+	}
+	if got, want := fmt.Sprint(amb), "Ambient[time.Time]"; got != want {
+		t.Fatalf("Ambient.String() = %q, want %q", got, want)
 	}
 }

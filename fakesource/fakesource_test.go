@@ -3,6 +3,7 @@ package fakesource_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -29,7 +30,7 @@ type spyTB struct {
 
 func (s *spyTB) Helper() {}
 func (s *spyTB) Errorf(format string, args ...any) {
-	s.errors = append(s.errors, format)
+	s.errors = append(s.errors, fmt.Sprintf(format, args...))
 }
 
 func TestProducingLateBinding(t *testing.T) {
@@ -94,7 +95,8 @@ func TestProducingDetectsInPlaceMutation(t *testing.T) {
 	if len(spy.errors) == 0 {
 		t.Fatal("expected fakesource.Producing to flag in-place scope mutation, got no errors")
 	}
-	if !strings.Contains(spy.errors[0], "mutated or mismatched") {
+	if !strings.Contains(spy.errors[0], "Source[fakesource_test.sampleScope, string]") ||
+		!strings.Contains(spy.errors[0], "mutated or mismatched") {
 		t.Fatalf("unexpected error message: %q", spy.errors[0])
 	}
 }

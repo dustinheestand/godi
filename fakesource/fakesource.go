@@ -50,10 +50,11 @@ func Producing[S source.Scope, T any](
 ) source.Source[S, T] {
 	t.Helper()
 	want := canonicalSnapshot(reflect.ValueOf(expected))
-	return func(_ context.Context, got S) (T, error) {
+	var src source.Source[S, T]
+	src = func(_ context.Context, got S) (T, error) {
 		t.Helper()
 		if gotSnap := canonicalSnapshot(reflect.ValueOf(got)); gotSnap != want {
-			t.Errorf("fakesource.Producing: scope token was mutated or mismatched\nwant: %s\ngot:  %s", want, gotSnap)
+			t.Errorf("fakesource.Producing(%s): scope token was mutated or mismatched\nwant: %s\ngot:  %s", src, want, gotSnap)
 		}
 		var err error
 		if errPtr != nil {
@@ -69,6 +70,7 @@ func Producing[S source.Scope, T any](
 		}
 		return *val, nil
 	}
+	return src
 }
 
 // Entry pairs an expected scope value with the Value or Err returned by
@@ -106,8 +108,9 @@ func ProducingEntries[S source.Scope, T any](
 	var (
 		mu         sync.Mutex
 		seenCaches = make(map[any]string)
+		src        source.Source[S, T]
 	)
-	return func(ctx context.Context, got S) (T, error) {
+	src = func(ctx context.Context, got S) (T, error) {
 		t.Helper()
 		var zero T
 
@@ -121,7 +124,7 @@ func ProducingEntries[S source.Scope, T any](
 		mu.Lock()
 		if prev, exists := seenCaches[cacheHandle]; exists && prev != gotSnap {
 			mu.Unlock()
-			t.Errorf("fakesource.ProducingEntries: two distinct scope values shared one entered scope cache\nfirst:  %s\nsecond: %s", prev, gotSnap)
+			t.Errorf("fakesource.ProducingEntries(%s): two distinct scope values shared one entered scope cache\nfirst:  %s\nsecond: %s", src, prev, gotSnap)
 			return zero, nil
 		}
 		seenCaches[cacheHandle] = gotSnap
@@ -139,7 +142,7 @@ func ProducingEntries[S source.Scope, T any](
 		for _, e := range slice {
 			if canonicalSnapshot(reflect.ValueOf(e.Scope)) == gotSnap {
 				if matched {
-					t.Errorf("fakesource.ProducingEntries: duplicate entries registered for scope %s", gotSnap)
+					t.Errorf("fakesource.ProducingEntries(%s): duplicate entries registered for scope %s", src, gotSnap)
 					return zero, nil
 				}
 				matched = true
@@ -147,7 +150,7 @@ func ProducingEntries[S source.Scope, T any](
 			}
 		}
 		if !matched {
-			t.Errorf("fakesource.ProducingEntries: unexpected scope %s", gotSnap)
+			t.Errorf("fakesource.ProducingEntries(%s): unexpected scope %s", src, gotSnap)
 			return zero, nil
 		}
 		if match.Err != nil {
@@ -155,6 +158,7 @@ func ProducingEntries[S source.Scope, T any](
 		}
 		return match.Value, nil
 	}
+	return src
 }
 
 // Ambient returns a late-bound source.Ambient[T] that lazily dereferences

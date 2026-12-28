@@ -10,7 +10,11 @@
 // DI container or caching strategy.
 package source
 
-import "context"
+import (
+	"context"
+	"fmt"
+	"reflect"
+)
 
 // Scope is a marker interface implemented by explicit scope types.
 //
@@ -24,11 +28,22 @@ type Scope interface {
 // Source represents a data node within scope S that produces a value of type T.
 type Source[S Scope, T any] func(context.Context, S) (T, error)
 
+// String returns a human-readable type description ("Source[S, T]") rather than
+// a raw function pointer.
+func (Source[S, T]) String() string {
+	return fmt.Sprintf("Source[%s, %s]", reflect.TypeFor[S](), reflect.TypeFor[T]())
+}
+
 // Sources is a slice of homogeneous Source[S, T] nodes (such as a MultiBinder
 // plugin group injected via fx's `group:"..."` tag). Defining a named slice
 // type allows concurrent evaluation via srcs.Fetch(g, s, &dst) and
 // srcs.FanOut(ctx, s) with the same scope assignability as Source.Fetch.
 type Sources[S Scope, T any] []Source[S, T]
+
+// String returns a human-readable type description ("Sources[S, T](len)").
+func (srcs Sources[S, T]) String() string {
+	return fmt.Sprintf("Sources[%s, %s](%d)", reflect.TypeFor[S](), reflect.TypeFor[T](), len(srcs))
+}
 
 // Ambient represents an unscoped data source that depends only on
 // context.Context (for example, caller identity attached by transport
@@ -37,6 +52,12 @@ type Sources[S Scope, T any] []Source[S, T]
 // Ambient sources are not memoized by package scope. If a value should be
 // memoized for the lifetime of an RPC, model it as a Source on the RPC's Scope.
 type Ambient[T any] func(context.Context) (T, error)
+
+// String returns a human-readable type description ("Ambient[T]") rather than
+// a raw function pointer.
+func (Ambient[T]) String() string {
+	return fmt.Sprintf("Ambient[%s]", reflect.TypeFor[T]())
+}
 
 // Const returns a Source[S, T] that always yields v with a nil error.
 // Useful for static bindings and test overrides (for example, fx.Replace).
