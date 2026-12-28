@@ -11,7 +11,7 @@
 
 ## 2. Prefer bare struct literals over constructors and reflexive DTO clones
 
-- Construct plain value structs directly (`wire.PromoteResponse{Decision: d, Receipt: r}`). Write a `New*` constructor only when initialization enforces invariants, acquires resources, or allocates hidden state (e.g., `ledger.OpenFileStore`). Design zero values to be useful when practical (`&clock.Clock{}` uses `time.Now`; `&gitrepo.Client{RepoDir: dir}` executes `git`).
+- Construct plain value structs directly (`wire.PromoteResponse{Decision: d, Receipt: r}`). Write a `New*` constructor only when initialization enforces invariants, acquires resources, or allocates hidden state (e.g., `ledger.Open`). Design zero values to be useful when practical (`&clock.Clock{}` uses `time.Now`; `&gitrepo.Client{RepoDir: dir}` executes `git`).
 - Do not clone domain structs into parallel `*JSON` / `*DTO` types with field-by-field mappers unless the wire schema genuinely diverges or is untrusted. Keep untrusted, endpoint-specific *inbound* payloads separate from `domain`, but let matching outbound responses and JSON records marshal domain structs directly via `json:` tags and `encoding.TextMarshaler`.
 - Do not introduce duplicate intermediate types that mirror another struct's exact fields.
 

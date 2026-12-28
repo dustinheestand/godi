@@ -424,7 +424,7 @@
       t.includes("mux.HandleFunc(") ||
       t.includes("initGitRepo(") ||
       t.includes("os.DirFS(") ||
-      t.includes("ledger.OpenFileStore(") ||
+      t.includes("ledger.Open(") ||
       t.includes("inProcessHTTPClient(")
     );
   }

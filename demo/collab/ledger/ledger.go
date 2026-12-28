@@ -2,7 +2,7 @@
 // a JSONL (newline-delimited JSON) file on disk.
 //
 // Production code carries zero test-only hooks; ledgertest wires a real
-// *Ledger backed by a FileStore in t.TempDir().
+// *Ledger in t.TempDir() via Ledger.WriteLine.
 package ledger
 
 import (
@@ -31,59 +31,38 @@ type RecordInput struct {
 	Now         time.Time
 }
 
-// Store is the persistence backend used by Ledger.
-type Store interface {
-	Append(ctx context.Context, in RecordInput) (domain.PromotionReceipt, error)
-	List() []domain.PromotionReceipt
-}
-
-// Ledger is a stateful collaborator wrapping a Store backend.
-// Store is exported for clean struct construction and treated as immutable.
-type Ledger struct {
-	Store Store
-}
-
-// RecordPromotion records a release promotion via the backing Store.
-func (l *Ledger) RecordPromotion(ctx context.Context, in RecordInput) (domain.PromotionReceipt, error) {
-	if err := ctx.Err(); err != nil {
-		return domain.PromotionReceipt{}, err
-	}
-	return l.Store.Append(ctx, in)
-}
-
-// ListPromotions returns a snapshot of all committed promotion receipts.
-func (l *Ledger) ListPromotions() []domain.PromotionReceipt {
-	return l.Store.List()
-}
-
 type promoKey struct {
 	env domain.Environment
 	id  domain.ArtifactID
 }
 
-// FileStore is a durable, concurrency-safe append-only JSONL Store on disk.
-// On open, it replays any existing lines to restore monotonic versioning and
+// Ledger is a durable, concurrency-safe append-only JSONL promotion ledger on
+// disk. On Open, it replays existing lines to restore monotonic versioning and
 // duplicate-promotion conflict checks across restarts.
-type FileStore struct {
-	path string
+//
+// WriteLine optionally overrides how each encoded JSONL line is persisted;
+// when nil, Ledger appends and fsyncs directly to the backing file via AppendLine.
+type Ledger struct {
+	WriteLine func(path string, line []byte) error
 
+	path     string
 	mu       sync.Mutex
 	version  int64
 	promoted map[promoKey]bool
 	records  []domain.PromotionReceipt
 }
 
-// OpenFileStore opens (or initializes on first write) an append-only JSONL
-// ledger at path, replaying any existing committed receipts from disk.
-func OpenFileStore(path string) (*FileStore, error) {
-	s := &FileStore{
+// Open opens (or initializes on first write) an append-only JSONL ledger at
+// path, replaying any existing committed receipts from disk.
+func Open(path string) (*Ledger, error) {
+	l := &Ledger{
 		path:     path,
 		promoted: make(map[promoKey]bool),
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return s, nil
+			return l, nil
 		}
 		return nil, fmt.Errorf("ledger: reading %q: %w", path, err)
 	}
@@ -100,28 +79,37 @@ func OpenFileStore(path string) (*FileStore, error) {
 		if err := json.Unmarshal(line, &receipt); err != nil {
 			return nil, fmt.Errorf("ledger: corrupt JSONL at %s:%d: %w", path, lineNum, err)
 		}
-		s.records = append(s.records, receipt)
-		if receipt.LedgerVersion > s.version {
-			s.version = receipt.LedgerVersion
+		l.records = append(l.records, receipt)
+		if receipt.LedgerVersion > l.version {
+			l.version = receipt.LedgerVersion
 		}
 		for _, id := range receipt.ArtifactIDs {
-			s.promoted[promoKey{env: receipt.Env, id: id}] = true
+			l.promoted[promoKey{env: receipt.Env, id: id}] = true
 		}
 	}
-	return s, nil
+	return l, nil
 }
 
-func (s *FileStore) Append(_ context.Context, in RecordInput) (domain.PromotionReceipt, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// RecordPromotion checks for duplicate promotions, encodes and persists the
+// receipt as a JSONL line, and returns the committed PromotionReceipt.
+func (l *Ledger) RecordPromotion(ctx context.Context, in RecordInput) (domain.PromotionReceipt, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.PromotionReceipt{}, err
+	}
 
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if l.promoted == nil {
+		l.promoted = make(map[promoKey]bool)
+	}
 	for _, id := range in.ArtifactIDs {
-		if s.promoted[promoKey{env: in.Env, id: id}] {
+		if l.promoted[promoKey{env: in.Env, id: id}] {
 			return domain.PromotionReceipt{}, fmt.Errorf("%w: %s -> %s", ErrAlreadyPromoted, id, in.Env)
 		}
 	}
 
-	nextVersion := s.version + 1
+	nextVersion := l.version + 1
 	idsCopy := make([]domain.ArtifactID, len(in.ArtifactIDs))
 	copy(idsCopy, in.ArtifactIDs)
 
@@ -140,27 +128,33 @@ func (s *FileStore) Append(_ context.Context, in RecordInput) (domain.PromotionR
 	if err != nil {
 		return domain.PromotionReceipt{}, fmt.Errorf("ledger: encoding receipt: %w", err)
 	}
-	if err := appendLine(s.path, append(raw, '\n')); err != nil {
+	writeLine := l.WriteLine
+	if writeLine == nil {
+		writeLine = AppendLine
+	}
+	if err := writeLine(l.path, append(raw, '\n')); err != nil {
 		return domain.PromotionReceipt{}, err
 	}
 
-	s.version = nextVersion
+	l.version = nextVersion
 	for _, id := range idsCopy {
-		s.promoted[promoKey{env: in.Env, id: id}] = true
+		l.promoted[promoKey{env: in.Env, id: id}] = true
 	}
-	s.records = append(s.records, receipt)
+	l.records = append(l.records, receipt)
 	return receipt, nil
 }
 
-func (s *FileStore) List() []domain.PromotionReceipt {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]domain.PromotionReceipt, len(s.records))
-	copy(out, s.records)
+// ListPromotions returns a snapshot of all committed promotion receipts.
+func (l *Ledger) ListPromotions() []domain.PromotionReceipt {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([]domain.PromotionReceipt, len(l.records))
+	copy(out, l.records)
 	return out
 }
 
-func appendLine(path string, line []byte) error {
+// AppendLine appends line to path and fsyncs the file before closing.
+func AppendLine(path string, line []byte) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return fmt.Errorf("ledger: opening %q: %w", path, err)

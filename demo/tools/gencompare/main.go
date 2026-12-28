@@ -579,7 +579,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 			Collaborator:    "collab/ledger",
 			FakePackage:     "ledgertest.New(t)",
 			IOModality:      "Durable JSONL file",
-			RealCodeTested:  "Real *ledger.FileStore append-only promotions.jsonl + duplicate conflict check in t.TempDir()",
+			RealCodeTested:  "Real *ledger.Ledger append-only promotions.jsonl + duplicate conflict check in t.TempDir()",
 			UnitTestFile:    "promotion_writer_test.go",
 			IntegrationUsed: "integration_test.go (unmodified ServiceModule)",
 		},

@@ -44,7 +44,7 @@ func main() {
 		log.Fatalf("bootstrap dev fixture: %v", err)
 	}
 
-	fileStore, err := ledger.OpenFileStore(env.LedgerPath)
+	led, err := ledger.Open(env.LedgerPath)
 	if err != nil {
 		log.Fatalf("open ledger %s: %v", env.LedgerPath, err)
 	}
@@ -58,7 +58,7 @@ func main() {
 			&gitrepo.Client{RepoDir: env.RepoDir},
 			&keystore.Store{FS: os.DirFS(env.KeysDir)},
 			&policyfile.Store{FS: os.DirFS(env.ConfigDir)},
-			&ledger.Ledger{Store: fileStore},
+			led,
 			clk,
 			gatekeeper.FreshnessConfig{MaxProdAge: 24 * time.Hour},
 		),

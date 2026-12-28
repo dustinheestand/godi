@@ -45,7 +45,7 @@ func inProcessHTTPClient(h http.Handler) *http.Client {
 // integrationEnv wires a conventional Go integration harness directly around
 // real production clients: inline fake HTTP servers for Artifacts and
 // Directory, real on-disk Ed25519 PEM keys and freeze.json in t.TempDir(), a
-// real git init/commit repo for gitrepo.Client, and a real JSONL FileStore.
+// real git init/commit repo for gitrepo.Client, and a real JSONL Ledger.
 type integrationEnv struct {
 	t         *testing.T
 	now       time.Time
@@ -71,7 +71,6 @@ type integrationEnv struct {
 	gitRepoClient   *gitrepo.Client
 	keystoreStore   *keystore.Store
 	policyStore     *policyfile.Store
-	ledgerStore     *ledger.FileStore
 	ledger          *ledger.Ledger
 	clock           *clock.Clock
 	handler         http.Handler
@@ -92,9 +91,9 @@ func newIntegrationEnv(t *testing.T) *integrationEnv {
 
 	initGitRepo(t, repoDir)
 
-	fileStore, err := ledger.OpenFileStore(filepath.Join(root, "promotions.jsonl"))
+	led, err := ledger.Open(filepath.Join(root, "promotions.jsonl"))
 	if err != nil {
-		t.Fatalf("open ledger file store: %v", err)
+		t.Fatalf("open ledger: %v", err)
 	}
 
 	env := &integrationEnv{
@@ -115,8 +114,7 @@ func newIntegrationEnv(t *testing.T) *integrationEnv {
 		keystoreStore: &keystore.Store{FS: os.DirFS(keysDir)},
 		policyStore:   &policyfile.Store{FS: os.DirFS(configDir)},
 		gitRepoClient: &gitrepo.Client{RepoDir: repoDir},
-		ledgerStore:   fileStore,
-		ledger:        &ledger.Ledger{Store: fileStore},
+		ledger:        led,
 		clock:         &clock.Clock{NowFunc: func() time.Time { return now }},
 	}
 
@@ -412,13 +410,13 @@ func TestIntegration_DryRunAndPromote(t *testing.T) {
 	}
 
 	blockedProm := env.post("/v1/releases/REL-0/promote", `{"release":{"initiator":"eve","bundle":{"refs":["bad@v1-dev"]}},"destination":{"env":"prod"}}`, authed)
-	if blockedProm.Code != http.StatusOK || len(env.ledgerStore.List()) != 0 {
-		t.Fatalf("blocked promote status=%d commits=%d", blockedProm.Code, len(env.ledgerStore.List()))
+	if blockedProm.Code != http.StatusOK || len(env.ledger.ListPromotions()) != 0 {
+		t.Fatalf("blocked promote status=%d commits=%d", blockedProm.Code, len(env.ledger.ListPromotions()))
 	}
 
 	okProm := env.post("/v1/releases/REL-1/promote", `{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"prod"}}`, authed)
-	if okProm.Code != http.StatusOK || len(env.ledgerStore.List()) != 1 {
-		t.Fatalf("promote status=%d commits=%d", okProm.Code, len(env.ledgerStore.List()))
+	if okProm.Code != http.StatusOK || len(env.ledger.ListPromotions()) != 1 {
+		t.Fatalf("promote status=%d commits=%d", okProm.Code, len(env.ledger.ListPromotions()))
 	}
 
 	dupProm := env.post("/v1/releases/REL-2/promote", `{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"prod"}}`, authed)

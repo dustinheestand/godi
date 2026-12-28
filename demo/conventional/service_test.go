@@ -1,7 +1,6 @@
 package conventional
 
 import (
-	"context"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -22,14 +21,6 @@ import (
 type errFS struct{ err error }
 
 func (f errFS) Open(string) (fs.File, error) { return nil, f.err }
-
-type failingLedgerStore struct{ err error }
-
-func (s failingLedgerStore) Append(context.Context, ledger.RecordInput) (domain.PromotionReceipt, error) {
-	return domain.PromotionReceipt{}, s.err
-}
-
-func (failingLedgerStore) List() []domain.PromotionReceipt { return nil }
 
 func TestPolicies_boundaryCases(t *testing.T) {
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -269,7 +260,7 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 		h := NewService(Config{
 			Artifacts: env.artifactsClient, Directory: env.directoryClient, GitRepo: env.gitRepoClient,
 			Keystore: env.keystoreStore, PolicyFile: env.policyStore,
-			Ledger: &ledger.Ledger{Store: failingLedgerStore{boom}}, Clock: env.clock,
+			Ledger: &ledger.Ledger{WriteLine: func(string, []byte) error { return boom }}, Clock: env.clock,
 		}).HTTPHandler()
 		r1 := httptest.NewRequest(http.MethodPost, "/v1/releases/REL-ERR/promote", strings.NewReader(`{"release":{"initiator":"alice","bundle":{"refs":["ok@v1"]}},"destination":{"env":"prod"}}`))
 		r1.Header.Set(auth.HeaderCallerSubject, "ci")

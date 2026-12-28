@@ -14,15 +14,14 @@ import (
 	"github.com/dustinheestand/godi/demo/domain"
 )
 
-func TestFileStore_persistsJSONLAndReplaysAcrossRestart(t *testing.T) {
+func TestLedger_persistsJSONLAndReplaysAcrossRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "promotions.jsonl")
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 
-	fs1, err := ledger.OpenFileStore(path)
+	led1, err := ledger.Open(path)
 	if err != nil {
-		t.Fatalf("OpenFileStore: %v", err)
+		t.Fatalf("Open: %v", err)
 	}
-	led1 := &ledger.Ledger{Store: fs1}
 
 	r1, err := led1.RecordPromotion(t.Context(), ledger.RecordInput{
 		Env:         domain.EnvStaging,
@@ -58,11 +57,10 @@ func TestFileStore_persistsJSONLAndReplaysAcrossRestart(t *testing.T) {
 	_ = f.Close()
 
 	// Re-open from disk as a simulated restart.
-	fs2, err := ledger.OpenFileStore(path)
+	led2, err := ledger.Open(path)
 	if err != nil {
-		t.Fatalf("re-open FileStore: %v", err)
+		t.Fatalf("re-open Ledger: %v", err)
 	}
-	led2 := &ledger.Ledger{Store: fs2}
 
 	// Duplicate promotion must still conflict after restart.
 	_, err = led2.RecordPromotion(t.Context(), ledger.RecordInput{
@@ -93,13 +91,12 @@ func TestFileStore_persistsJSONLAndReplaysAcrossRestart(t *testing.T) {
 	}
 }
 
-func TestLedgerAndFileStore_errorPaths(t *testing.T) {
+func TestLedger_errorPaths(t *testing.T) {
 	t.Run("canceled context", func(t *testing.T) {
-		fs, err := ledger.OpenFileStore(filepath.Join(t.TempDir(), "promotions.jsonl"))
+		led, err := ledger.Open(filepath.Join(t.TempDir(), "promotions.jsonl"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		led := &ledger.Ledger{Store: fs}
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		if _, err := led.RecordPromotion(ctx, ledger.RecordInput{}); !errors.Is(err, context.Canceled) {
@@ -108,7 +105,7 @@ func TestLedgerAndFileStore_errorPaths(t *testing.T) {
 	})
 
 	t.Run("open directory as file fails", func(t *testing.T) {
-		if _, err := ledger.OpenFileStore(t.TempDir()); err == nil {
+		if _, err := ledger.Open(t.TempDir()); err == nil {
 			t.Fatal("expected error opening directory as JSONL file")
 		}
 	})
@@ -118,35 +115,47 @@ func TestLedgerAndFileStore_errorPaths(t *testing.T) {
 		if err := os.WriteFile(path, []byte("{not-json\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ledger.OpenFileStore(path); err == nil {
+		if _, err := ledger.Open(path); err == nil {
 			t.Fatal("expected error for corrupt JSONL")
 		}
 	})
 
 	t.Run("unwritable path fails append without mutating state", func(t *testing.T) {
 		missingDirPath := filepath.Join(t.TempDir(), "missing-subdir", "promotions.jsonl")
-		fs, err := ledger.OpenFileStore(missingDirPath)
+		led, err := ledger.Open(missingDirPath)
 		if err != nil {
-			t.Fatalf("OpenFileStore: %v", err)
+			t.Fatalf("Open: %v", err)
 		}
-		if _, err := fs.Append(t.Context(), ledger.RecordInput{
+		if _, err := led.RecordPromotion(t.Context(), ledger.RecordInput{
 			Env:         domain.EnvProd,
 			ArtifactIDs: []domain.ArtifactID{"api@v1"},
 			Now:         time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC),
 		}); err == nil {
 			t.Fatal("expected append error for missing parent directory")
 		}
-		if len(fs.List()) != 0 {
-			t.Fatalf("expected 0 committed records after failed append, got %d", len(fs.List()))
+		if len(led.ListPromotions()) != 0 {
+			t.Fatalf("expected 0 committed records after failed append, got %d", len(led.ListPromotions()))
+		}
+	})
+
+	t.Run("custom WriteLine seam on zero-value Ledger propagates errors", func(t *testing.T) {
+		boom := errors.New("disk full")
+		led := &ledger.Ledger{WriteLine: func(string, []byte) error { return boom }}
+		if _, err := led.RecordPromotion(t.Context(), ledger.RecordInput{
+			Env:         domain.EnvProd,
+			ArtifactIDs: []domain.ArtifactID{"api@v1"},
+			Now:         time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC),
+		}); !errors.Is(err, boom) {
+			t.Fatalf("got err %v, want %v", err, boom)
 		}
 	})
 
 	t.Run("unencodable timestamp fails marshal cleanly", func(t *testing.T) {
-		fs, err := ledger.OpenFileStore(filepath.Join(t.TempDir(), "promotions.jsonl"))
+		led, err := ledger.Open(filepath.Join(t.TempDir(), "promotions.jsonl"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := fs.Append(t.Context(), ledger.RecordInput{
+		if _, err := led.RecordPromotion(t.Context(), ledger.RecordInput{
 			Env:         domain.EnvProd,
 			ArtifactIDs: []domain.ArtifactID{"api@v1"},
 			Now:         time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC),
