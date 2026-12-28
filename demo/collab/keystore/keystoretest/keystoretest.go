@@ -1,5 +1,6 @@
 // Package keystoretest wires keystore.Module() (or a real *keystore.Store)
-// over an in-memory ReadFileFunc with real generated Ed25519 keypairs.
+// over real PEM key files in t.TempDir() via os.DirFS alongside a behavioral
+// Controller.
 package keystoretest
 
 import (
@@ -7,6 +8,8 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -16,105 +19,116 @@ import (
 	"github.com/dustinheestand/godi/demo/collab/keystore"
 )
 
-// Controller manages real Ed25519 keypairs and signs digests for tests using
-// a real *keystore.Store.
+// Controller manages real Ed25519 keypairs on disk in t.TempDir() and signs
+// digests for tests using a real *keystore.Store.
 type Controller struct {
-	mu      sync.Mutex
-	files   map[string][]byte
-	privs   map[string]ed25519.PrivateKey
-	counts  map[string]int
-	readErr error
+	t   testing.TB
+	tfs *testFS
 }
 
-func newController() *Controller {
-	return &Controller{
-		files:  make(map[string][]byte),
+func newTestFS(t testing.TB) *testFS {
+	t.Helper()
+	dir := t.TempDir()
+	return &testFS{
+		dir:    dir,
+		base:   os.DirFS(dir),
 		privs:  make(map[string]ed25519.PrivateKey),
 		counts: make(map[string]int),
 	}
 }
 
-// New returns a real *keystore.Store backed by an in-memory ReadFileFunc and its Controller.
+// New returns a real *keystore.Store backed by os.DirFS(t.TempDir()) and its Controller.
 func New(t testing.TB) (*keystore.Store, *Controller) {
 	t.Helper()
-	ctrl := newController()
-	return &keystore.Store{ReadFile: ctrl.readFile}, ctrl
+	tfs := newTestFS(t)
+	return &keystore.Store{FS: tfs}, &Controller{t: t, tfs: tfs}
 }
 
-// Module wires keystore.Module() backed by an in-memory ReadFileFunc and returns its Controller.
+// Module wires keystore.Module() backed by os.DirFS(t.TempDir()) and returns its Controller.
 func Module(t testing.TB) (fx.Option, *Controller) {
 	t.Helper()
-	ctrl := newController()
+	tfs := newTestFS(t)
 	opt := fx.Options(
 		keystore.Module(),
-		fx.Supply(keystore.ReadFileFunc(ctrl.readFile)),
+		fx.Supply(keystore.Config{FS: tfs}),
 	)
-	return opt, ctrl
+	return opt, &Controller{t: t, tfs: tfs}
 }
 
-// SeedKey generates a real Ed25519 keypair, stores its PKIX PEM public key at
-// <keyID>.pub, and retains the private key for Sign.
+// SeedKey generates a real Ed25519 keypair, writes its PKIX PEM public key to
+// <keyID>.pub inside t.TempDir(), and retains the private key for Sign.
 func (c *Controller) SeedKey(keyID string) {
+	c.t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		panic(err)
+		c.t.Fatalf("keystoretest.SeedKey: %v", err)
 	}
 	pemBytes, err := keystore.EncodePublicKeyPEM(pub)
 	if err != nil {
-		panic(err)
+		c.t.Fatalf("keystoretest.SeedKey: %v", err)
 	}
-	c.mu.Lock()
-	c.files[keyID+".pub"] = pemBytes
-	c.privs[keyID] = priv
-	c.mu.Unlock()
+	c.tfs.mu.Lock()
+	defer c.tfs.mu.Unlock()
+	if err := os.WriteFile(filepath.Join(c.tfs.dir, keyID+".pub"), pemBytes, 0o600); err != nil {
+		c.t.Fatalf("keystoretest.SeedKey: %v", err)
+	}
+	c.tfs.privs[keyID] = priv
 }
 
 // Sign produces a real base64-encoded Ed25519 signature over digest using the
 // seeded private key for keyID (auto-seeding keyID if not yet created).
 func (c *Controller) Sign(keyID, digest string) string {
-	c.mu.Lock()
-	priv, ok := c.privs[keyID]
-	c.mu.Unlock()
+	c.t.Helper()
+	c.tfs.mu.Lock()
+	priv, ok := c.tfs.privs[keyID]
+	c.tfs.mu.Unlock()
 	if !ok {
 		c.SeedKey(keyID)
-		c.mu.Lock()
-		priv = c.privs[keyID]
-		c.mu.Unlock()
+		c.tfs.mu.Lock()
+		priv = c.tfs.privs[keyID]
+		c.tfs.mu.Unlock()
 	}
 	return base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(digest)))
 }
 
 func (c *Controller) SeedCorruptKey(keyID string, raw []byte) {
-	c.mu.Lock()
-	c.files[keyID+".pub"] = append([]byte(nil), raw...)
-	c.mu.Unlock()
+	c.t.Helper()
+	c.tfs.mu.Lock()
+	defer c.tfs.mu.Unlock()
+	if err := os.WriteFile(filepath.Join(c.tfs.dir, keyID+".pub"), raw, 0o600); err != nil {
+		c.t.Fatalf("keystoretest.SeedCorruptKey: %v", err)
+	}
 }
 
 func (c *Controller) FailReads(err error) {
-	c.mu.Lock()
-	c.readErr = err
-	c.mu.Unlock()
+	c.tfs.mu.Lock()
+	c.tfs.readErr = err
+	c.tfs.mu.Unlock()
 }
 
 func (c *Controller) LookupCount(keyID string) int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.counts[keyID]
+	c.tfs.mu.Lock()
+	defer c.tfs.mu.Unlock()
+	return c.tfs.counts[keyID]
 }
 
-func (c *Controller) readFile(name string) ([]byte, error) {
-	keyID := strings.TrimSuffix(name, ".pub")
-	c.mu.Lock()
-	c.counts[keyID]++
-	err := c.readErr
-	data, ok := c.files[name]
-	c.mu.Unlock()
+type testFS struct {
+	dir     string
+	base    fs.FS
+	mu      sync.Mutex
+	privs   map[string]ed25519.PrivateKey
+	counts  map[string]int
+	readErr error
+}
 
+func (f *testFS) Open(name string) (fs.File, error) {
+	keyID := strings.TrimSuffix(name, ".pub")
+	f.mu.Lock()
+	f.counts[keyID]++
+	err := f.readErr
+	f.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
-	if !ok {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
-	}
-	return append([]byte(nil), data...), nil
+	return f.base.Open(name)
 }

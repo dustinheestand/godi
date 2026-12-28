@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -18,6 +19,10 @@ import (
 	"github.com/dustinheestand/godi/demo/domain"
 )
 
+type failingFS struct{ err error }
+
+func (f failingFS) Open(string) (fs.File, error) { return nil, f.err }
+
 func TestStore_readsRealDiskFile(t *testing.T) {
 	dir := t.TempDir()
 	content := `{"start":"2026-11-28T11:00:00Z","end":"2026-11-28T15:00:00Z","reason":"holiday freeze"}`
@@ -26,7 +31,7 @@ func TestStore_readsRealDiskFile(t *testing.T) {
 	}
 
 	store := &policyfile.Store{
-		ReadFile:   policyfile.ReadFromFS(os.DirFS(dir)),
+		FS:         os.DirFS(dir),
 		FreezePath: policyfile.DefaultFreezePath,
 	}
 	got, err := store.ReadFreezeWindow(t.Context())
@@ -43,7 +48,7 @@ func TestStore_readsRealDiskFile(t *testing.T) {
 	}
 }
 
-func TestPolicyFileModule_wiresFromInjectedCollaborators(t *testing.T) {
+func TestPolicyFileModule_wiresFromInjectedFS(t *testing.T) {
 	pfMod, ctrl := policyfiletest.Module(t)
 	var store *policyfile.Store
 	app := fxtest.New(t, fx.NopLogger, pfMod, fx.Populate(&store))
@@ -67,7 +72,7 @@ func TestPolicyFileModule_wiresFromInjectedCollaborators(t *testing.T) {
 
 func TestStore_missingFileReturnsZeroWindow(t *testing.T) {
 	store := &policyfile.Store{
-		ReadFile:   func(string) ([]byte, error) { return nil, fs.ErrNotExist },
+		FS:         fstest.MapFS{},
 		FreezePath: policyfile.DefaultFreezePath,
 	}
 	got, err := store.ReadFreezeWindow(t.Context())
@@ -84,7 +89,7 @@ func TestStore_propagatesErrors(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		store := &policyfile.Store{
-			ReadFile:   func(string) ([]byte, error) { return nil, fs.ErrNotExist },
+			FS:         fstest.MapFS{},
 			FreezePath: policyfile.DefaultFreezePath,
 		}
 		if _, err := store.ReadFreezeWindow(ctx); !errors.Is(err, context.Canceled) {
@@ -95,7 +100,7 @@ func TestStore_propagatesErrors(t *testing.T) {
 	t.Run("filesystem read error", func(t *testing.T) {
 		boom := errors.New("permission denied")
 		store := &policyfile.Store{
-			ReadFile:   func(string) ([]byte, error) { return nil, boom },
+			FS:         failingFS{err: boom},
 			FreezePath: policyfile.DefaultFreezePath,
 		}
 		if _, err := store.ReadFreezeWindow(t.Context()); !errors.Is(err, boom) {
@@ -105,7 +110,7 @@ func TestStore_propagatesErrors(t *testing.T) {
 
 	t.Run("corrupt JSON", func(t *testing.T) {
 		store := &policyfile.Store{
-			ReadFile:   func(string) ([]byte, error) { return []byte(`{"start":`), nil },
+			FS:         fstest.MapFS{"custom.json": &fstest.MapFile{Data: []byte(`{"start":`)}},
 			FreezePath: "custom.json",
 		}
 		if _, err := store.ReadFreezeWindow(t.Context()); err == nil {

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/fstest"
 
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
@@ -22,14 +23,9 @@ import (
 	"github.com/dustinheestand/godi/demo/collab/keystore/keystoretest"
 )
 
-func staticKeyFile(name string, data []byte) keystore.ReadFileFunc {
-	return func(req string) ([]byte, error) {
-		if req != name {
-			return nil, fs.ErrNotExist
-		}
-		return data, nil
-	}
-}
+type failingFS struct{ err error }
+
+func (f failingFS) Open(string) (fs.File, error) { return nil, f.err }
 
 func TestStore_verifiesRealEd25519SignatureFromDisk(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -45,7 +41,7 @@ func TestStore_verifiesRealEd25519SignatureFromDisk(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "releng-2026.pub"), pemBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	store := &keystore.Store{ReadFile: keystore.ReadFromFS(os.DirFS(dir))}
+	store := &keystore.Store{FS: os.DirFS(dir)}
 
 	sig := base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte("sha256:abc")))
 	ok, err := store.VerifyDigest(t.Context(), "releng-2026", "sha256:abc", sig)
@@ -64,7 +60,7 @@ func TestStore_verifiesRealEd25519SignatureFromDisk(t *testing.T) {
 	}
 }
 
-func TestKeystoreModule_wiresFromInjectedReadFile(t *testing.T) {
+func TestKeystoreModule_wiresFromInjectedFS(t *testing.T) {
 	ksMod, ctrl := keystoretest.Module(t)
 	var store *keystore.Store
 	app := fxtest.New(t, fx.NopLogger, ksMod, fx.Populate(&store))
@@ -80,7 +76,7 @@ func TestKeystoreModule_wiresFromInjectedReadFile(t *testing.T) {
 
 func TestStore_handlesUnknownKeysCorruptPEMAndIOErrors(t *testing.T) {
 	t.Run("unknown key or traversal", func(t *testing.T) {
-		store := &keystore.Store{ReadFile: func(string) ([]byte, error) { return nil, fs.ErrNotExist }}
+		store := &keystore.Store{FS: fstest.MapFS{}}
 		for _, id := range []string{"", "../secret", "a/b", "missing-key"} {
 			if _, err := store.VerifyDigest(t.Context(), id, "sha256:abc", "sig"); !errors.Is(err, keystore.ErrUnknownKey) {
 				t.Fatalf("key %q err = %v, want ErrUnknownKey", id, err)
@@ -91,7 +87,7 @@ func TestStore_handlesUnknownKeysCorruptPEMAndIOErrors(t *testing.T) {
 	t.Run("canceled context", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		store := &keystore.Store{ReadFile: func(string) ([]byte, error) { return nil, fs.ErrNotExist }}
+		store := &keystore.Store{FS: fstest.MapFS{}}
 		if _, err := store.VerifyDigest(ctx, "k1", "sha256:abc", "sig"); !errors.Is(err, context.Canceled) {
 			t.Fatalf("got err %v, want context.Canceled", err)
 		}
@@ -99,14 +95,14 @@ func TestStore_handlesUnknownKeysCorruptPEMAndIOErrors(t *testing.T) {
 
 	t.Run("filesystem read error", func(t *testing.T) {
 		boom := errors.New("disk I/O error")
-		store := &keystore.Store{ReadFile: func(string) ([]byte, error) { return nil, boom }}
+		store := &keystore.Store{FS: failingFS{err: boom}}
 		if _, err := store.VerifyDigest(t.Context(), "k1", "sha256:abc", "sig"); !errors.Is(err, boom) {
 			t.Fatalf("got err %v, want %v", err, boom)
 		}
 	})
 
 	t.Run("invalid PEM", func(t *testing.T) {
-		store := &keystore.Store{ReadFile: staticKeyFile("k1.pub", []byte("not pem"))}
+		store := &keystore.Store{FS: fstest.MapFS{"k1.pub": &fstest.MapFile{Data: []byte("not pem")}}}
 		if _, err := store.VerifyDigest(t.Context(), "k1", "sha256:abc", "sig"); err == nil {
 			t.Fatal("expected error for invalid PEM")
 		}
@@ -114,7 +110,7 @@ func TestStore_handlesUnknownKeysCorruptPEMAndIOErrors(t *testing.T) {
 
 	t.Run("invalid DER inside PEM", func(t *testing.T) {
 		badPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: []byte("junk")})
-		store := &keystore.Store{ReadFile: staticKeyFile("k1.pub", badPEM)}
+		store := &keystore.Store{FS: fstest.MapFS{"k1.pub": &fstest.MapFile{Data: badPEM}}}
 		if _, err := store.VerifyDigest(t.Context(), "k1", "sha256:abc", "sig"); err == nil {
 			t.Fatal("expected error for invalid DER")
 		}
@@ -130,7 +126,7 @@ func TestStore_handlesUnknownKeysCorruptPEMAndIOErrors(t *testing.T) {
 			t.Fatal(err)
 		}
 		ecPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
-		store := &keystore.Store{ReadFile: staticKeyFile("ec.pub", ecPEM)}
+		store := &keystore.Store{FS: fstest.MapFS{"ec.pub": &fstest.MapFile{Data: ecPEM}}}
 		if _, err := store.VerifyDigest(t.Context(), "ec", "sha256:abc", "sig"); err == nil {
 			t.Fatal("expected error for non-ed25519 key")
 		}

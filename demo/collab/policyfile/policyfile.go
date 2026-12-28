@@ -1,9 +1,9 @@
 // Package policyfile reads live operational policy configuration (such as the
-// production deployment freeze window) via an injected ReadFileFunc.
+// production deployment freeze window) from an fs.FS.
 //
-// Module asks DI for Config and ReadFileFunc with zero secret defaults:
-// production supplies Config{FreezePath: DefaultFreezePath} and
-// ReadFromFS(os.DirFS(...)); tests use policyfiletest.Module.
+// Module asks DI for Config{FS, FreezePath} with zero secret defaults:
+// production supplies os.DirFS(...) and DefaultFreezePath; tests use
+// policyfiletest.Module over os.DirFS(t.TempDir()).
 package policyfile
 
 import (
@@ -22,38 +22,22 @@ import (
 // DefaultFreezePath is the standard freeze policy filename supplied in production.
 const DefaultFreezePath = "freeze.json"
 
-// Config holds the filename of the freeze window JSON policy file.
+// Config holds the filesystem and filename for the freeze window JSON policy file.
 type Config struct {
+	FS         fs.FS
 	FreezePath string
 }
 
-// ReadFileFunc reads a named policy file (returning fs.ErrNotExist when absent).
-type ReadFileFunc func(name string) ([]byte, error)
-
-// ReadFromFS adapts an fs.FS (e.g. os.DirFS) into a ReadFileFunc.
-func ReadFromFS(fsys fs.FS) ReadFileFunc {
-	return func(name string) ([]byte, error) {
-		return fs.ReadFile(fsys, name)
-	}
-}
-
-type moduleIn struct {
-	fx.In
-
-	Config   Config
-	ReadFile ReadFileFunc
-}
-
-// Module provides *Store wired from injected Config and ReadFileFunc.
+// Module provides *Store wired from an injected Config.
 func Module() fx.Option {
-	return fx.Provide(func(in moduleIn) *Store {
-		return &Store{ReadFile: in.ReadFile, FreezePath: in.Config.FreezePath}
+	return fx.Provide(func(cfg Config) *Store {
+		return &Store{FS: cfg.FS, FreezePath: cfg.FreezePath}
 	})
 }
 
-// Store reads operational policy files via ReadFile.
+// Store reads operational policy files from FS.
 type Store struct {
-	ReadFile   ReadFileFunc
+	FS         fs.FS
 	FreezePath string
 }
 
@@ -64,7 +48,7 @@ func (s *Store) ReadFreezeWindow(ctx context.Context) (domain.FreezeWindow, erro
 	if err := ctx.Err(); err != nil {
 		return domain.FreezeWindow{}, err
 	}
-	raw, err := s.ReadFile(s.FreezePath)
+	raw, err := fs.ReadFile(s.FS, s.FreezePath)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return domain.FreezeWindow{}, nil

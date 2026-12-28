@@ -2,6 +2,7 @@ package conventional
 
 import (
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +20,10 @@ import (
 	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/demo/wire"
 )
+
+type errFS struct{ err error }
+
+func (f errFS) Open(string) (fs.File, error) { return nil, f.err }
 
 func TestPolicies_boundaryCases(t *testing.T) {
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -195,7 +200,7 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 		h := NewService(Config{
 			Artifacts: env.artifactsClient, Directory: env.directoryClient, GitRepo: env.gitRepoClient,
 			Keystore:   env.keystoreStore,
-			PolicyFile: &policyfile.Store{ReadFile: func(string) ([]byte, error) { return nil, boom }, FreezePath: policyfile.DefaultFreezePath},
+			PolicyFile: &policyfile.Store{FS: errFS{boom}, FreezePath: policyfile.DefaultFreezePath},
 			Ledger:     env.ledger, Now: env.nowFn, MaxBodyBytes: wire.DefaultMaxBodyBytes,
 		}).HTTPHandler()
 		r := httptest.NewRequest(http.MethodPost, "/v1/dry-run", strings.NewReader(`{"change":{"author":"alice","artifacts":["api@v1"]},"target_track":"dev"}`))
@@ -210,7 +215,7 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 	t.Run("keystore error -> 500", func(t *testing.T) {
 		h := NewService(Config{
 			Artifacts: env.artifactsClient, Directory: env.directoryClient, GitRepo: env.gitRepoClient,
-			Keystore: &keystore.Store{ReadFile: func(string) ([]byte, error) { return nil, boom }}, PolicyFile: env.policyStore,
+			Keystore: &keystore.Store{FS: errFS{boom}}, PolicyFile: env.policyStore,
 			Ledger: env.ledger, Now: env.nowFn, MaxBodyBytes: wire.DefaultMaxBodyBytes,
 		}).HTTPHandler()
 		r := httptest.NewRequest(http.MethodPost, "/v1/dry-run", strings.NewReader(`{"change":{"author":"alice","artifacts":["ok@v1"]},"target_track":"dev"}`))
