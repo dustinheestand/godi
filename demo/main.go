@@ -44,14 +44,12 @@ func main() {
 		log.Fatalf("bootstrap dev fixture: %v", err)
 	}
 
-	httpClient := &http.Client{Timeout: 5 * time.Second}
 	app := fx.New(
 		fx.NopLogger,
 		fx.Supply(
+			&http.Client{Timeout: 5 * time.Second},
 			artifacts.Config{BaseURL: env.ArtifactsURL},
-			artifacts.DoFunc(httpClient.Do),
 			directory.Config{BaseURL: env.DirectoryURL},
-			directory.DoFunc(httpClient.Do),
 			gitrepo.Config{RepoDir: env.RepoDir},
 			gitrepo.RunFunc(gitrepo.ExecGit),
 			keystore.ReadFromFS(os.DirFS(env.KeysDir)),

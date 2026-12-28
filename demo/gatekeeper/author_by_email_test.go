@@ -2,6 +2,8 @@ package gatekeeper
 
 import (
 	"errors"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -31,7 +33,7 @@ func setUpAuthorByEmail(t *testing.T, scopeToken CommitPromoteScope) (
 	sut := buildWithFx[source.Source[CommitPromoteScope, domain.AuthorHandle]](t,
 		provideAuthorByEmail(),
 		dirMod,
-		fx.Supply(fakesource.Producing(t, scopeToken, &ctrl.commit, &ctrl.commitErr)),
+		fx.Supply(&http.Client{}, fakesource.Producing(t, scopeToken, &ctrl.commit, &ctrl.commitErr)),
 	)
 	return sut, ctrl
 }
@@ -82,12 +84,11 @@ func TestAuthorByEmailSource_propagatesCommitErrorWithoutCallingDirectory(t *tes
 func TestAuthorByEmailSource_propagatesDirectoryBackendError(t *testing.T) {
 	scopeToken := CommitPromoteScope{}
 	sut, ctrl := setUpAuthorByEmail(t, scopeToken)
-	backendErr := errors.New("directory unavailable")
 	ctrl.commit = domain.CommitRecord{AuthorEmail: "alice@example.com"}
-	ctrl.directory.FailEmailLookups(backendErr)
+	ctrl.directory.FailEmailLookups(http.StatusServiceUnavailable)
 
 	ctx := scope.Enter(t.Context(), scopeToken)
-	if _, err := sut(ctx, scopeToken); !errors.Is(err, backendErr) {
-		t.Fatalf("got err %v, want %v", err, backendErr)
+	if _, err := sut(ctx, scopeToken); err == nil || !strings.Contains(err.Error(), "HTTP 503") {
+		t.Fatalf("got err %v, want HTTP 503 error", err)
 	}
 }

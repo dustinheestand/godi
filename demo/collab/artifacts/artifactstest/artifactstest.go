@@ -1,7 +1,6 @@
-// Package artifactstest wires artifacts.Module() (or a real *artifacts.Client)
-// over an in-process HTTP+JSON RoundTripper alongside a behavioral Controller
-// (zero mocks, zero sockets, exercises real URL building, JSON encoding/decoding,
-// and status codes).
+// Package artifactstest runs a real loopback httptest.Server implementing the
+// Artifact Registry and Security Scanner HTTP+JSON API alongside a behavioral
+// Controller, exercising real HTTP/TCP network machinery.
 package artifactstest
 
 import (
@@ -21,46 +20,43 @@ import (
 	"github.com/dustinheestand/godi/demo/domain"
 )
 
-// Controller seeds upstream JSON data, injects transport failures, and records
-// lookup counts for a real *artifacts.Client in tests.
+// Controller seeds upstream JSON data, injects HTTP error statuses/delays, and
+// records lookup counts on the loopback httptest.Server.
 type Controller struct {
 	srv *fakeServer
 }
 
-func newFakeServer() *fakeServer {
-	return &fakeServer{
+func startServer(t testing.TB) (*httptest.Server, *Controller) {
+	t.Helper()
+	srv := &fakeServer{
 		artifacts: make(map[domain.ArtifactID]domain.ArtifactRecord),
 		vulns:     make(map[string]domain.VulnReport),
 		artCounts: make(map[domain.ArtifactID]int),
 		vlnCounts: make(map[string]int),
 	}
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	return ts, &Controller{srv: srv}
 }
 
-// New returns a real *artifacts.Client backed by an in-process HTTP+JSON
-// transport and its behavioral Controller.
+// New starts a loopback httptest.Server and returns a real *artifacts.Client
+// pointing at it alongside its behavioral Controller.
 func New(t testing.TB) (*artifacts.Client, *Controller) {
 	t.Helper()
-	srv := newFakeServer()
-	client := &artifacts.Client{
-		BaseURL: "http://artifacts.test",
-		Do:      (&http.Client{Transport: srv}).Do,
-	}
-	return client, &Controller{srv: srv}
+	ts, ctrl := startServer(t)
+	return &artifacts.Client{BaseURL: ts.URL, HTTPClient: ts.Client()}, ctrl
 }
 
-// Module wires artifacts.Module() over an in-process HTTP+JSON transport and
-// returns its behavioral Controller.
+// Module starts a loopback httptest.Server and wires artifacts.Module() with
+// its Config{BaseURL} (using the shared *http.Client provided to fx).
 func Module(t testing.TB) (fx.Option, *Controller) {
 	t.Helper()
-	srv := newFakeServer()
+	ts, ctrl := startServer(t)
 	opt := fx.Options(
 		artifacts.Module(),
-		fx.Supply(
-			artifacts.Config{BaseURL: "http://artifacts.test"},
-			artifacts.DoFunc((&http.Client{Transport: srv}).Do),
-		),
+		fx.Supply(artifacts.Config{BaseURL: ts.URL}),
 	)
-	return opt, &Controller{srv: srv}
+	return opt, ctrl
 }
 
 func (c *Controller) SeedArtifact(a domain.ArtifactRecord) {
@@ -75,15 +71,19 @@ func (c *Controller) SeedVulnReport(digest string, rep domain.VulnReport) {
 	c.srv.mu.Unlock()
 }
 
-func (c *Controller) FailArtifactLookups(err error) {
+// FailArtifactLookups causes artifact lookups to respond with HTTP statusCode
+// (pass 0 to clear).
+func (c *Controller) FailArtifactLookups(statusCode int) {
 	c.srv.mu.Lock()
-	c.srv.artErr = err
+	c.srv.artFailStatus = statusCode
 	c.srv.mu.Unlock()
 }
 
-func (c *Controller) FailVulnLookups(err error) {
+// FailVulnLookups causes vulnerability scan lookups to respond with HTTP
+// statusCode (pass 0 to clear).
+func (c *Controller) FailVulnLookups(statusCode int) {
 	c.srv.mu.Lock()
-	c.srv.vlnErr = err
+	c.srv.vlnFailStatus = statusCode
 	c.srv.mu.Unlock()
 }
 
@@ -106,14 +106,14 @@ func (c *Controller) VulnLookupCount(digest string) int {
 }
 
 type fakeServer struct {
-	mu        sync.Mutex
-	delay     time.Duration
-	artifacts map[domain.ArtifactID]domain.ArtifactRecord
-	vulns     map[string]domain.VulnReport
-	artErr    error
-	vlnErr    error
-	artCounts map[domain.ArtifactID]int
-	vlnCounts map[string]int
+	mu            sync.Mutex
+	delay         time.Duration
+	artifacts     map[domain.ArtifactID]domain.ArtifactRecord
+	vulns         map[string]domain.VulnReport
+	artFailStatus int
+	vlnFailStatus int
+	artCounts     map[domain.ArtifactID]int
+	vlnCounts     map[string]int
 }
 
 func (s *fakeServer) waitDelay(ctx context.Context) error {
@@ -133,62 +133,59 @@ func (s *fakeServer) waitDelay(ctx context.Context) error {
 	}
 }
 
-func (s *fakeServer) RoundTrip(r *http.Request) (*http.Response, error) {
-	if err := r.Context().Err(); err != nil {
-		return nil, err
-	}
-
+func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rawPath := r.URL.EscapedPath()
 	switch {
 	case strings.HasPrefix(rawPath, "/v1/artifacts/"):
 		idStr, err := url.PathUnescape(strings.TrimPrefix(rawPath, "/v1/artifacts/"))
 		if err != nil {
-			return nil, err
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 		id := domain.ArtifactID(idStr)
 		s.mu.Lock()
 		s.artCounts[id]++
-		injectErr := s.artErr
+		failStatus := s.artFailStatus
 		art, ok := s.artifacts[id]
 		s.mu.Unlock()
-		if injectErr != nil {
-			return nil, injectErr
+		if failStatus != 0 {
+			http.Error(w, http.StatusText(failStatus), failStatus)
+			return
 		}
 		if err := s.waitDelay(r.Context()); err != nil {
-			return nil, err
+			return
 		}
-		rec := httptest.NewRecorder()
 		if !ok {
-			rec.WriteHeader(http.StatusNotFound)
-			return rec.Result(), nil
+			http.NotFound(w, r)
+			return
 		}
-		rec.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(rec).Encode(art)
-		return rec.Result(), nil
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(art)
 
 	case strings.HasPrefix(rawPath, "/v1/scans/"):
 		digest, err := url.PathUnescape(strings.TrimPrefix(rawPath, "/v1/scans/"))
 		if err != nil {
-			return nil, err
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 		s.mu.Lock()
 		s.vlnCounts[digest]++
-		injectErr := s.vlnErr
+		failStatus := s.vlnFailStatus
 		rep, ok := s.vulns[digest]
 		s.mu.Unlock()
-		if injectErr != nil {
-			return nil, injectErr
+		if failStatus != 0 {
+			http.Error(w, http.StatusText(failStatus), failStatus)
+			return
 		}
 		if err := s.waitDelay(r.Context()); err != nil {
-			return nil, err
+			return
 		}
-		rec := httptest.NewRecorder()
 		if !ok {
-			rec.WriteHeader(http.StatusNotFound)
-			return rec.Result(), nil
+			http.NotFound(w, r)
+			return
 		}
-		rec.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(rec).Encode(map[string]any{
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"artifact_id": rep.ArtifactID,
 			"findings": map[string]int{
 				"critical": rep.Critical,
@@ -196,11 +193,8 @@ func (s *fakeServer) RoundTrip(r *http.Request) (*http.Response, error) {
 				"medium":   rep.Medium,
 			},
 		})
-		return rec.Result(), nil
 
 	default:
-		rec := httptest.NewRecorder()
-		rec.WriteHeader(http.StatusNotFound)
-		return rec.Result(), nil
+		http.NotFound(w, r)
 	}
 }

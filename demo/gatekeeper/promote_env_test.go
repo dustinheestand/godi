@@ -2,6 +2,8 @@ package gatekeeper
 
 import (
 	"errors"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -34,6 +36,7 @@ func setUpPromoteEnv(t *testing.T, scopeToken PromoteScope) (
 		providePromoteEnv(),
 		dirMod,
 		fx.Supply(
+			&http.Client{},
 			fakesource.Producing(t, scopeToken, &ctrl.requestedEnv, &ctrl.requestedEnvErr),
 			fakesource.Producing(t, scopeToken, &ctrl.ticket, &ctrl.ticketErr),
 		),
@@ -122,12 +125,11 @@ func TestPromoteEnvSource_propagatesTicketSourceErrorWithoutCallingDirectory(t *
 func TestPromoteEnvSource_propagatesDirectoryBackendError(t *testing.T) {
 	scopeToken := PromoteScope{}
 	sut, ctrl := setUpPromoteEnv(t, scopeToken)
-	backendErr := errors.New("routing store unavailable")
 	ctrl.ticket = "REL-1"
-	ctrl.directory.FailTicketRouteLookups(backendErr)
+	ctrl.directory.FailTicketRouteLookups(http.StatusServiceUnavailable)
 
 	ctx := scope.Enter(t.Context(), scopeToken)
-	if _, err := sut(ctx, scopeToken); !errors.Is(err, backendErr) {
-		t.Fatalf("got err %v, want %v", err, backendErr)
+	if _, err := sut(ctx, scopeToken); err == nil || !strings.Contains(err.Error(), "HTTP 503") {
+		t.Fatalf("got err %v, want HTTP 503 error", err)
 	}
 }

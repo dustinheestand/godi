@@ -20,7 +20,12 @@ import (
 func TestClient_decodesArtifactAndVulnJSON(t *testing.T) {
 	artMod, ctrl := artifactstest.Module(t)
 	var c *artifacts.Client
-	app := fxtest.New(t, fx.NopLogger, artMod, fx.Populate(&c))
+	app := fxtest.New(t,
+		fx.NopLogger,
+		artMod,
+		fx.Supply(&http.Client{}),
+		fx.Populate(&c),
+	)
 	app.RequireStart()
 	defer app.RequireStop()
 
@@ -68,48 +73,39 @@ func TestClient_maps404ToErrNotFound(t *testing.T) {
 
 func TestClient_handlesHTTPErrorsMalformedJSONAndInvalidURL(t *testing.T) {
 	t.Run("non-200 status", func(t *testing.T) {
-		c := &artifacts.Client{
-			BaseURL: "http://artifacts.test",
-			Do: func(_ *http.Request) (*http.Response, error) {
-				rec := httptest.NewRecorder()
-				rec.WriteHeader(http.StatusServiceUnavailable)
-				return rec.Result(), nil
-			},
-		}
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		defer ts.Close()
+		c := &artifacts.Client{BaseURL: ts.URL, HTTPClient: ts.Client()}
 		if _, err := c.LookupArtifact(t.Context(), "api@v1"); err == nil {
 			t.Fatal("expected error for HTTP 503")
 		}
 	})
 
 	t.Run("malformed upstream JSON", func(t *testing.T) {
-		c := &artifacts.Client{
-			BaseURL: "http://artifacts.test",
-			Do: func(_ *http.Request) (*http.Response, error) {
-				rec := httptest.NewRecorder()
-				rec.WriteHeader(http.StatusOK)
-				_, _ = rec.WriteString(`{"id":`)
-				return rec.Result(), nil
-			},
-		}
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":`))
+		}))
+		defer ts.Close()
+		c := &artifacts.Client{BaseURL: ts.URL, HTTPClient: ts.Client()}
 		if _, err := c.LookupArtifact(t.Context(), "api@v1"); err == nil {
 			t.Fatal("expected error for malformed JSON")
 		}
 	})
 
 	t.Run("invalid base URL", func(t *testing.T) {
-		c := &artifacts.Client{BaseURL: "://bad-url"}
+		c := &artifacts.Client{BaseURL: "://bad-url", HTTPClient: &http.Client{}}
 		if _, err := c.LookupArtifact(t.Context(), "api@v1"); err == nil {
 			t.Fatal("expected error for invalid URL")
 		}
 	})
 
-	t.Run("transport error propagates", func(t *testing.T) {
+	t.Run("canceled context propagates transport error", func(t *testing.T) {
+		c, _ := artifactstest.New(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		c := &artifacts.Client{
-			BaseURL: "http://artifacts.test",
-			Do:      func(r *http.Request) (*http.Response, error) { return nil, r.Context().Err() },
-		}
 		if _, err := c.LookupArtifact(ctx, "api@v1"); !errors.Is(err, context.Canceled) {
 			t.Fatalf("got err %v, want context.Canceled", err)
 		}

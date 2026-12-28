@@ -539,7 +539,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 			Collaborator:    "collab/artifacts",
 			FakePackage:     "artifactstest.Module(t)",
 			IOModality:      "Outbound HTTP+JSON",
-			RealCodeTested:  "Real artifacts.Module() + *artifacts.Client URL building, HTTP status mapping, JSON decode over in-process RoundTripper",
+			RealCodeTested:  "Real artifacts.Module() + *artifacts.Client URL building, HTTP status mapping, JSON decode over loopback httptest.Server",
 			UnitTestFile:    "artifact_record_test.go, vuln_report_test.go",
 			IntegrationUsed: "integration_test.go (unmodified ServiceModule)",
 		},
@@ -547,7 +547,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 			Collaborator:    "collab/directory",
 			FakePackage:     "directorytest.Module(t)",
 			IOModality:      "Outbound HTTP+JSON",
-			RealCodeTested:  "Real directory.Module() + *directory.Client HTTP requests, query escaping, JSON parsing & 404 mapping",
+			RealCodeTested:  "Real directory.Module() + *directory.Client HTTP requests, query escaping, JSON parsing & 404 mapping over loopback httptest.Server",
 			UnitTestFile:    "author_profile_test.go, author_by_email_test.go, promote_env_test.go",
 			IntegrationUsed: "integration_test.go (unmodified ServiceModule)",
 		},
@@ -1041,6 +1041,7 @@ type scenarioSpec struct {
 	Description  string
 	ActiveFreeze bool
 	AuthorHandle domain.AuthorHandle
+	WantStatus   int
 }
 
 var liveScenarios = []scenarioSpec{
@@ -1058,6 +1059,7 @@ var liveScenarios = []scenarioSpec{
 		},
 		Description:  "Permissive third-party webhook with no author field: git show -> LookupAuthorByEmail -> LookupAuthor runs in parallel with 3x artifact/Ed25519/vuln fan-out, then appends a JSONL receipt.",
 		AuthorHandle: "alice",
+		WantStatus:   http.StatusOK,
 	},
 	{
 		ID:     "promote-routed",
@@ -1072,6 +1074,7 @@ var liveScenarios = []scenarioSpec{
 		},
 		Description:  "Omitted destination.env lazily calls Directory.LookupTicketEnv('REL-9001') once across all 3 artifacts and 8 policies (12 coalesced hits), then records to promotions.jsonl.",
 		AuthorHandle: "alice",
+		WantStatus:   http.StatusOK,
 	},
 	{
 		ID:     "dry-run-ok",
@@ -1086,6 +1089,7 @@ var liveScenarios = []scenarioSpec{
 		},
 		Description:  "Strict JSON decode; 3 artifacts fan out concurrently while authorProfile, authorRiskScore, authorTrust, and freezeWindow execute once via singleflight (0 ledger writes).",
 		AuthorHandle: "alice",
+		WantStatus:   http.StatusOK,
 	},
 	{
 		ID:     "dry-run-blocked",
@@ -1100,6 +1104,7 @@ var liveScenarios = []scenarioSpec{
 		Description:  "Active freeze.json + high-risk author 'bob' (score=75): gate_policies block once at GateScope (not repeated 3x per artifact), while authorRiskScore shares 1 Directory lookup with authorTrust.",
 		ActiveFreeze: true,
 		AuthorHandle: "bob",
+		WantStatus:   http.StatusOK,
 	},
 	{
 		ID:     "dry-run-bad-env",
@@ -1113,6 +1118,7 @@ var liveScenarios = []scenarioSpec{
 		},
 		Description:  "Inbound wire validation fails on target_track='production' -> 400 Bad Request. Boundary error propagates through source.Group with 0 outbound collaborator calls and 0 ledger writes.",
 		AuthorHandle: "alice",
+		WantStatus:   http.StatusBadRequest,
 	},
 }
 
@@ -1180,6 +1186,7 @@ func runTraceScenario(sc scenarioSpec) (traceBundle, error) {
 		fx.NopLogger,
 		artMod, dirMod, gitMod, ksMod, pfMod, ledMod, clkMod,
 		fx.Supply(
+			&http.Client{},
 			gatekeeper.FreshnessConfig{MaxProdAge: 24 * time.Hour},
 			gatekeeper.HTTPConfig{MaxBodyBytes: wire.DefaultMaxBodyBytes},
 		),
@@ -1202,6 +1209,9 @@ func runTraceScenario(sc scenarioSpec) (traceBundle, error) {
 
 	resp := httptest.NewRecorder()
 	handler.ServeHTTP(resp, req)
+	if resp.Code != sc.WantStatus {
+		return traceBundle{}, fmt.Errorf("HTTP %d (want %d): %s", resp.Code, sc.WantStatus, strings.TrimSpace(resp.Body.String()))
+	}
 
 	rawStats := rec.Stats()
 	stats := make([]nodeStatJSON, len(rawStats))
@@ -1254,7 +1264,8 @@ func runTraceScenario(sc scenarioSpec) (traceBundle, error) {
 
 type toolTB struct {
 	testing.TB
-	tmpDirs []string
+	tmpDirs  []string
+	cleanups []func()
 }
 
 func newToolTB() *toolTB { return &toolTB{} }
@@ -1270,13 +1281,18 @@ func (t *toolTB) TempDir() string {
 	return dir
 }
 
-func (t *toolTB) Cleanup(fn func()) { _ = fn }
+func (t *toolTB) Cleanup(fn func()) {
+	t.cleanups = append(t.cleanups, fn)
+}
 
 func (t *toolTB) Fatalf(format string, args ...any) {
 	log.Fatalf(format, args...)
 }
 
 func (t *toolTB) cleanupAll() {
+	for i := len(t.cleanups) - 1; i >= 0; i-- {
+		t.cleanups[i]()
+	}
 	for _, d := range t.tmpDirs {
 		_ = os.RemoveAll(d)
 	}

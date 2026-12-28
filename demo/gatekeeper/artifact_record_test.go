@@ -2,6 +2,8 @@ package gatekeeper
 
 import (
 	"errors"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,7 +34,7 @@ func setUpArtifactRecord(t *testing.T, scopeToken ArtifactScope) (
 	sut := buildWithFx[source.Source[ArtifactScope, domain.ArtifactRecord]](t,
 		provideArtifactRecord(),
 		artMod,
-		fx.Supply(fakesource.Producing(t, scopeToken, &ctrl.artifactID, &ctrl.artifactIDErr)),
+		fx.Supply(&http.Client{}, fakesource.Producing(t, scopeToken, &ctrl.artifactID, &ctrl.artifactIDErr)),
 	)
 	return sut, ctrl
 }
@@ -91,12 +93,11 @@ func TestArtifactRecordSource_propagatesArtifactIDErrorWithoutCallingClient(t *t
 func TestArtifactRecordSource_propagatesClientBackendError(t *testing.T) {
 	scopeToken := ArtifactScope{}
 	sut, ctrl := setUpArtifactRecord(t, scopeToken)
-	backendErr := errors.New("backend unavailable")
 	ctrl.artifactID = "api@v1"
-	ctrl.artifacts.FailArtifactLookups(backendErr)
+	ctrl.artifacts.FailArtifactLookups(http.StatusServiceUnavailable)
 
 	ctx := scope.Enter(t.Context(), scopeToken)
-	if _, err := sut(ctx, scopeToken); !errors.Is(err, backendErr) {
-		t.Fatalf("got err %v, want %v", err, backendErr)
+	if _, err := sut(ctx, scopeToken); err == nil || !strings.Contains(err.Error(), "HTTP 503") {
+		t.Fatalf("got err %v, want HTTP 503 error", err)
 	}
 }

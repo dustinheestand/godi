@@ -425,7 +425,7 @@
       t.includes("initGitRepo(") ||
       t.includes("os.DirFS(") ||
       t.includes("ledger.Open(") ||
-      t.includes("inProcessHTTPClient(")
+      t.includes("httptest.NewServer(")
     );
   }
 

@@ -1,8 +1,8 @@
 // Package artifacts implements an outbound HTTP+JSON RPC client for the
 // Artifact Registry and Security Scanner service.
 //
-// Module asks DI for Config and DoFunc with zero secret defaults: production
-// supplies an *http.Client's Do method; tests use artifactstest.Module.
+// Module asks DI for Config and a shared *http.Client with zero secret defaults;
+// tests stand up a real loopback httptest.Server via artifactstest.Module.
 package artifacts
 
 import (
@@ -26,27 +26,24 @@ type Config struct {
 	BaseURL string
 }
 
-// DoFunc executes an outbound HTTP request (satisfied by (*http.Client).Do).
-type DoFunc func(*http.Request) (*http.Response, error)
-
 type moduleIn struct {
 	fx.In
 
-	Config Config
-	Do     DoFunc
+	Config     Config
+	HTTPClient *http.Client
 }
 
-// Module provides *Client wired from injected Config and DoFunc.
+// Module provides *Client wired from injected Config and *http.Client.
 func Module() fx.Option {
 	return fx.Provide(func(in moduleIn) *Client {
-		return &Client{BaseURL: in.Config.BaseURL, Do: in.Do}
+		return &Client{BaseURL: in.Config.BaseURL, HTTPClient: in.HTTPClient}
 	})
 }
 
 // Client talks HTTP+JSON to the Artifact & Vulnerability Scanner service.
 type Client struct {
-	BaseURL string
-	Do      DoFunc
+	BaseURL    string
+	HTTPClient *http.Client
 }
 
 type scanWire struct {
@@ -86,7 +83,7 @@ func getJSON[T any](ctx context.Context, c *Client, path, desc string) (T, error
 	}
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := c.Do(req)
+	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
 		return zero, fmt.Errorf("artifacts: fetching %s: %w", desc, err)
 	}

@@ -1,5 +1,6 @@
-// Package directorytest wires directory.Module() (or a real *directory.Client)
-// over an in-process HTTP+JSON RoundTripper alongside a behavioral Controller.
+// Package directorytest runs a real loopback httptest.Server implementing the
+// Author Directory and Ticket Routing HTTP+JSON API alongside a behavioral
+// Controller, exercising real HTTP/TCP network machinery.
 package directorytest
 
 import (
@@ -19,14 +20,15 @@ import (
 	"github.com/dustinheestand/godi/demo/domain"
 )
 
-// Controller seeds upstream JSON directory/ticket records, injects failures,
-// and tracks lookup counts for a real *directory.Client in tests.
+// Controller seeds upstream JSON directory/ticket records, injects HTTP error
+// statuses/delays, and tracks lookup counts on the loopback httptest.Server.
 type Controller struct {
 	srv *fakeServer
 }
 
-func newFakeServer() *fakeServer {
-	return &fakeServer{
+func startServer(t testing.TB) (*httptest.Server, *Controller) {
+	t.Helper()
+	srv := &fakeServer{
 		authors:      make(map[domain.AuthorHandle]domain.AuthorProfile),
 		emails:       make(map[string]domain.AuthorHandle),
 		ticketRoutes: make(map[domain.TicketID]domain.Environment),
@@ -34,33 +36,29 @@ func newFakeServer() *fakeServer {
 		emailCounts:  make(map[string]int),
 		ticketCounts: make(map[domain.TicketID]int),
 	}
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	return ts, &Controller{srv: srv}
 }
 
-// New returns a real *directory.Client backed by an in-process HTTP+JSON
-// transport and its behavioral Controller.
+// New starts a loopback httptest.Server and returns a real *directory.Client
+// pointing at it alongside its behavioral Controller.
 func New(t testing.TB) (*directory.Client, *Controller) {
 	t.Helper()
-	srv := newFakeServer()
-	client := &directory.Client{
-		BaseURL: "http://directory.test",
-		Do:      (&http.Client{Transport: srv}).Do,
-	}
-	return client, &Controller{srv: srv}
+	ts, ctrl := startServer(t)
+	return &directory.Client{BaseURL: ts.URL, HTTPClient: ts.Client()}, ctrl
 }
 
-// Module wires directory.Module() over an in-process HTTP+JSON transport and
-// returns its behavioral Controller.
+// Module starts a loopback httptest.Server and wires directory.Module() with
+// its Config{BaseURL} (using the shared *http.Client provided to fx).
 func Module(t testing.TB) (fx.Option, *Controller) {
 	t.Helper()
-	srv := newFakeServer()
+	ts, ctrl := startServer(t)
 	opt := fx.Options(
 		directory.Module(),
-		fx.Supply(
-			directory.Config{BaseURL: "http://directory.test"},
-			directory.DoFunc((&http.Client{Transport: srv}).Do),
-		),
+		fx.Supply(directory.Config{BaseURL: ts.URL}),
 	)
-	return opt, &Controller{srv: srv}
+	return opt, ctrl
 }
 
 func (c *Controller) SeedAuthor(p domain.AuthorProfile) {
@@ -81,21 +79,27 @@ func (c *Controller) SeedTicketRoute(id domain.TicketID, env domain.Environment)
 	c.srv.mu.Unlock()
 }
 
-func (c *Controller) FailAuthorLookups(err error) {
+// FailAuthorLookups causes author lookups to respond with HTTP statusCode
+// (pass 0 to clear).
+func (c *Controller) FailAuthorLookups(statusCode int) {
 	c.srv.mu.Lock()
-	c.srv.authorErr = err
+	c.srv.authorFailStatus = statusCode
 	c.srv.mu.Unlock()
 }
 
-func (c *Controller) FailEmailLookups(err error) {
+// FailEmailLookups causes email lookups to respond with HTTP statusCode
+// (pass 0 to clear).
+func (c *Controller) FailEmailLookups(statusCode int) {
 	c.srv.mu.Lock()
-	c.srv.emailErr = err
+	c.srv.emailFailStatus = statusCode
 	c.srv.mu.Unlock()
 }
 
-func (c *Controller) FailTicketRouteLookups(err error) {
+// FailTicketRouteLookups causes ticket-route lookups to respond with HTTP
+// statusCode (pass 0 to clear).
+func (c *Controller) FailTicketRouteLookups(statusCode int) {
 	c.srv.mu.Lock()
-	c.srv.ticketErr = err
+	c.srv.ticketFailStatus = statusCode
 	c.srv.mu.Unlock()
 }
 
@@ -124,17 +128,17 @@ func (c *Controller) TicketRouteLookupCount(id domain.TicketID) int {
 }
 
 type fakeServer struct {
-	mu           sync.Mutex
-	delay        time.Duration
-	authors      map[domain.AuthorHandle]domain.AuthorProfile
-	emails       map[string]domain.AuthorHandle
-	ticketRoutes map[domain.TicketID]domain.Environment
-	authorErr    error
-	emailErr     error
-	ticketErr    error
-	authorCounts map[domain.AuthorHandle]int
-	emailCounts  map[string]int
-	ticketCounts map[domain.TicketID]int
+	mu               sync.Mutex
+	delay            time.Duration
+	authors          map[domain.AuthorHandle]domain.AuthorProfile
+	emails           map[string]domain.AuthorHandle
+	ticketRoutes     map[domain.TicketID]domain.Environment
+	authorFailStatus int
+	emailFailStatus  int
+	ticketFailStatus int
+	authorCounts     map[domain.AuthorHandle]int
+	emailCounts      map[string]int
+	ticketCounts     map[domain.TicketID]int
 }
 
 func (s *fakeServer) waitDelay(ctx context.Context) error {
@@ -154,91 +158,84 @@ func (s *fakeServer) waitDelay(ctx context.Context) error {
 	}
 }
 
-func (s *fakeServer) RoundTrip(r *http.Request) (*http.Response, error) {
-	if err := r.Context().Err(); err != nil {
-		return nil, err
-	}
-
+func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rawPath := r.URL.EscapedPath()
 	switch {
 	case strings.HasPrefix(rawPath, "/v1/authors/"):
 		hStr, err := url.PathUnescape(strings.TrimPrefix(rawPath, "/v1/authors/"))
 		if err != nil {
-			return nil, err
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 		handle := domain.AuthorHandle(hStr)
 		s.mu.Lock()
 		s.authorCounts[handle]++
-		injectErr := s.authorErr
+		failStatus := s.authorFailStatus
 		p, ok := s.authors[handle]
 		s.mu.Unlock()
-		if injectErr != nil {
-			return nil, injectErr
+		if failStatus != 0 {
+			http.Error(w, http.StatusText(failStatus), failStatus)
+			return
 		}
 		if err := s.waitDelay(r.Context()); err != nil {
-			return nil, err
+			return
 		}
-		rec := httptest.NewRecorder()
 		if !ok {
-			rec.WriteHeader(http.StatusNotFound)
-			return rec.Result(), nil
+			http.NotFound(w, r)
+			return
 		}
-		rec.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(rec).Encode(p)
-		return rec.Result(), nil
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(p)
 
 	case rawPath == "/v1/users":
 		email := r.URL.Query().Get("email")
 		s.mu.Lock()
 		s.emailCounts[email]++
-		injectErr := s.emailErr
+		failStatus := s.emailFailStatus
 		handle, ok := s.emails[email]
 		s.mu.Unlock()
-		if injectErr != nil {
-			return nil, injectErr
+		if failStatus != 0 {
+			http.Error(w, http.StatusText(failStatus), failStatus)
+			return
 		}
 		if err := s.waitDelay(r.Context()); err != nil {
-			return nil, err
+			return
 		}
-		rec := httptest.NewRecorder()
 		if !ok {
-			rec.WriteHeader(http.StatusNotFound)
-			return rec.Result(), nil
+			http.NotFound(w, r)
+			return
 		}
-		rec.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(rec).Encode(map[string]any{"handle": handle})
-		return rec.Result(), nil
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"handle": handle})
 
 	case strings.HasPrefix(rawPath, "/v1/tickets/") && strings.HasSuffix(rawPath, "/route"):
 		trimmed := strings.TrimSuffix(strings.TrimPrefix(rawPath, "/v1/tickets/"), "/route")
 		tStr, err := url.PathUnescape(trimmed)
 		if err != nil {
-			return nil, err
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 		ticketID := domain.TicketID(tStr)
 		s.mu.Lock()
 		s.ticketCounts[ticketID]++
-		injectErr := s.ticketErr
+		failStatus := s.ticketFailStatus
 		env, ok := s.ticketRoutes[ticketID]
 		s.mu.Unlock()
-		if injectErr != nil {
-			return nil, injectErr
+		if failStatus != 0 {
+			http.Error(w, http.StatusText(failStatus), failStatus)
+			return
 		}
 		if err := s.waitDelay(r.Context()); err != nil {
-			return nil, err
+			return
 		}
-		rec := httptest.NewRecorder()
 		if !ok {
-			rec.WriteHeader(http.StatusNotFound)
-			return rec.Result(), nil
+			http.NotFound(w, r)
+			return
 		}
-		rec.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(rec).Encode(map[string]any{"env": env})
-		return rec.Result(), nil
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"env": env})
 
 	default:
-		rec := httptest.NewRecorder()
-		rec.WriteHeader(http.StatusNotFound)
-		return rec.Result(), nil
+		http.NotFound(w, r)
 	}
 }

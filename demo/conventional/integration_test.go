@@ -28,24 +28,10 @@ import (
 	"github.com/dustinheestand/godi/demo/wire"
 )
 
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (fn roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
-
-func inProcessHTTPClient(h http.Handler) *http.Client {
-	return &http.Client{
-		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
-			return rec.Result(), nil
-		}),
-	}
-}
-
 // integrationEnv wires a conventional Go integration harness directly around
-// real production clients: inline fake HTTP servers for Artifacts and
-// Directory, real on-disk Ed25519 PEM keys and freeze.json in t.TempDir(), a
-// real git init/commit repo for gitrepo.Client, and a real JSONL Ledger.
+// real production clients: inline httptest.Server HTTP servers for Artifacts
+// and Directory, real on-disk Ed25519 PEM keys and freeze.json in t.TempDir(),
+// a real git init/commit repo for gitrepo.Client, and a real JSONL Ledger.
 type integrationEnv struct {
 	t         *testing.T
 	now       time.Time
@@ -118,13 +104,18 @@ func newIntegrationEnv(t *testing.T) *integrationEnv {
 		nowFn:         func() time.Time { return now },
 	}
 
+	artSrv := httptest.NewServer(env.artifactsMux())
+	t.Cleanup(artSrv.Close)
+	dirSrv := httptest.NewServer(env.directoryMux())
+	t.Cleanup(dirSrv.Close)
+
 	env.artifactsClient = &artifacts.Client{
-		BaseURL: "http://artifacts.test",
-		Do:      inProcessHTTPClient(env.artifactsMux()).Do,
+		BaseURL:    artSrv.URL,
+		HTTPClient: artSrv.Client(),
 	}
 	env.directoryClient = &directory.Client{
-		BaseURL: "http://directory.test",
-		Do:      inProcessHTTPClient(env.directoryMux()).Do,
+		BaseURL:    dirSrv.URL,
+		HTTPClient: dirSrv.Client(),
 	}
 	env.handler = NewService(Config{
 		Artifacts:    env.artifactsClient,

@@ -2,6 +2,8 @@ package gatekeeper
 
 import (
 	"errors"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -31,7 +33,7 @@ func setUpAuthorProfile(t *testing.T, scopeToken AuthorScope) (
 	sut := buildWithFx[source.Source[AuthorScope, domain.AuthorProfile]](t,
 		provideAuthorProfile(),
 		dirMod,
-		fx.Supply(fakesource.Producing(t, scopeToken, &ctrl.author, &ctrl.authorErr)),
+		fx.Supply(&http.Client{}, fakesource.Producing(t, scopeToken, &ctrl.author, &ctrl.authorErr)),
 	)
 	return sut, ctrl
 }
@@ -83,12 +85,11 @@ func TestAuthorProfileSource_propagatesAuthorSourceErrorWithoutCallingDirectory(
 func TestAuthorProfileSource_propagatesDirectoryBackendError(t *testing.T) {
 	scopeToken := opaqueAuthorScope{}
 	sut, ctrl := setUpAuthorProfile(t, scopeToken)
-	backendErr := errors.New("storage timeout")
 	ctrl.author = "alice"
-	ctrl.directory.FailAuthorLookups(backendErr)
+	ctrl.directory.FailAuthorLookups(http.StatusServiceUnavailable)
 
 	ctx := scope.Enter(t.Context(), scopeToken)
-	if _, err := sut(ctx, scopeToken); !errors.Is(err, backendErr) {
-		t.Fatalf("got err %v, want %v", err, backendErr)
+	if _, err := sut(ctx, scopeToken); err == nil || !strings.Contains(err.Error(), "HTTP 503") {
+		t.Fatalf("got err %v, want HTTP 503 error", err)
 	}
 }

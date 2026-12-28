@@ -60,6 +60,7 @@ func setUpIntegration(t *testing.T) (http.Handler, *integrationController) {
 		fx.NopLogger,
 		artMod, dirMod, repoMod, ksMod, pfMod, ledMod, clkMod,
 		fx.Supply(
+			&http.Client{},
 			gatekeeper.FreshnessConfig{MaxProdAge: 24 * time.Hour},
 			gatekeeper.HTTPConfig{MaxBodyBytes: wire.DefaultMaxBodyBytes},
 		),

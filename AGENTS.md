@@ -12,7 +12,7 @@
 ## 2. Prefer bare struct literals over constructors and reflexive DTO clones
 
 - Construct plain value structs directly (`wire.PromoteResponse{Decision: d, Receipt: r}`). Write a `New*` constructor only when initialization enforces invariants, acquires resources, or allocates hidden state (e.g., `ledger.Open`).
-- **No secret nil/zero defaults or `optional:"true"` fallbacks:** Having a DI framework means a module must never be opinionated about its own collaborators or silently fall back to real I/O (`time.Now`, `http.DefaultClient`, `os/exec`, `os.ReadFile`, `AppendLine`), silent no-ops, or default config values. Every module asks the DI machinery (`fx`) for all of its collaborators and config explicitly; production wiring (`demo/main.go`) supplies real leaf implementations (`httpClient.Do`, `gitrepo.ExecGit`, `os.ReadFile`, `ledger.AppendLine`, `time.Now`, `os.DirFS`) and explicit config, while `*test` packages expose `Module(t)` wiring the real collaborator `Module()` with fake leaf seams.
+- **No secret nil/zero defaults or `optional:"true"` fallbacks:** Having a DI framework means a module must never be opinionated about its own collaborators or silently fall back to real I/O (`time.Now`, `http.DefaultClient`, `os/exec`, `os.ReadFile`, `AppendLine`), silent no-ops, or default config values. Every module asks the DI machinery (`fx`) for all of its collaborators and config explicitly; production wiring (`demo/main.go`) supplies real leaf implementations (`*http.Client`, `gitrepo.ExecGit`, `os.ReadFile`, `ledger.AppendLine`, `time.Now`, `os.DirFS`) and explicit config, while `*test` packages expose `Module(t)` wiring the real collaborator `Module()` with fake leaf seams (for HTTP clients, `*http.Client` is just a shared library and the stateful collaborator is a real loopback `httptest.NewServer`).
 - Do not clone domain structs into parallel `*JSON` / `*DTO` types with field-by-field mappers unless the wire schema genuinely diverges or is untrusted. Keep untrusted, endpoint-specific *inbound* payloads separate from `domain`, but let matching outbound responses and JSON records marshal domain structs directly via `json:` tags and `encoding.TextMarshaler`.
 - Do not introduce duplicate intermediate types that mirror another struct's exact fields.
 
@@ -36,5 +36,5 @@ Use **unit tests** and **integration tests** (do not introduce "E2E" as a separa
 
 ## 6. Repository verification invariants
 
-- Keep **100.0% statement coverage** across every production package in `demo/` under `go test -count=1 -race -cover ./...`, with zero TCP sockets opened during tests.
+- Keep **100.0% statement coverage** across every production package in `demo/` under `go test -count=1 -race -cover ./...`.
 - When changing `demo/gatekeeper/`, `demo/conventional/`, or shared `demo/` packages, rebuild and verify both 5-step evolution branches (`evolution/godi` and `evolution/conventional`) and regenerate `docs/data.js` with `cd demo && go run ./tools/gencompare`.

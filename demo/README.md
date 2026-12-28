@@ -25,8 +25,8 @@ Instead of one monolithic in-memory fake, outbound dependencies are split into f
 
 | Collaborator | I/O Modality | What it does | Mock-free test package |
 |---|---|---|---|
-| [`collab/artifacts`](collab/artifacts/artifacts.go) | **Outbound HTTP + JSON RPC** (`artifacts.DoFunc`) | Calls `GET /v1/artifacts/{id}` and `GET /v1/scans/{digest}` and decodes external JSON schemas via `artifacts.Module()`. | `artifactstest.Module(t)` (real `artifacts.Module()` over in-process `http.RoundTripper`) |
-| [`collab/directory`](collab/directory/directory.go) | **Outbound HTTP + JSON RPC** (`directory.DoFunc`) | Calls `GET /v1/authors/{handle}`, `GET /v1/users?email=...`, and `GET /v1/tickets/{id}/route` via `directory.Module()`. | `directorytest.Module(t)` (real `directory.Module()` over in-process `http.RoundTripper`) |
+| [`collab/artifacts`](collab/artifacts/artifacts.go) | **Outbound HTTP + JSON RPC** (`*http.Client`) | Calls `GET /v1/artifacts/{id}` and `GET /v1/scans/{digest}` and decodes external JSON schemas via `artifacts.Module()`. | `artifactstest.Module(t)` (real `artifacts.Module()` talking over loopback `httptest.NewServer`) |
+| [`collab/directory`](collab/directory/directory.go) | **Outbound HTTP + JSON RPC** (`*http.Client`) | Calls `GET /v1/authors/{handle}`, `GET /v1/users?email=...`, and `GET /v1/tickets/{id}/route` via `directory.Module()`. | `directorytest.Module(t)` (real `directory.Module()` talking over loopback `httptest.NewServer`) |
 | [`collab/gitrepo`](collab/gitrepo/gitrepo.go) | **Subprocess I/O** (`gitrepo.ExecGit` via `RunFunc`) | Runs `git show -s --format=%ae <sha>` against a local git repository via `gitrepo.Module()`. | `gitrepotest.Module(t)` + real `git init`/`git commit` tests in `t.TempDir()` |
 | [`collab/policyfile`](collab/policyfile/policyfile.go) | **Filesystem Read** (`ReadFromFS(os.DirFS(...))`) | Reads live `freeze.json` from disk once per request via `policyfile.Module()` (editable while running). | `policyfiletest.Module(t)` (real `policyfile.Module()` over in-memory `ReadFileFunc`) |
 | [`collab/keystore`](collab/keystore/keystore.go) | **Filesystem Read + Crypto** (`ReadFromFS` + `crypto/ed25519`) | Reads `<key_id>.pub` PKIX PEM files and verifies Ed25519 signatures over artifact digests via `keystore.Module()`. | `keystoretest.Module(t)` (real `keystore.Module()` with generated Ed25519 keypairs) |
@@ -64,7 +64,7 @@ go run ./cmd/client
 
 Try editing the printed `freeze.json` path while the server is running—or restarting with `-state-dir ./my-state` to see `promotions.jsonl` persist `409 Conflict` duplicate checks across restarts.
 
-Run the full test suite (zero sockets, 100.0% statement coverage across every production package):
+Run the full test suite (100.0% statement coverage across every production package):
 
 ```bash
 cd demo

@@ -2,6 +2,8 @@ package gatekeeper
 
 import (
 	"errors"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -31,7 +33,7 @@ func setUpVulnReport(t *testing.T, scopeToken ArtifactScope) (
 	sut := buildWithFx[source.Source[ArtifactScope, domain.VulnReport]](t,
 		provideVulnReport(),
 		artMod,
-		fx.Supply(fakesource.Producing(t, scopeToken, &ctrl.artifact, &ctrl.artifactErr)),
+		fx.Supply(&http.Client{}, fakesource.Producing(t, scopeToken, &ctrl.artifact, &ctrl.artifactErr)),
 	)
 	return sut, ctrl
 }
@@ -83,12 +85,11 @@ func TestVulnReportSource_propagatesArtifactErrorWithoutCallingClient(t *testing
 func TestVulnReportSource_propagatesClientBackendError(t *testing.T) {
 	scopeToken := ArtifactScope{}
 	sut, ctrl := setUpVulnReport(t, scopeToken)
-	backendErr := errors.New("scanner offline")
 	ctrl.artifact = domain.ArtifactRecord{Digest: "sha256:d1"}
-	ctrl.artifacts.FailVulnLookups(backendErr)
+	ctrl.artifacts.FailVulnLookups(http.StatusServiceUnavailable)
 
 	ctx := scope.Enter(t.Context(), scopeToken)
-	if _, err := sut(ctx, scopeToken); !errors.Is(err, backendErr) {
-		t.Fatalf("got err %v, want %v", err, backendErr)
+	if _, err := sut(ctx, scopeToken); err == nil || !strings.Contains(err.Error(), "HTTP 503") {
+		t.Fatalf("got err %v, want HTTP 503 error", err)
 	}
 }
