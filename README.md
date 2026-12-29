@@ -39,7 +39,7 @@ Before long you are defining nominal `*Getter` interfaces everywhere and mocking
 |---|---|
 | [`source`](https://pkg.go.dev/github.com/dustinheestand/godi/source) | Core types (`Scope`, `Source[S, T]`, `Sources[S, T]`, `Ambient[T]`, `Const`, `ConstErr`) and concurrent fetch helpers (`Group`, `NewGroup`, `Source.Fetch`, `Sources.Fetch`, `Sources.FanOut`, `Ambient.Fetch`, `FetchFunc`). |
 | [`scope`](https://pkg.go.dev/github.com/dustinheestand/godi/scope) | Concrete-type singleflight memoization (`Enter`, `EnteredCache`, `Scoped`, `Memoize`, `Map`), extensible polymorphic dispatch (`For`, `Dispatch`), configurable `ErrorCachePolicy`, and optional DAG tracing (`Tracer`, `Recorder`). |
-| [`fxscope`](https://pkg.go.dev/github.com/dustinheestand/godi/fxscope) | Optional Uber `fx` wiring helpers for polymorphic dispatch tables (`Dispatch`, `DispatchOnly`, `ProvideCase`). |
+| [`fxscope`](https://pkg.go.dev/github.com/dustinheestand/godi/fxscope) | Optional Uber `fx` wiring DSL for scoped sources (`From`, `Map`, `MapPure`, `MapCase`) and polymorphic dispatch tables (`Dispatch`, `DispatchOnly`, `ProvideCase`). |
 | [`fakesource`](https://pkg.go.dev/github.com/dustinheestand/godi/fakesource) | Late-bound unit-test helpers (`Producing`, `Entry`, `ProducingEntries`, `Ambient`) with opaque scope-token mutation detection and entered-subscope verification. |
 
 ---

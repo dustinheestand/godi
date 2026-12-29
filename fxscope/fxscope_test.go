@@ -175,6 +175,87 @@ func TestProvideCaseSupportsFxReplace(t *testing.T) {
 	}
 }
 
+func decodeRawTicket(s asyncScope) (string, error) {
+	if s.ticket == "" {
+		return "", errors.New("missing ticket")
+	}
+	return "raw:" + s.ticket, nil
+}
+
+func parseTicketEnv(raw string) (envName, error) {
+	if strings.Contains(raw, "bad") {
+		return "", errors.New("invalid env")
+	}
+	return envName("parsed:" + raw), nil
+}
+
+func shoutEnv(e envName) string {
+	return strings.ToUpper(string(e))
+}
+
+func TestFromMapMapPureAndMapCase(t *testing.T) {
+	var (
+		envSrc   source.Source[envScope, envName]
+		shoutSrc source.Source[envScope, string]
+	)
+	app := fxtest.New(t,
+		fx.NopLogger,
+		fxscope.DispatchOnly[envScope, envName](),
+		fxscope.From(decodeRawTicket),
+		fxscope.MapCase[envScope, asyncScope](parseTicketEnv, scope.WithName("parsedEnv")),
+		fxscope.MapPure[envScope](shoutEnv),
+		fx.Populate(&envSrc, &shoutSrc),
+	)
+	app.RequireStart()
+	defer app.RequireStop()
+
+	// Happy path + memoization + default/explicit trace names.
+	s := asyncScope{ticket: "REL-1"}
+	rec := scope.NewRecorder()
+	ctx := scope.WithTracer(scope.Enter(t.Context(), s), rec)
+
+	gotEnv, err := envSrc(ctx, s)
+	if err != nil || gotEnv != "parsed:raw:REL-1" {
+		t.Fatalf("env = (%q, %v), want (parsed:raw:REL-1, nil)", gotEnv, err)
+	}
+	gotShout, err := shoutSrc(ctx, s)
+	if err != nil || gotShout != "PARSED:RAW:REL-1" {
+		t.Fatalf("shout = (%q, %v), want (PARSED:RAW:REL-1, nil)", gotShout, err)
+	}
+	// Second read hits memoized cache.
+	if _, err := shoutSrc(ctx, s); err != nil {
+		t.Fatalf("second shout: %v", err)
+	}
+
+	nodes := make(map[string]scope.NodeStats)
+	for _, st := range rec.Stats() {
+		nodes[st.Node] = st
+	}
+	if st := nodes["fxscope_test.decodeRawTicket"]; st.Computes != 1 {
+		t.Fatalf("default-named From node stats = %+v, want computes=1", st)
+	}
+	if st := nodes["parsedEnv"]; st.Computes != 1 || st.CacheHits != 1 {
+		t.Fatalf("explicitly-named MapCase node stats = %+v, want computes=1 hits=1", st)
+	}
+	if st := nodes["fxscope_test.shoutEnv"]; st.Computes != 1 || st.CacheHits != 1 {
+		t.Fatalf("default-named MapPure node stats = %+v, want computes=1 hits=1", st)
+	}
+
+	// Upstream error from From propagates through MapCase and MapPure cleanly.
+	empty := asyncScope{}
+	emptyCtx := scope.Enter(t.Context(), empty)
+	if _, err := shoutSrc(emptyCtx, empty); err == nil || !strings.Contains(err.Error(), "missing ticket") {
+		t.Fatalf("upstream From error = %v, want missing ticket", err)
+	}
+
+	// Error from MapCase propagates through MapPure cleanly.
+	bad := asyncScope{ticket: "bad"}
+	badCtx := scope.Enter(t.Context(), bad)
+	if _, err := shoutSrc(badCtx, bad); err == nil || !strings.Contains(err.Error(), "invalid env") {
+		t.Fatalf("MapCase error = %v, want invalid env", err)
+	}
+}
+
 func TestValidationReturnsFxError(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -230,6 +311,44 @@ func TestValidationReturnsFxError(t *testing.T) {
 				return fxscope.ProvideCase[authorScope](func(_ struct{}, _ context.Context, _ nonAuthor) (authorHandle, error) {
 					return "", nil
 				})
+			}(),
+			wantSub: "does not implement",
+		},
+		{
+			name:    "From nil fn",
+			opt:     fxscope.From[asyncScope, string](nil),
+			wantSub: "nil fn",
+		},
+		{
+			name:    "Map nil fn",
+			opt:     fxscope.Map[asyncScope, string, envName](nil),
+			wantSub: "nil fn",
+		},
+		{
+			name:    "MapPure nil fn",
+			opt:     fxscope.MapPure[envScope, envName, string](nil),
+			wantSub: "nil fn",
+		},
+		{
+			name:    "MapCase nil fn",
+			opt:     fxscope.MapCase[envScope, asyncScope, string, envName](nil),
+			wantSub: "nil fn",
+		},
+		{
+			name:    "MapCase non-interface Iface",
+			opt:     fxscope.MapCase[simpleScope, asyncScope](parseTicketEnv),
+			wantSub: "must be an interface scope type",
+		},
+		{
+			name:    "MapCase interface Concrete",
+			opt:     fxscope.MapCase[envScope, syncEnvScope](parseTicketEnv),
+			wantSub: "must be a concrete scope type",
+		},
+		{
+			name: "MapCase Concrete does not implement Iface",
+			opt: func() fx.Option {
+				type nonEnv struct{ source.Scope }
+				return fxscope.MapCase[envScope, nonEnv](parseTicketEnv)
 			}(),
 			wantSub: "does not implement",
 		},
