@@ -230,7 +230,7 @@ var stepDefinitions = []stepMeta{
 		ShortTitle:  "Step 0: Baseline",
 		Title:       "Step 0 — Baseline Release Gatekeeper (DryRun + Promote)",
 		Requirement: "Ship two HTTP+JSON endpoints (POST /v1/dry-run and POST /v1/releases/{ticket_id}/promote with required destination.env), Directory author lookup, Artifact/Vuln HTTP RPCs, real Ed25519 signature verification, 6 policies (author-trust + 5 artifact policies), and a durable JSONL promotion ledger.",
-		HonestTakeaway: "Conventional Go wins on code size at Step 0 (3 prod files / 642 LOC vs. 21 prod files / 1,297 LOC). If your service stops here, godi is YAGNI. What godi buys up front is 20 hermetic unit-test boundaries plus reusable outside-world behavioral fakes that power integration tests with zero bespoke HTTP servers or internal cutoffs.",
+		HonestTakeaway: "Conventional Go wins on code size at Step 0 (3 prod files / 642 LOC vs. 21 prod files / 1,303 LOC). If your service stops here, godi is YAGNI. What godi buys up front is 20 hermetic unit-test boundaries plus reusable outside-world behavioral fakes that power integration tests with zero bespoke HTTP servers or internal cutoffs.",
 		WinnerBadge: "Conventional Go is smaller",
 		WinnerSide:  "conventional",
 		CollabTestGodi: "direct collabs + data",

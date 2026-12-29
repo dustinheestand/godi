@@ -10,7 +10,7 @@ window.COMPARISON_DATA = {
   "steadyState": {
     "godi": {
       "prodFiles": 29,
-      "prodLines": 1755,
+      "prodLines": 1765,
       "testFiles": 31,
       "testLines": 4569,
       "coverage": "100.0%"
@@ -285,7 +285,7 @@ window.COMPARISON_DATA = {
       "shortTitle": "Step 0: Baseline",
       "title": "Step 0 — Baseline Release Gatekeeper (DryRun + Promote)",
       "requirement": "Ship two HTTP+JSON endpoints (POST /v1/dry-run and POST /v1/releases/{ticket_id}/promote with required destination.env), Directory author lookup, Artifact/Vuln HTTP RPCs, real Ed25519 signature verification, 6 policies (author-trust + 5 artifact policies), and a durable JSONL promotion ledger.",
-      "honestTakeaway": "Conventional Go wins on code size at Step 0 (3 prod files / 642 LOC vs. 21 prod files / 1,297 LOC). If your service stops here, godi is YAGNI. What godi buys up front is 20 hermetic unit-test boundaries plus reusable outside-world behavioral fakes that power integration tests with zero bespoke HTTP servers or internal cutoffs.",
+      "honestTakeaway": "Conventional Go wins on code size at Step 0 (3 prod files / 642 LOC vs. 21 prod files / 1,303 LOC). If your service stops here, godi is YAGNI. What godi buys up front is 20 hermetic unit-test boundaries plus reusable outside-world behavioral fakes that power integration tests with zero bespoke HTTP servers or internal cutoffs.",
       "winnerBadge": "Conventional Go is smaller",
       "winnerSide": "conventional",
       "highlightsGodi": [
@@ -301,7 +301,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "direct collabs + data",
       "collabTestConv": "bespoke harness + 5 collabs",
       "godi": {
-        "commitSHA": "513edb5",
+        "commitSHA": "838cda7",
         "commitMessage": "Step 0 (godi): Baseline Release Gatekeeper (DryRun + Promote)",
         "metrics": {
           "existingProdModified": 0,
@@ -314,11 +314,11 @@ window.COMPARISON_DATA = {
           "totalProdFiles": 21,
           "totalTestFiles": 22,
           "totalUnitTestFiles": 20,
-          "prodLinesAdded": 1297,
+          "prodLinesAdded": 1303,
           "prodLinesRemoved": 0,
           "testLinesAdded": 2954,
           "testLinesRemoved": 0,
-          "totalProdLines": 1297,
+          "totalProdLines": 1303,
           "totalTestLines": 2954,
           "coverage": "100.0%"
         },
@@ -414,10 +414,10 @@ window.COMPARISON_DATA = {
             "isTest": false,
             "isIntegrationTest": false,
             "status": "added",
-            "added": 55,
+            "added": 59,
             "removed": 0,
-            "lines": 55,
-            "diff": "diff --git a/demo/gatekeeper/dry_run_wire.go b/demo/gatekeeper/dry_run_wire.go\nnew file mode 100644\nindex 0000000..fdf80a8\n--- /dev/null\n+++ b/demo/gatekeeper/dry_run_wire.go\n@@ -0,0 +1,55 @@\n+package gatekeeper\n+\n+import (\n+\t\"fmt\"\n+\n+\t\"go.uber.org/fx\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+\t\"github.com/dustinheestand/godi/demo/wire\"\n+\t\"github.com/dustinheestand/godi/fxscope\"\n+\t\"github.com/dustinheestand/godi/scope\"\n+)\n+\n+func dryRunWireModule() fx.Option {\n+\treturn fx.Options(\n+\t\tfxscope.From(func(s DryRunScope) (dryRunPayload, error) {\n+\t\t\treturn wire.DecodeJSONStrict[dryRunPayload](s.Req.Body)\n+\t\t}, scope.WithName(\"dryRunPayload\")),\n+\t\tfxscope.MapCase[AuthorScope, DryRunScope](parseDryRunAuthor, scope.WithName(\"dryRunAuthor\")),\n+\t\tfxscope.MapCase[GateScope, DryRunScope](func(p dryRunPayload) (domain.Environment, error) {\n+\t\t\treturn domain.ParseEnvironment(p.TargetTrack)\n+\t\t}, scope.WithName(\"dryRunEnv\")),\n+\t\tfxscope.MapCase[GateScope, DryRunScope](parseDryRunArtifacts, scope.WithName(\"dryRunArtifacts\")),\n+\t)\n+}\n+\n+// dryRunPayload is the raw JSON wire schema for POST /v1/dry-run.\n+// It is unexported and confined strictly to DryRunScope's wire parsers.\n+type dryRunPayload struct {\n+\tChange      *dryRunChangePayload `json:\"change\"`\n+\tTargetTrack string               `json:\"target_track\"`\n+}\n+\n+type dryRunChangePayload struct {\n+\tAuthor    string   `json:\"author\"`\n+\tArtifacts []string `json:\"artifacts\"`\n+}\n+\n+func parseDryRunAuthor(p dryRunPayload) (domain.AuthorHandle, error) {\n+\tif p.Change == nil {\n+\t\treturn \"\", fmt.Errorf(\"%w: missing required field change\", domain.ErrInvalidRequest)\n+\t}\n+\tauthor, err := requireField(\"change.author\", p.Change.Author)\n+\tif err != nil {\n+\t\treturn \"\", err\n+\t}\n+\treturn domain.AuthorHandle(author), nil\n+}\n+\n+func parseDryRunArtifacts(p dryRunPayload) ([]domain.ArtifactID, error) {\n+\tif p.Change == nil {\n+\t\treturn nil, fmt.Errorf(\"%w: missing required field change\", domain.ErrInvalidRequest)\n+\t}\n+\treturn parseArtifacts(\"change.artifacts\", p.Change.Artifacts)\n+}\n"
+            "lines": 59,
+            "diff": "diff --git a/demo/gatekeeper/dry_run_wire.go b/demo/gatekeeper/dry_run_wire.go\nnew file mode 100644\nindex 0000000..1477bc9\n--- /dev/null\n+++ b/demo/gatekeeper/dry_run_wire.go\n@@ -0,0 +1,59 @@\n+package gatekeeper\n+\n+import (\n+\t\"fmt\"\n+\n+\t\"go.uber.org/fx\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+\t\"github.com/dustinheestand/godi/demo/wire\"\n+\t\"github.com/dustinheestand/godi/fxscope\"\n+\t\"github.com/dustinheestand/godi/scope\"\n+)\n+\n+func dryRunWireModule() fx.Option {\n+\treturn fx.Options(\n+\t\tfxscope.From(decodeDryRunPayload, scope.WithName(\"dryRunPayload\")),\n+\t\tfxscope.MapCase[AuthorScope, DryRunScope](parseDryRunAuthor, scope.WithName(\"dryRunAuthor\")),\n+\t\tfxscope.MapCase[GateScope, DryRunScope](parseDryRunEnv, scope.WithName(\"dryRunEnv\")),\n+\t\tfxscope.MapCase[GateScope, DryRunScope](parseDryRunArtifacts, scope.WithName(\"dryRunArtifacts\")),\n+\t)\n+}\n+\n+// dryRunPayload is the raw JSON wire schema for POST /v1/dry-run.\n+// It is unexported and confined strictly to DryRunScope's wire parsers.\n+type dryRunPayload struct {\n+\tChange      *dryRunChangePayload `json:\"change\"`\n+\tTargetTrack string               `json:\"target_track\"`\n+}\n+\n+type dryRunChangePayload struct {\n+\tAuthor    string   `json:\"author\"`\n+\tArtifacts []string `json:\"artifacts\"`\n+}\n+\n+func decodeDryRunPayload(s DryRunScope) (dryRunPayload, error) {\n+\treturn wire.DecodeJSONStrict[dryRunPayload](s.Req.Body)\n+}\n+\n+func parseDryRunAuthor(p dryRunPayload) (domain.AuthorHandle, error) {\n+\tif p.Change == nil {\n+\t\treturn \"\", fmt.Errorf(\"%w: missing required field change\", domain.ErrInvalidRequest)\n+\t}\n+\tauthor, err := requireField(\"change.author\", p.Change.Author)\n+\tif err != nil {\n+\t\treturn \"\", err\n+\t}\n+\treturn domain.AuthorHandle(author), nil\n+}\n+\n+func parseDryRunEnv(p dryRunPayload) (domain.Environment, error) {\n+\treturn domain.ParseEnvironment(p.TargetTrack)\n+}\n+\n+func parseDryRunArtifacts(p dryRunPayload) ([]domain.ArtifactID, error) {\n+\tif p.Change == nil {\n+\t\treturn nil, fmt.Errorf(\"%w: missing required field change\", domain.ErrInvalidRequest)\n+\t}\n+\treturn parseArtifacts(\"change.artifacts\", p.Change.Artifacts)\n+}\n"
           },
           {
             "path": "demo/gatekeeper/freshness_policy.go",
@@ -486,10 +486,10 @@ window.COMPARISON_DATA = {
             "isTest": false,
             "isIntegrationTest": false,
             "status": "added",
-            "added": 85,
+            "added": 87,
             "removed": 0,
-            "lines": 85,
-            "diff": "diff --git a/demo/gatekeeper/promote_wire.go b/demo/gatekeeper/promote_wire.go\nnew file mode 100644\nindex 0000000..bb5aa72\n--- /dev/null\n+++ b/demo/gatekeeper/promote_wire.go\n@@ -0,0 +1,85 @@\n+package gatekeeper\n+\n+import (\n+\t\"fmt\"\n+\n+\t\"go.uber.org/fx\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+\t\"github.com/dustinheestand/godi/demo/wire\"\n+\t\"github.com/dustinheestand/godi/fxscope\"\n+\t\"github.com/dustinheestand/godi/scope\"\n+)\n+\n+// PathParamTicketID is the URL path parameter name on\n+// POST /v1/releases/{ticket_id}/promote.\n+const PathParamTicketID = \"ticket_id\"\n+\n+func promoteWireModule() fx.Option {\n+\treturn fx.Options(\n+\t\tfxscope.From(func(s PromoteScope) (promotePayload, error) {\n+\t\t\treturn wire.DecodeJSONStrict[promotePayload](s.Req.Body)\n+\t\t}, scope.WithName(\"promotePayload\")),\n+\t\tfxscope.From(extractPromoteTicket, scope.WithName(\"promoteTicket\")),\n+\t\tfxscope.MapCase[AuthorScope, PromoteScope](parsePromoteAuthor, scope.WithName(\"promoteAuthor\")),\n+\t\tfxscope.MapCase[GateScope, PromoteScope](parsePromoteArtifacts, scope.WithName(\"promoteArtifacts\")),\n+\t\tfxscope.MapCase[GateScope, PromoteScope](parsePromoteExplicitEnv, scope.WithName(\"promoteEnv\")),\n+\t)\n+}\n+\n+// promotePayload is the raw JSON wire schema for\n+// POST /v1/releases/{ticket_id}/promote.\n+type promotePayload struct {\n+\tRelease     *promoteReleasePayload     `json:\"release\"`\n+\tDestination *promoteDestinationPayload `json:\"destination\"`\n+}\n+\n+type promoteReleasePayload struct {\n+\tInitiator string                `json:\"initiator\"`\n+\tBundle    *promoteBundlePayload `json:\"bundle\"`\n+}\n+\n+type promoteBundlePayload struct {\n+\tRefs []string `json:\"refs\"`\n+}\n+\n+type promoteDestinationPayload struct {\n+\tEnv string `json:\"env\"`\n+}\n+\n+func parsePromoteAuthor(p promotePayload) (domain.AuthorHandle, error) {\n+\tif p.Release == nil {\n+\t\treturn \"\", fmt.Errorf(\"%w: missing required field release\", domain.ErrInvalidRequest)\n+\t}\n+\tinitiator, err := requireField(\"release.initiator\", p.Release.Initiator)\n+\tif err != nil {\n+\t\treturn \"\", err\n+\t}\n+\treturn domain.AuthorHandle(initiator), nil\n+}\n+\n+func parsePromoteArtifacts(p promotePayload) ([]domain.ArtifactID, error) {\n+\tif p.Release == nil || p.Release.Bundle == nil {\n+\t\treturn nil, fmt.Errorf(\"%w: missing required field release.bundle\", domain.ErrInvalidRequest)\n+\t}\n+\treturn parseArtifacts(\"release.bundle.refs\", p.Release.Bundle.Refs)\n+}\n+\n+func parsePromoteExplicitEnv(p promotePayload) (domain.Environment, error) {\n+\tif p.Destination == nil {\n+\t\treturn \"\", fmt.Errorf(\"%w: missing required field destination\", domain.ErrInvalidRequest)\n+\t}\n+\treturn domain.ParseEnvironment(p.Destination.Env)\n+}\n+\n+func extractPromoteTicket(s PromoteScope) (domain.TicketID, error) {\n+\traw := \"\"\n+\tif s.Req.Path != nil {\n+\t\traw = s.Req.Path[PathParamTicketID]\n+\t}\n+\tticket, err := requireField(PathParamTicketID+\" path parameter\", raw)\n+\tif err != nil {\n+\t\treturn \"\", err\n+\t}\n+\treturn domain.TicketID(ticket), nil\n+}\n"
+            "lines": 87,
+            "diff": "diff --git a/demo/gatekeeper/promote_wire.go b/demo/gatekeeper/promote_wire.go\nnew file mode 100644\nindex 0000000..d187dae\n--- /dev/null\n+++ b/demo/gatekeeper/promote_wire.go\n@@ -0,0 +1,87 @@\n+package gatekeeper\n+\n+import (\n+\t\"fmt\"\n+\n+\t\"go.uber.org/fx\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+\t\"github.com/dustinheestand/godi/demo/wire\"\n+\t\"github.com/dustinheestand/godi/fxscope\"\n+\t\"github.com/dustinheestand/godi/scope\"\n+)\n+\n+// PathParamTicketID is the URL path parameter name on\n+// POST /v1/releases/{ticket_id}/promote.\n+const PathParamTicketID = \"ticket_id\"\n+\n+func promoteWireModule() fx.Option {\n+\treturn fx.Options(\n+\t\tfxscope.From(decodePromotePayload, scope.WithName(\"promotePayload\")),\n+\t\tfxscope.From(extractPromoteTicket, scope.WithName(\"promoteTicket\")),\n+\t\tfxscope.MapCase[AuthorScope, PromoteScope](parsePromoteAuthor, scope.WithName(\"promoteAuthor\")),\n+\t\tfxscope.MapCase[GateScope, PromoteScope](parsePromoteArtifacts, scope.WithName(\"promoteArtifacts\")),\n+\t\tfxscope.MapCase[GateScope, PromoteScope](parsePromoteExplicitEnv, scope.WithName(\"promoteEnv\")),\n+\t)\n+}\n+\n+// promotePayload is the raw JSON wire schema for\n+// POST /v1/releases/{ticket_id}/promote.\n+type promotePayload struct {\n+\tRelease     *promoteReleasePayload     `json:\"release\"`\n+\tDestination *promoteDestinationPayload `json:\"destination\"`\n+}\n+\n+type promoteReleasePayload struct {\n+\tInitiator string                `json:\"initiator\"`\n+\tBundle    *promoteBundlePayload `json:\"bundle\"`\n+}\n+\n+type promoteBundlePayload struct {\n+\tRefs []string `json:\"refs\"`\n+}\n+\n+type promoteDestinationPayload struct {\n+\tEnv string `json:\"env\"`\n+}\n+\n+func decodePromotePayload(s PromoteScope) (promotePayload, error) {\n+\treturn wire.DecodeJSONStrict[promotePayload](s.Req.Body)\n+}\n+\n+func parsePromoteAuthor(p promotePayload) (domain.AuthorHandle, error) {\n+\tif p.Release == nil {\n+\t\treturn \"\", fmt.Errorf(\"%w: missing required field release\", domain.ErrInvalidRequest)\n+\t}\n+\tinitiator, err := requireField(\"release.initiator\", p.Release.Initiator)\n+\tif err != nil {\n+\t\treturn \"\", err\n+\t}\n+\treturn domain.AuthorHandle(initiator), nil\n+}\n+\n+func parsePromoteArtifacts(p promotePayload) ([]domain.ArtifactID, error) {\n+\tif p.Release == nil || p.Release.Bundle == nil {\n+\t\treturn nil, fmt.Errorf(\"%w: missing required field release.bundle\", domain.ErrInvalidRequest)\n+\t}\n+\treturn parseArtifacts(\"release.bundle.refs\", p.Release.Bundle.Refs)\n+}\n+\n+func parsePromoteExplicitEnv(p promotePayload) (domain.Environment, error) {\n+\tif p.Destination == nil {\n+\t\treturn \"\", fmt.Errorf(\"%w: missing required field destination\", domain.ErrInvalidRequest)\n+\t}\n+\treturn domain.ParseEnvironment(p.Destination.Env)\n+}\n+\n+func extractPromoteTicket(s PromoteScope) (domain.TicketID, error) {\n+\traw := \"\"\n+\tif s.Req.Path != nil {\n+\t\traw = s.Req.Path[PathParamTicketID]\n+\t}\n+\tticket, err := requireField(PathParamTicketID+\" path parameter\", raw)\n+\tif err != nil {\n+\t\treturn \"\", err\n+\t}\n+\treturn domain.TicketID(ticket), nil\n+}\n"
           },
           {
             "path": "demo/gatekeeper/promotion_writer.go",
@@ -842,7 +842,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "65f9659",
+        "commitSHA": "6869cd4",
         "commitMessage": "Step 0 (conventional): Baseline Release Gatekeeper (DryRun + Promote)",
         "metrics": {
           "existingProdModified": 0,
@@ -949,7 +949,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "0 (policy) / 1 (policyfile)",
       "collabTestConv": "6 collabs + freeze.json harness",
       "godi": {
-        "commitSHA": "2afad75",
+        "commitSHA": "da00ff7",
         "commitMessage": "Step 1 (godi): Add freeze-window gate policy reading live freeze.json",
         "metrics": {
           "existingProdModified": 1,
@@ -966,7 +966,7 @@ window.COMPARISON_DATA = {
           "prodLinesRemoved": 0,
           "testLinesAdded": 430,
           "testLinesRemoved": 1,
-          "totalProdLines": 1409,
+          "totalProdLines": 1415,
           "totalTestLines": 3383,
           "coverage": "100.0%"
         },
@@ -1129,7 +1129,7 @@ window.COMPARISON_DATA = {
             "status": "untouched",
             "added": 0,
             "removed": 0,
-            "lines": 55
+            "lines": 59
           },
           {
             "path": "demo/gatekeeper/freshness_policy.go",
@@ -1184,7 +1184,7 @@ window.COMPARISON_DATA = {
             "status": "untouched",
             "added": 0,
             "removed": 0,
-            "lines": 85
+            "lines": 87
           },
           {
             "path": "demo/gatekeeper/promotion_writer.go",
@@ -1497,7 +1497,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "c1aced9",
+        "commitSHA": "9289e79",
         "commitMessage": "Step 1 (conventional): Add freeze-window gate policy reading live freeze.json",
         "metrics": {
           "existingProdModified": 2,
@@ -1603,7 +1603,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "0 collaborators (pure fx unit test)",
       "collabTestConv": "6 collabs + signed artifacts",
       "godi": {
-        "commitSHA": "1bd592c",
+        "commitSHA": "ff3e32c",
         "commitMessage": "Step 2 (godi): Extract AuthorRiskScore diamond and add author-risk policy",
         "metrics": {
           "existingProdModified": 2,
@@ -1620,7 +1620,7 @@ window.COMPARISON_DATA = {
           "prodLinesRemoved": 15,
           "testLinesAdded": 283,
           "testLinesRemoved": 17,
-          "totalProdLines": 1487,
+          "totalProdLines": 1493,
           "totalTestLines": 3649,
           "coverage": "100.0%"
         },
@@ -1796,7 +1796,7 @@ window.COMPARISON_DATA = {
             "status": "untouched",
             "added": 0,
             "removed": 0,
-            "lines": 55
+            "lines": 59
           },
           {
             "path": "demo/gatekeeper/freeze_policy.go",
@@ -1873,7 +1873,7 @@ window.COMPARISON_DATA = {
             "status": "untouched",
             "added": 0,
             "removed": 0,
-            "lines": 85
+            "lines": 87
           },
           {
             "path": "demo/gatekeeper/promotion_writer.go",
@@ -2197,7 +2197,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "1483a4c",
+        "commitSHA": "e9ecf24",
         "commitMessage": "Step 2 (conventional): Extract AuthorRiskScore diamond and add author-risk policy",
         "metrics": {
           "existingProdModified": 2,
@@ -2303,7 +2303,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "1 (directorytest only)",
       "collabTestConv": "6 collabs + new fake HTTP route",
       "godi": {
-        "commitSHA": "aacb803",
+        "commitSHA": "186e15f",
         "commitMessage": "Step 3 (godi): Make Promote destination.env optional with lazy ticket routing",
         "metrics": {
           "existingProdModified": 3,
@@ -2320,7 +2320,7 @@ window.COMPARISON_DATA = {
           "prodLinesRemoved": 5,
           "testLinesAdded": 288,
           "testLinesRemoved": 10,
-          "totalProdLines": 1545,
+          "totalProdLines": 1551,
           "totalTestLines": 3927,
           "coverage": "100.0%"
         },
@@ -2346,8 +2346,8 @@ window.COMPARISON_DATA = {
             "status": "modified",
             "added": 10,
             "removed": 5,
-            "lines": 90,
-            "diff": "diff --git a/demo/gatekeeper/promote_wire.go b/demo/gatekeeper/promote_wire.go\nindex bb5aa72..d963074 100644\n--- a/demo/gatekeeper/promote_wire.go\n+++ b/demo/gatekeeper/promote_wire.go\n@@ -1,85 +1,90 @@\n package gatekeeper\n \n import (\n \t\"fmt\"\n+\t\"strings\"\n \n \t\"go.uber.org/fx\"\n \n \t\"github.com/dustinheestand/godi/demo/domain\"\n \t\"github.com/dustinheestand/godi/demo/wire\"\n \t\"github.com/dustinheestand/godi/fxscope\"\n \t\"github.com/dustinheestand/godi/scope\"\n )\n \n // PathParamTicketID is the URL path parameter name on\n // POST /v1/releases/{ticket_id}/promote.\n const PathParamTicketID = \"ticket_id\"\n \n func promoteWireModule() fx.Option {\n \treturn fx.Options(\n \t\tfxscope.From(func(s PromoteScope) (promotePayload, error) {\n \t\t\treturn wire.DecodeJSONStrict[promotePayload](s.Req.Body)\n \t\t}, scope.WithName(\"promotePayload\")),\n \t\tfxscope.From(extractPromoteTicket, scope.WithName(\"promoteTicket\")),\n \t\tfxscope.MapCase[AuthorScope, PromoteScope](parsePromoteAuthor, scope.WithName(\"promoteAuthor\")),\n \t\tfxscope.MapCase[GateScope, PromoteScope](parsePromoteArtifacts, scope.WithName(\"promoteArtifacts\")),\n-\t\tfxscope.MapCase[GateScope, PromoteScope](parsePromoteExplicitEnv, scope.WithName(\"promoteEnv\")),\n+\t\tfxscope.Map[PromoteScope](parsePromoteRequestedEnv, scope.WithName(\"promoteRequestedEnv\")),\n \t)\n }\n \n // promotePayload is the raw JSON wire schema for\n // POST /v1/releases/{ticket_id}/promote.\n type promotePayload struct {\n \tRelease     *promoteReleasePayload     `json:\"release\"`\n \tDestination *promoteDestinationPayload `json:\"destination\"`\n }\n \n type promoteReleasePayload struct {\n \tInitiator string                `json:\"initiator\"`\n \tBundle    *promoteBundlePayload `json:\"bundle\"`\n }\n \n type promoteBundlePayload struct {\n \tRefs []string `json:\"refs\"`\n }\n \n type promoteDestinationPayload struct {\n \tEnv string `json:\"env\"`\n }\n \n func parsePromoteAuthor(p promotePayload) (domain.AuthorHandle, error) {\n \tif p.Release == nil {\n \t\treturn \"\", fmt.Errorf(\"%w: missing required field release\", domain.ErrInvalidRequest)\n \t}\n \tinitiator, err := requireField(\"release.initiator\", p.Release.Initiator)\n \tif err != nil {\n \t\treturn \"\", err\n \t}\n \treturn domain.AuthorHandle(initiator), nil\n }\n \n func parsePromoteArtifacts(p promotePayload) ([]domain.ArtifactID, error) {\n \tif p.Release == nil || p.Release.Bundle == nil {\n \t\treturn nil, fmt.Errorf(\"%w: missing required field release.bundle\", domain.ErrInvalidRequest)\n \t}\n \treturn parseArtifacts(\"release.bundle.refs\", p.Release.Bundle.Refs)\n }\n \n-func parsePromoteExplicitEnv(p promotePayload) (domain.Environment, error) {\n-\tif p.Destination == nil {\n-\t\treturn \"\", fmt.Errorf(\"%w: missing required field destination\", domain.ErrInvalidRequest)\n+func parsePromoteRequestedEnv(p promotePayload) (RequestedEnv, error) {\n+\tif p.Destination == nil || strings.TrimSpace(p.Destination.Env) == \"\" {\n+\t\treturn \"\", nil\n \t}\n-\treturn domain.ParseEnvironment(p.Destination.Env)\n+\tenv, err := domain.ParseEnvironment(p.Destination.Env)\n+\tif err != nil {\n+\t\treturn \"\", err\n+\t}\n+\treturn RequestedEnv(env), nil\n }\n \n func extractPromoteTicket(s PromoteScope) (domain.TicketID, error) {\n \traw := \"\"\n \tif s.Req.Path != nil {\n \t\traw = s.Req.Path[PathParamTicketID]\n \t}\n \tticket, err := requireField(PathParamTicketID+\" path parameter\", raw)\n \tif err != nil {\n \t\treturn \"\", err\n \t}\n \treturn domain.TicketID(ticket), nil\n }\n"
+            "lines": 92,
+            "diff": "diff --git a/demo/gatekeeper/promote_wire.go b/demo/gatekeeper/promote_wire.go\nindex d187dae..f47ff85 100644\n--- a/demo/gatekeeper/promote_wire.go\n+++ b/demo/gatekeeper/promote_wire.go\n@@ -1,87 +1,92 @@\n package gatekeeper\n \n import (\n \t\"fmt\"\n+\t\"strings\"\n \n \t\"go.uber.org/fx\"\n \n \t\"github.com/dustinheestand/godi/demo/domain\"\n \t\"github.com/dustinheestand/godi/demo/wire\"\n \t\"github.com/dustinheestand/godi/fxscope\"\n \t\"github.com/dustinheestand/godi/scope\"\n )\n \n // PathParamTicketID is the URL path parameter name on\n // POST /v1/releases/{ticket_id}/promote.\n const PathParamTicketID = \"ticket_id\"\n \n func promoteWireModule() fx.Option {\n \treturn fx.Options(\n \t\tfxscope.From(decodePromotePayload, scope.WithName(\"promotePayload\")),\n \t\tfxscope.From(extractPromoteTicket, scope.WithName(\"promoteTicket\")),\n \t\tfxscope.MapCase[AuthorScope, PromoteScope](parsePromoteAuthor, scope.WithName(\"promoteAuthor\")),\n \t\tfxscope.MapCase[GateScope, PromoteScope](parsePromoteArtifacts, scope.WithName(\"promoteArtifacts\")),\n-\t\tfxscope.MapCase[GateScope, PromoteScope](parsePromoteExplicitEnv, scope.WithName(\"promoteEnv\")),\n+\t\tfxscope.Map[PromoteScope](parsePromoteRequestedEnv, scope.WithName(\"promoteRequestedEnv\")),\n \t)\n }\n \n // promotePayload is the raw JSON wire schema for\n // POST /v1/releases/{ticket_id}/promote.\n type promotePayload struct {\n \tRelease     *promoteReleasePayload     `json:\"release\"`\n \tDestination *promoteDestinationPayload `json:\"destination\"`\n }\n \n type promoteReleasePayload struct {\n \tInitiator string                `json:\"initiator\"`\n \tBundle    *promoteBundlePayload `json:\"bundle\"`\n }\n \n type promoteBundlePayload struct {\n \tRefs []string `json:\"refs\"`\n }\n \n type promoteDestinationPayload struct {\n \tEnv string `json:\"env\"`\n }\n \n func decodePromotePayload(s PromoteScope) (promotePayload, error) {\n \treturn wire.DecodeJSONStrict[promotePayload](s.Req.Body)\n }\n \n func parsePromoteAuthor(p promotePayload) (domain.AuthorHandle, error) {\n \tif p.Release == nil {\n \t\treturn \"\", fmt.Errorf(\"%w: missing required field release\", domain.ErrInvalidRequest)\n \t}\n \tinitiator, err := requireField(\"release.initiator\", p.Release.Initiator)\n \tif err != nil {\n \t\treturn \"\", err\n \t}\n \treturn domain.AuthorHandle(initiator), nil\n }\n \n func parsePromoteArtifacts(p promotePayload) ([]domain.ArtifactID, error) {\n \tif p.Release == nil || p.Release.Bundle == nil {\n \t\treturn nil, fmt.Errorf(\"%w: missing required field release.bundle\", domain.ErrInvalidRequest)\n \t}\n \treturn parseArtifacts(\"release.bundle.refs\", p.Release.Bundle.Refs)\n }\n \n-func parsePromoteExplicitEnv(p promotePayload) (domain.Environment, error) {\n-\tif p.Destination == nil {\n-\t\treturn \"\", fmt.Errorf(\"%w: missing required field destination\", domain.ErrInvalidRequest)\n+func parsePromoteRequestedEnv(p promotePayload) (RequestedEnv, error) {\n+\tif p.Destination == nil || strings.TrimSpace(p.Destination.Env) == \"\" {\n+\t\treturn \"\", nil\n \t}\n-\treturn domain.ParseEnvironment(p.Destination.Env)\n+\tenv, err := domain.ParseEnvironment(p.Destination.Env)\n+\tif err != nil {\n+\t\treturn \"\", err\n+\t}\n+\treturn RequestedEnv(env), nil\n }\n \n func extractPromoteTicket(s PromoteScope) (domain.TicketID, error) {\n \traw := \"\"\n \tif s.Req.Path != nil {\n \t\traw = s.Req.Path[PathParamTicketID]\n \t}\n \tticket, err := requireField(PathParamTicketID+\" path parameter\", raw)\n \tif err != nil {\n \t\treturn \"\", err\n \t}\n \treturn domain.TicketID(ticket), nil\n }\n"
           },
           {
             "path": "demo/gatekeeper/scopes.go",
@@ -2506,7 +2506,7 @@ window.COMPARISON_DATA = {
             "status": "untouched",
             "added": 0,
             "removed": 0,
-            "lines": 55
+            "lines": 59
           },
           {
             "path": "demo/gatekeeper/freeze_policy.go",
@@ -2918,7 +2918,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "1af38cd",
+        "commitSHA": "039ea9b",
         "commitMessage": "Step 3 (conventional): Make Promote destination.env optional with lazy ticket routing",
         "metrics": {
           "existingProdModified": 2,
@@ -3024,7 +3024,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "2 direct fakes (gitrepo + directory)",
       "collabTestConv": "7 collabs + git init + /v1/users mux",
       "godi": {
-        "commitSHA": "e5c0037",
+        "commitSHA": "dbd14a5",
         "commitMessage": "Step 4 (godi): Add POST /webhooks/git-tag with parallel git + directory resolution",
         "metrics": {
           "existingProdModified": 3,
@@ -3037,11 +3037,11 @@ window.COMPARISON_DATA = {
           "totalProdFiles": 29,
           "totalTestFiles": 31,
           "totalUnitTestFiles": 28,
-          "prodLinesAdded": 215,
+          "prodLinesAdded": 219,
           "prodLinesRemoved": 5,
           "testLinesAdded": 649,
           "testLinesRemoved": 7,
-          "totalProdLines": 1755,
+          "totalProdLines": 1765,
           "totalTestLines": 4569,
           "coverage": "100.0%"
         },
@@ -3113,10 +3113,10 @@ window.COMPARISON_DATA = {
             "isTest": false,
             "isIntegrationTest": false,
             "status": "added",
-            "added": 80,
+            "added": 84,
             "removed": 0,
-            "lines": 80,
-            "diff": "diff --git a/demo/gatekeeper/commit_promote_wire.go b/demo/gatekeeper/commit_promote_wire.go\nnew file mode 100644\nindex 0000000..f4fdc08\n--- /dev/null\n+++ b/demo/gatekeeper/commit_promote_wire.go\n@@ -0,0 +1,80 @@\n+package gatekeeper\n+\n+import (\n+\t\"fmt\"\n+\t\"strings\"\n+\n+\t\"go.uber.org/fx\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+\t\"github.com/dustinheestand/godi/demo/wire\"\n+\t\"github.com/dustinheestand/godi/fxscope\"\n+\t\"github.com/dustinheestand/godi/scope\"\n+)\n+\n+// HeaderWebhookDelivery carries the audit/ticket correlation ID on\n+// POST /webhooks/git-tag.\n+const HeaderWebhookDelivery = \"X-Webhook-Delivery\"\n+\n+func commitPromoteWireModule() fx.Option {\n+\treturn fx.Options(\n+\t\tfxscope.From(func(s CommitPromoteScope) (commitWebhookPayload, error) {\n+\t\t\treturn wire.DecodeJSONPermissive[commitWebhookPayload](s.Req.Body)\n+\t\t}, scope.WithName(\"commitPromotePayload\")),\n+\t\tfxscope.From(extractWebhookTicket, scope.WithName(\"commitPromoteTicket\")),\n+\t\tfxscope.Map[CommitPromoteScope](parseWebhookSHA, scope.WithName(\"commitPromoteSHA\")),\n+\t\tfxscope.MapCase[GateScope, CommitPromoteScope](parseWebhookEnv, scope.WithName(\"commitPromoteEnv\")),\n+\t\tfxscope.MapCase[GateScope, CommitPromoteScope](func(p commitWebhookPayload) ([]domain.ArtifactID, error) {\n+\t\t\treturn parseArtifacts(\"artifacts\", p.Artifacts)\n+\t\t}, scope.WithName(\"commitPromoteArtifacts\")),\n+\t)\n+}\n+\n+// commitWebhookPayload is the subset of fields read from a third-party git-tag\n+// webhook JSON payload. Unknown fields (such as repository/sender/pusher) are\n+// ignored via DecodeJSONPermissive.\n+type commitWebhookPayload struct {\n+\tRef        string             `json:\"ref\"`\n+\tHeadCommit *commitWebhookHead `json:\"head_commit\"`\n+\tArtifacts  []string           `json:\"artifacts\"`\n+}\n+\n+type commitWebhookHead struct {\n+\tID string `json:\"id\"`\n+}\n+\n+func parseWebhookSHA(p commitWebhookPayload) (domain.CommitSHA, error) {\n+\tif p.HeadCommit == nil {\n+\t\treturn \"\", fmt.Errorf(\"%w: missing required field head_commit\", domain.ErrInvalidRequest)\n+\t}\n+\tsha, err := requireField(\"head_commit.id\", p.HeadCommit.ID)\n+\tif err != nil {\n+\t\treturn \"\", err\n+\t}\n+\treturn domain.CommitSHA(sha), nil\n+}\n+\n+func parseWebhookEnv(p commitWebhookPayload) (domain.Environment, error) {\n+\tref := strings.TrimSpace(p.Ref)\n+\trest, ok := strings.CutPrefix(ref, \"refs/tags/\")\n+\tif !ok {\n+\t\treturn \"\", fmt.Errorf(\"%w: webhook ref %q must start with refs/tags/\", domain.ErrInvalidRequest, p.Ref)\n+\t}\n+\tenvRaw, tag, ok := strings.Cut(rest, \"/\")\n+\tif !ok || strings.TrimSpace(tag) == \"\" {\n+\t\treturn \"\", fmt.Errorf(\"%w: webhook ref %q must match refs/tags/\u003cenv\u003e/\u003ctag\u003e\", domain.ErrInvalidRequest, p.Ref)\n+\t}\n+\treturn domain.ParseEnvironment(envRaw)\n+}\n+\n+func extractWebhookTicket(s CommitPromoteScope) (domain.TicketID, error) {\n+\traw := \"\"\n+\tif s.Req.Headers != nil {\n+\t\traw = s.Req.Headers.Get(HeaderWebhookDelivery)\n+\t}\n+\tticket, err := requireField(HeaderWebhookDelivery+\" header\", raw)\n+\tif err != nil {\n+\t\treturn \"\", err\n+\t}\n+\treturn domain.TicketID(ticket), nil\n+}\n"
+            "lines": 84,
+            "diff": "diff --git a/demo/gatekeeper/commit_promote_wire.go b/demo/gatekeeper/commit_promote_wire.go\nnew file mode 100644\nindex 0000000..2ec0162\n--- /dev/null\n+++ b/demo/gatekeeper/commit_promote_wire.go\n@@ -0,0 +1,84 @@\n+package gatekeeper\n+\n+import (\n+\t\"fmt\"\n+\t\"strings\"\n+\n+\t\"go.uber.org/fx\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+\t\"github.com/dustinheestand/godi/demo/wire\"\n+\t\"github.com/dustinheestand/godi/fxscope\"\n+\t\"github.com/dustinheestand/godi/scope\"\n+)\n+\n+// HeaderWebhookDelivery carries the audit/ticket correlation ID on\n+// POST /webhooks/git-tag.\n+const HeaderWebhookDelivery = \"X-Webhook-Delivery\"\n+\n+func commitPromoteWireModule() fx.Option {\n+\treturn fx.Options(\n+\t\tfxscope.From(decodeWebhookPayload, scope.WithName(\"commitPromotePayload\")),\n+\t\tfxscope.From(extractWebhookTicket, scope.WithName(\"commitPromoteTicket\")),\n+\t\tfxscope.Map[CommitPromoteScope](parseWebhookSHA, scope.WithName(\"commitPromoteSHA\")),\n+\t\tfxscope.MapCase[GateScope, CommitPromoteScope](parseWebhookEnv, scope.WithName(\"commitPromoteEnv\")),\n+\t\tfxscope.MapCase[GateScope, CommitPromoteScope](parseWebhookArtifacts, scope.WithName(\"commitPromoteArtifacts\")),\n+\t)\n+}\n+\n+// commitWebhookPayload is the subset of fields read from a third-party git-tag\n+// webhook JSON payload. Unknown fields (such as repository/sender/pusher) are\n+// ignored via DecodeJSONPermissive.\n+type commitWebhookPayload struct {\n+\tRef        string             `json:\"ref\"`\n+\tHeadCommit *commitWebhookHead `json:\"head_commit\"`\n+\tArtifacts  []string           `json:\"artifacts\"`\n+}\n+\n+type commitWebhookHead struct {\n+\tID string `json:\"id\"`\n+}\n+\n+func decodeWebhookPayload(s CommitPromoteScope) (commitWebhookPayload, error) {\n+\treturn wire.DecodeJSONPermissive[commitWebhookPayload](s.Req.Body)\n+}\n+\n+func parseWebhookSHA(p commitWebhookPayload) (domain.CommitSHA, error) {\n+\tif p.HeadCommit == nil {\n+\t\treturn \"\", fmt.Errorf(\"%w: missing required field head_commit\", domain.ErrInvalidRequest)\n+\t}\n+\tsha, err := requireField(\"head_commit.id\", p.HeadCommit.ID)\n+\tif err != nil {\n+\t\treturn \"\", err\n+\t}\n+\treturn domain.CommitSHA(sha), nil\n+}\n+\n+func parseWebhookEnv(p commitWebhookPayload) (domain.Environment, error) {\n+\tref := strings.TrimSpace(p.Ref)\n+\trest, ok := strings.CutPrefix(ref, \"refs/tags/\")\n+\tif !ok {\n+\t\treturn \"\", fmt.Errorf(\"%w: webhook ref %q must start with refs/tags/\", domain.ErrInvalidRequest, p.Ref)\n+\t}\n+\tenvRaw, tag, ok := strings.Cut(rest, \"/\")\n+\tif !ok || strings.TrimSpace(tag) == \"\" {\n+\t\treturn \"\", fmt.Errorf(\"%w: webhook ref %q must match refs/tags/\u003cenv\u003e/\u003ctag\u003e\", domain.ErrInvalidRequest, p.Ref)\n+\t}\n+\treturn domain.ParseEnvironment(envRaw)\n+}\n+\n+func parseWebhookArtifacts(p commitWebhookPayload) ([]domain.ArtifactID, error) {\n+\treturn parseArtifacts(\"artifacts\", p.Artifacts)\n+}\n+\n+func extractWebhookTicket(s CommitPromoteScope) (domain.TicketID, error) {\n+\traw := \"\"\n+\tif s.Req.Headers != nil {\n+\t\traw = s.Req.Headers.Get(HeaderWebhookDelivery)\n+\t}\n+\tticket, err := requireField(HeaderWebhookDelivery+\" header\", raw)\n+\tif err != nil {\n+\t\treturn \"\", err\n+\t}\n+\treturn domain.TicketID(ticket), nil\n+}\n"
           },
           {
             "path": "demo/gatekeeper/http_test.go",
@@ -3299,7 +3299,7 @@ window.COMPARISON_DATA = {
             "status": "untouched",
             "added": 0,
             "removed": 0,
-            "lines": 55
+            "lines": 59
           },
           {
             "path": "demo/gatekeeper/freeze_policy.go",
@@ -3376,7 +3376,7 @@ window.COMPARISON_DATA = {
             "status": "untouched",
             "added": 0,
             "removed": 0,
-            "lines": 90
+            "lines": 92
           },
           {
             "path": "demo/gatekeeper/promotion_writer.go",
@@ -3722,7 +3722,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "3c02c99",
+        "commitSHA": "46cc9c0",
         "commitMessage": "Step 4 (conventional): Add POST /webhooks/git-tag with parallel git + directory resolution",
         "metrics": {
           "existingProdModified": 2,
@@ -3825,7 +3825,7 @@ window.COMPARISON_DATA = {
       "label": "POST /webhooks/git-tag (git + directory ∥ artifacts)",
       "method": "POST",
       "path": "/webhooks/git-tag",
-      "requestBody": "{\"ref\":\"refs/tags/prod/v2.4.0\",\"head_commit\":{\"id\":\"ddd2d1f0507a2599dc7294fc750c10464dc7de4c\"},\"artifacts\":[\"api@v1\",\"worker@v1\",\"web@v1\"],\"repository\":\"acme/payments\"}",
+      "requestBody": "{\"ref\":\"refs/tags/prod/v2.4.0\",\"head_commit\":{\"id\":\"4636d64f7884c4544cca0b0a5f9283a516105402\"},\"artifacts\":[\"api@v1\",\"worker@v1\",\"web@v1\"],\"repository\":\"acme/payments\"}",
       "requestHeaders": {
         "X-Caller-Bot": "true",
         "X-Caller-Subject": "git-webhook",
@@ -4596,7 +4596,7 @@ window.COMPARISON_DATA = {
           "node": "dryRunAuthor",
           "computes": 1,
           "cacheHits": 2,
-          "coalesced": 0,
+          "coalesced": 1,
           "errors": 0
         },
         {
@@ -4604,7 +4604,7 @@ window.COMPARISON_DATA = {
           "node": "dryRunEnv",
           "computes": 1,
           "cacheHits": 12,
-          "coalesced": 1,
+          "coalesced": 0,
           "errors": 0
         },
         {
@@ -4680,8 +4680,40 @@ window.COMPARISON_DATA = {
       },
       "description": "Inbound wire validation fails on target_track='production' -\u003e 400 Bad Request. Boundary error propagates through source.Group with 0 outbound collaborator calls and 0 ledger writes.",
       "httpStatus": 400,
-      "responseBody": "{\n  \"error\": \"dry-run evaluate: producing gateDecision: evaluating freeze-window policy: invalid request: invalid environment \\\"production\\\" (want dev, staging, or prod)\"\n}\n",
+      "responseBody": "{\n  \"error\": \"dry-run evaluate: producing gateDecision: invalid request: invalid environment \\\"production\\\" (want dev, staging, or prod)\"\n}\n",
       "stats": [
+        {
+          "scope": "gatekeeper.ArtifactScope",
+          "node": "artifactAssessment",
+          "computes": 3,
+          "cacheHits": 0,
+          "coalesced": 0,
+          "errors": 3
+        },
+        {
+          "scope": "gatekeeper.ArtifactScope",
+          "node": "artifactRecord",
+          "computes": 1,
+          "cacheHits": 1,
+          "coalesced": 1,
+          "errors": 2
+        },
+        {
+          "scope": "gatekeeper.ArtifactScope",
+          "node": "plugin.freshness",
+          "computes": 2,
+          "cacheHits": 0,
+          "coalesced": 0,
+          "errors": 2
+        },
+        {
+          "scope": "gatekeeper.ArtifactScope",
+          "node": "plugin.no-wip-commits",
+          "computes": 1,
+          "cacheHits": 0,
+          "coalesced": 0,
+          "errors": 1
+        },
         {
           "scope": "gatekeeper.DryRunScope",
           "node": "artifactAssessments",
@@ -4726,24 +4758,24 @@ window.COMPARISON_DATA = {
           "scope": "gatekeeper.DryRunScope",
           "node": "dryRunAuthor",
           "computes": 1,
-          "cacheHits": 2,
-          "coalesced": 2,
+          "cacheHits": 1,
+          "coalesced": 0,
           "errors": 0
         },
         {
           "scope": "gatekeeper.DryRunScope",
           "node": "dryRunEnv",
           "computes": 1,
-          "cacheHits": 3,
-          "coalesced": 2,
-          "errors": 4
+          "cacheHits": 4,
+          "coalesced": 3,
+          "errors": 5
         },
         {
           "scope": "gatekeeper.DryRunScope",
           "node": "dryRunPayload",
           "computes": 1,
           "cacheHits": 2,
-          "coalesced": 2,
+          "coalesced": 1,
           "errors": 0
         },
         {
@@ -4752,7 +4784,7 @@ window.COMPARISON_DATA = {
           "computes": 1,
           "cacheHits": 0,
           "coalesced": 0,
-          "errors": 1
+          "errors": 0
         },
         {
           "scope": "gatekeeper.DryRunScope",
@@ -4795,7 +4827,7 @@ window.COMPARISON_DATA = {
         "directoryEmail": 0,
         "directoryTicket": 0,
         "gitCommit": 0,
-        "freezeFileRead": 0,
+        "freezeFileRead": 1,
         "ledgerCommit": 0
       }
     }

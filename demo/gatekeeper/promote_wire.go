@@ -18,9 +18,7 @@ const PathParamTicketID = "ticket_id"
 
 func promoteWireModule() fx.Option {
 	return fx.Options(
-		fxscope.From(func(s PromoteScope) (promotePayload, error) {
-			return wire.DecodeJSONStrict[promotePayload](s.Req.Body)
-		}, scope.WithName("promotePayload")),
+		fxscope.From(decodePromotePayload, scope.WithName("promotePayload")),
 		fxscope.From(extractPromoteTicket, scope.WithName("promoteTicket")),
 		fxscope.MapCase[AuthorScope, PromoteScope](parsePromoteAuthor, scope.WithName("promoteAuthor")),
 		fxscope.MapCase[GateScope, PromoteScope](parsePromoteArtifacts, scope.WithName("promoteArtifacts")),
@@ -46,6 +44,10 @@ type promoteBundlePayload struct {
 
 type promoteDestinationPayload struct {
 	Env string `json:"env"`
+}
+
+func decodePromotePayload(s PromoteScope) (promotePayload, error) {
+	return wire.DecodeJSONStrict[promotePayload](s.Req.Body)
 }
 
 func parsePromoteAuthor(p promotePayload) (domain.AuthorHandle, error) {

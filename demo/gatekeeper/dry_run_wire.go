@@ -13,13 +13,9 @@ import (
 
 func dryRunWireModule() fx.Option {
 	return fx.Options(
-		fxscope.From(func(s DryRunScope) (dryRunPayload, error) {
-			return wire.DecodeJSONStrict[dryRunPayload](s.Req.Body)
-		}, scope.WithName("dryRunPayload")),
+		fxscope.From(decodeDryRunPayload, scope.WithName("dryRunPayload")),
 		fxscope.MapCase[AuthorScope, DryRunScope](parseDryRunAuthor, scope.WithName("dryRunAuthor")),
-		fxscope.MapCase[GateScope, DryRunScope](func(p dryRunPayload) (domain.Environment, error) {
-			return domain.ParseEnvironment(p.TargetTrack)
-		}, scope.WithName("dryRunEnv")),
+		fxscope.MapCase[GateScope, DryRunScope](parseDryRunEnv, scope.WithName("dryRunEnv")),
 		fxscope.MapCase[GateScope, DryRunScope](parseDryRunArtifacts, scope.WithName("dryRunArtifacts")),
 	)
 }
@@ -36,6 +32,10 @@ type dryRunChangePayload struct {
 	Artifacts []string `json:"artifacts"`
 }
 
+func decodeDryRunPayload(s DryRunScope) (dryRunPayload, error) {
+	return wire.DecodeJSONStrict[dryRunPayload](s.Req.Body)
+}
+
 func parseDryRunAuthor(p dryRunPayload) (domain.AuthorHandle, error) {
 	if p.Change == nil {
 		return "", fmt.Errorf("%w: missing required field change", domain.ErrInvalidRequest)
@@ -45,6 +45,10 @@ func parseDryRunAuthor(p dryRunPayload) (domain.AuthorHandle, error) {
 		return "", err
 	}
 	return domain.AuthorHandle(author), nil
+}
+
+func parseDryRunEnv(p dryRunPayload) (domain.Environment, error) {
+	return domain.ParseEnvironment(p.TargetTrack)
 }
 
 func parseDryRunArtifacts(p dryRunPayload) ([]domain.ArtifactID, error) {

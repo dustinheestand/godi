@@ -18,15 +18,11 @@ const HeaderWebhookDelivery = "X-Webhook-Delivery"
 
 func commitPromoteWireModule() fx.Option {
 	return fx.Options(
-		fxscope.From(func(s CommitPromoteScope) (commitWebhookPayload, error) {
-			return wire.DecodeJSONPermissive[commitWebhookPayload](s.Req.Body)
-		}, scope.WithName("commitPromotePayload")),
+		fxscope.From(decodeWebhookPayload, scope.WithName("commitPromotePayload")),
 		fxscope.From(extractWebhookTicket, scope.WithName("commitPromoteTicket")),
 		fxscope.Map[CommitPromoteScope](parseWebhookSHA, scope.WithName("commitPromoteSHA")),
 		fxscope.MapCase[GateScope, CommitPromoteScope](parseWebhookEnv, scope.WithName("commitPromoteEnv")),
-		fxscope.MapCase[GateScope, CommitPromoteScope](func(p commitWebhookPayload) ([]domain.ArtifactID, error) {
-			return parseArtifacts("artifacts", p.Artifacts)
-		}, scope.WithName("commitPromoteArtifacts")),
+		fxscope.MapCase[GateScope, CommitPromoteScope](parseWebhookArtifacts, scope.WithName("commitPromoteArtifacts")),
 	)
 }
 
@@ -41,6 +37,10 @@ type commitWebhookPayload struct {
 
 type commitWebhookHead struct {
 	ID string `json:"id"`
+}
+
+func decodeWebhookPayload(s CommitPromoteScope) (commitWebhookPayload, error) {
+	return wire.DecodeJSONPermissive[commitWebhookPayload](s.Req.Body)
 }
 
 func parseWebhookSHA(p commitWebhookPayload) (domain.CommitSHA, error) {
@@ -65,6 +65,10 @@ func parseWebhookEnv(p commitWebhookPayload) (domain.Environment, error) {
 		return "", fmt.Errorf("%w: webhook ref %q must match refs/tags/<env>/<tag>", domain.ErrInvalidRequest, p.Ref)
 	}
 	return domain.ParseEnvironment(envRaw)
+}
+
+func parseWebhookArtifacts(p commitWebhookPayload) ([]domain.ArtifactID, error) {
+	return parseArtifacts("artifacts", p.Artifacts)
 }
 
 func extractWebhookTicket(s CommitPromoteScope) (domain.TicketID, error) {
