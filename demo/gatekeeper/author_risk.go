@@ -1,32 +1,15 @@
 package gatekeeper
 
 import (
-	"context"
-	"fmt"
-
 	"go.uber.org/fx"
 
-	"github.com/dustinheestand/godi/scope"
-	"github.com/dustinheestand/godi/source"
 	"github.com/dustinheestand/godi/demo/domain"
+	"github.com/dustinheestand/godi/fxscope"
+	"github.com/dustinheestand/godi/scope"
 )
 
 func provideAuthorRiskScore() fx.Option {
-	return fx.Provide(scope.Scoped(authorRiskScoreModule.produce, scope.WithName("authorRiskScore")))
-}
-
-type authorRiskScoreModule struct {
-	fx.In
-
-	Profile source.Source[AuthorScope, domain.AuthorProfile]
-}
-
-func (m authorRiskScoreModule) produce(ctx context.Context, s AuthorScope) (domain.AuthorRiskScore, error) {
-	p, err := m.Profile(ctx, s)
-	if err != nil {
-		return 0, fmt.Errorf("producing authorRiskScore: %w", err)
-	}
-	return computeAuthorRiskScore(p), nil
+	return fxscope.MapPure[AuthorScope](computeAuthorRiskScore, scope.WithName("authorRiskScore"))
 }
 
 func computeAuthorRiskScore(p domain.AuthorProfile) domain.AuthorRiskScore {

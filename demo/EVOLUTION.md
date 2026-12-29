@@ -157,7 +157,7 @@ Real services do not receive pre-validated bare Go structs over the wire—inbou
 ### What changed
 - **Removed all RPC request/response structs from `domain/types.go`** and added a dedicated [`wire/`](wire/http.go) package for immutable `InboundRequest` snapshots, strict/permissive JSON decoding, and JSON response DTOs.
 - **Added `auth.HTTPMiddleware`** in [`collab/auth/auth.go`](collab/auth/auth.go) to read `X-Caller-*` headers at the HTTP edge.
-- **Turned `AuthorScope` and `GateScope` into pure marker interfaces** ([`gatekeeper/scopes.go`](gatekeeper/scopes.go)) backed by `fxscope.DispatchOnly`, with memoized per-RPC JSON decode + validation modules ([`dry_run_inputs.go`](gatekeeper/dry_run_inputs.go), [`promote_inputs.go`](gatekeeper/promote_inputs.go), [`commit_promote_inputs.go`](gatekeeper/commit_promote_inputs.go)).
+- **Turned `AuthorScope` and `GateScope` into pure marker interfaces** ([`gatekeeper/scopes.go`](gatekeeper/scopes.go)) backed by `fxscope.DispatchOnly`, with memoized per-RPC JSON decode + validation modules ([`dry_run_wire.go`](gatekeeper/dry_run_wire.go), [`promote_wire.go`](gatekeeper/promote_wire.go), [`commit_promote_wire.go`](gatekeeper/commit_promote_wire.go)).
 - **Added [`gatekeeper/http.go`](gatekeeper/http.go)** mapping `domain.ErrInvalidRequest` (`400`), `auth.ErrUnauthenticated` (`401`), `registry.ErrNotFound` (`404`), `ledger.ErrAlreadyPromoted` (`409`), and `wire.ErrBodyTooLarge` (`413`) cleanly onto HTTP status codes.
 
 ### What did NOT change

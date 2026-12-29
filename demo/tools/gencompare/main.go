@@ -230,7 +230,7 @@ var stepDefinitions = []stepMeta{
 		ShortTitle:  "Step 0: Baseline",
 		Title:       "Step 0 — Baseline Release Gatekeeper (DryRun + Promote)",
 		Requirement: "Ship two HTTP+JSON endpoints (POST /v1/dry-run and POST /v1/releases/{ticket_id}/promote with required destination.env), Directory author lookup, Artifact/Vuln HTTP RPCs, real Ed25519 signature verification, 6 policies (author-trust + 5 artifact policies), and a durable JSONL promotion ledger.",
-		HonestTakeaway: "Conventional Go wins on code size at Step 0 (3 prod files / 647 LOC vs. 21 prod files / 1,423 LOC). If your service stops here, godi is YAGNI. What godi buys up front is 20 hermetic unit-test boundaries plus reusable outside-world behavioral fakes that power integration tests with zero bespoke HTTP servers or internal cutoffs.",
+		HonestTakeaway: "Conventional Go wins on code size at Step 0 (3 prod files / 642 LOC vs. 21 prod files / 1,297 LOC). If your service stops here, godi is YAGNI. What godi buys up front is 20 hermetic unit-test boundaries plus reusable outside-world behavioral fakes that power integration tests with zero bespoke HTTP servers or internal cutoffs.",
 		WinnerBadge: "Conventional Go is smaller",
 		WinnerSide:  "conventional",
 		CollabTestGodi: "direct collabs + data",
@@ -252,7 +252,7 @@ var stepDefinitions = []stepMeta{
 		ShortTitle:  "Step 1: Freeze Policy",
 		Title:       "Step 1 — Add cross-cutting freeze-window policy reading live freeze.json",
 		Requirement: "Read a live freeze.json file from disk once per request via *policyfile.Store (never cached across requests) and block prod releases during an active freeze unless the author has Maintainer trust AND the caller is in team \"oncall\".",
-		HonestTakeaway: "Yes, godi adds more prod LOC (+115 vs. +48) because freezeWindow and freezeWindowPolicy are explicit nodes. In exchange, 0 existing business files, 0/20 existing unit tests, and 0 existing integration tests are modified — setUpIntegration adds one policyfiletest.New(t) call and appends the new freeze integration test.",
+		HonestTakeaway: "Yes, godi adds more prod LOC (+112 vs. +45) because freezeWindow and freezeWindowPolicy are explicit nodes. In exchange, 0 existing business files, 0/20 existing unit tests, and 0 existing integration tests are modified — setUpIntegration adds one policyfiletest.Module(t) call and appends the new freeze integration test.",
 		WinnerBadge: "godi: 0 existing tests touched",
 		WinnerSide:  "godi",
 		CollabTestGodi: "0 (policy) / 1 (policyfile)",
@@ -274,7 +274,7 @@ var stepDefinitions = []stepMeta{
 		ShortTitle:  "Step 2: Risk Diamond",
 		Title:       "Step 2 — Extract AuthorRiskScore diamond & add author-risk gate policy",
 		Requirement: "Split numeric AuthorRiskScore (0–100) out of trust derivation and enforce a prod gate policy blocking score >= 50. Both author-trust and author-risk must share a single Directory.LookupAuthor RPC per request.",
-		HonestTakeaway: "godi writes more prod lines (+113 vs. +33), yet 21/22 existing unit tests, setUpIntegration, and 100% of existing integration tests stay untouched (only appending the new AuthorRiskDiamond test). Only author_trust_test.go changes, and it gets simpler.",
+		HonestTakeaway: "godi writes more prod lines (+93 vs. +33), yet 21/22 existing unit tests, setUpIntegration, and 100% of existing integration tests stay untouched (only appending the new AuthorRiskDiamond test). Only author_trust_test.go changes, and it gets simpler.",
 		WinnerBadge: "godi: 21/22 unit tests untouched",
 		WinnerSide:  "godi",
 		CollabTestGodi: "0 collaborators (pure fx unit test)",
@@ -302,9 +302,9 @@ var stepDefinitions = []stepMeta{
 		CollabTestGodi: "1 (directorytest only)",
 		CollabTestConv: "6 collabs + new fake HTTP route",
 		HighlightsGodi: []string{
-			"23/24 existing unit tests untouched (only promote_inputs_test.go updates for optional destination.env).",
+			"23/24 existing unit tests untouched (only promote_wire_test.go updates for optional destination.env).",
 			"promote_env_test.go wires ONLY directorytest + 2 fakesources — tests explicit skip, lazy lookup, 404, and backend errors cleanly.",
-			"dry_run_inputs.go, dry_run_handler.go, gate_decision.go, and all 7 policies have 0 lines changed.",
+			"dry_run_wire.go, dry_run_handler.go, gate_decision.go, and all 7 policies have 0 lines changed.",
 		},
 		HighlightsConv: []string{
 			"Must change evaluateInput.env into a resolveEnv closure, edit handleDryRun (whose spec did not change!), and edit evaluateGate.",
@@ -1000,7 +1000,7 @@ func categorizeFile(name string, isTest bool) string {
 		return "wiring"
 	case strings.Contains(name, "policy") || name == "policies.go":
 		return "policy"
-	case strings.Contains(name, "inputs") || strings.Contains(name, "handler") || name == "handlers.go":
+	case strings.Contains(name, "_wire") || strings.Contains(name, "handler") || name == "handlers.go":
 		return "boundary"
 	case name == "service.go":
 		return "orchestrator"

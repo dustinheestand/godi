@@ -1,32 +1,15 @@
 package gatekeeper
 
 import (
-	"context"
-	"fmt"
-
 	"go.uber.org/fx"
 
-	"github.com/dustinheestand/godi/scope"
-	"github.com/dustinheestand/godi/source"
 	"github.com/dustinheestand/godi/demo/domain"
+	"github.com/dustinheestand/godi/fxscope"
+	"github.com/dustinheestand/godi/scope"
 )
 
 func provideAuthorTrust() fx.Option {
-	return fx.Provide(scope.Scoped(authorTrustModule.produce, scope.WithName("authorTrust")))
-}
-
-type authorTrustModule struct {
-	fx.In
-
-	Risk source.Source[AuthorScope, domain.AuthorRiskScore]
-}
-
-func (m authorTrustModule) produce(ctx context.Context, s AuthorScope) (domain.TrustLevel, error) {
-	risk, err := m.Risk(ctx, s)
-	if err != nil {
-		return domain.TrustUntrusted, fmt.Errorf("producing authorTrust: %w", err)
-	}
-	return deriveTrustLevel(risk), nil
+	return fxscope.MapPure[AuthorScope](deriveTrustLevel, scope.WithName("authorTrust"))
 }
 
 func deriveTrustLevel(risk domain.AuthorRiskScore) domain.TrustLevel {

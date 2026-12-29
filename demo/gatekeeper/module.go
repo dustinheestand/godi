@@ -90,9 +90,9 @@ func DefaultPolicyPlugins() fx.Option {
 func ServiceModule() fx.Option {
 	return fx.Options(
 		boundaryInputsModule(),
-		dryRunBoundaryModule(),
-		promoteBoundaryModule(),
-		commitPromoteBoundaryModule(),
+		dryRunWireModule(),
+		promoteWireModule(),
+		commitPromoteWireModule(),
 		provideAuthorProfile(),
 		provideAuthorRiskScore(),
 		provideAuthorTrust(),

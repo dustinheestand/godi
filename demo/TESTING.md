@@ -94,7 +94,7 @@ Instead, each module file owns its own `provide<Name>() fx.Option` (composed by 
 
 ## 5. Treat scopes as opaque tokens (`scopeToken`)
 
-Only per-RPC boundary input modules (`dry_run_inputs.go`, `promote_inputs.go`, `commit_promote_inputs.go`) read raw wire data off `wire.InboundRequest`; every downstream module—and even the RPC handlers' write paths—reads strictly through injected `source.Source` functions. Both the compiler and unit tests enforce this structurally:
+Only per-RPC wire modules (`dry_run_wire.go`, `promote_wire.go`, `commit_promote_wire.go`) read raw wire data off `wire.InboundRequest`; every downstream module—and even the RPC handlers' write paths—reads strictly through injected `source.Source` functions. Both the compiler and unit tests enforce this structurally:
 
 - `AuthorScope` and `GateScope` are **pure marker interfaces** (`ThisIsAScope`, `IsAuthorScope`, `IsGateScope`) with zero data getters, making it compile-time impossible for downstream modules to bypass `source.Source` and read wire fields directly.
 - Name the scope variable `scopeToken` and leave all its fields zero-valued unless the module under test traverses `s.Parent`:

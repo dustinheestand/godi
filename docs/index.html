@@ -211,7 +211,7 @@
             <i class="dot dot-conv"></i> When Conventional Go Wins (godi IS YAGNI)
           </h3>
           <ul class="verdict-list">
-            <li><strong>Less production code at every step:</strong> Conventional Go is genuinely more compact (~853 prod LOC vs. ~1,952 prod LOC at Step 4) because it skips per-node module structs and <code class="mono">fx</code> wiring.</li>
+            <li><strong>Less production code at every step:</strong> Conventional Go is genuinely more compact (~853 prod LOC vs. ~1,755 prod LOC at Step 4) because it skips per-node module structs and <code class="mono">fx</code> wiring.</li>
             <li><strong>Simple CRUD or 1&ndash;2 stable endpoints:</strong> As Step 0 proves, a clean Go <code class="mono">Service</code> struct fits in 3 files (~642 LOC) and reads top-to-bottom in five minutes.</li>
             <li><strong>Integration tests are cheap enough on their own:</strong> When standing up all collaborators in tests is trivial and you don&rsquo;t mind editing the central test harness on each feature, you don&rsquo;t need per-node graph boundaries.</li>
             <li><strong>Zero appetite for DI container conventions:</strong> <code class="mono">godi</code> pairs with Uber <code class="mono">fx</code>; teams that dislike DI containers pay a real learning cost.</li>
@@ -248,7 +248,7 @@
               <tr>
                 <td><strong>Production LOC &amp; Baseline Simplicity</strong></td>
                 <td><span class="matrix-tag tag-win-conv">Winner</span> 3 prod files (853 LOC at Step 4), plain structs, less code written per addition.</td>
-                <td>29 prod files (1,952 LOC at Step 4); explicit per-node modules and <code class="mono">fx</code> wiring cost more lines up front and per feature.</td>
+                <td>29 prod files (1,755 LOC at Step 4); explicit per-node modules and <code class="mono">fx</code> wiring cost more lines up front and per feature.</td>
               </tr>
               <tr>
                 <td><strong>Behavior Preservation (Untouched Unit Tests)</strong></td>

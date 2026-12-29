@@ -1,0 +1,55 @@
+package gatekeeper
+
+import (
+	"fmt"
+
+	"go.uber.org/fx"
+
+	"github.com/dustinheestand/godi/demo/domain"
+	"github.com/dustinheestand/godi/demo/wire"
+	"github.com/dustinheestand/godi/fxscope"
+	"github.com/dustinheestand/godi/scope"
+)
+
+func dryRunWireModule() fx.Option {
+	return fx.Options(
+		fxscope.From(func(s DryRunScope) (dryRunPayload, error) {
+			return wire.DecodeJSONStrict[dryRunPayload](s.Req.Body)
+		}, scope.WithName("dryRunPayload")),
+		fxscope.MapCase[AuthorScope, DryRunScope](parseDryRunAuthor, scope.WithName("dryRunAuthor")),
+		fxscope.MapCase[GateScope, DryRunScope](func(p dryRunPayload) (domain.Environment, error) {
+			return domain.ParseEnvironment(p.TargetTrack)
+		}, scope.WithName("dryRunEnv")),
+		fxscope.MapCase[GateScope, DryRunScope](parseDryRunArtifacts, scope.WithName("dryRunArtifacts")),
+	)
+}
+
+// dryRunPayload is the raw JSON wire schema for POST /v1/dry-run.
+// It is unexported and confined strictly to DryRunScope's wire parsers.
+type dryRunPayload struct {
+	Change      *dryRunChangePayload `json:"change"`
+	TargetTrack string               `json:"target_track"`
+}
+
+type dryRunChangePayload struct {
+	Author    string   `json:"author"`
+	Artifacts []string `json:"artifacts"`
+}
+
+func parseDryRunAuthor(p dryRunPayload) (domain.AuthorHandle, error) {
+	if p.Change == nil {
+		return "", fmt.Errorf("%w: missing required field change", domain.ErrInvalidRequest)
+	}
+	author, err := requireField("change.author", p.Change.Author)
+	if err != nil {
+		return "", err
+	}
+	return domain.AuthorHandle(author), nil
+}
+
+func parseDryRunArtifacts(p dryRunPayload) ([]domain.ArtifactID, error) {
+	if p.Change == nil {
+		return nil, fmt.Errorf("%w: missing required field change", domain.ErrInvalidRequest)
+	}
+	return parseArtifacts("change.artifacts", p.Change.Artifacts)
+}
