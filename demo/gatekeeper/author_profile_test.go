@@ -12,41 +12,36 @@ import (
 	"github.com/dustinheestand/godi/demo/collab/directory"
 	"github.com/dustinheestand/godi/demo/collab/directory/directorytest"
 	"github.com/dustinheestand/godi/demo/domain"
-	"github.com/dustinheestand/godi/fakesource"
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
 )
 
 type authorProfileController struct {
-	author    domain.AuthorHandle
-	authorErr error
 	directory *directorytest.Controller
 }
 
-func setUpAuthorProfile(t *testing.T, scopeToken AuthorScope) (
-	source.Source[AuthorScope, domain.AuthorProfile],
+func setUpAuthorProfile(t *testing.T) (
+	source.Source[AuthorEntityScope, domain.AuthorProfile],
 	*authorProfileController,
 ) {
 	t.Helper()
 	dirMod, dirCtrl := directorytest.Module(t)
 	ctrl := &authorProfileController{directory: dirCtrl}
-	sut := buildWithFx[source.Source[AuthorScope, domain.AuthorProfile]](t,
+	sut := buildWithFx[source.Source[AuthorEntityScope, domain.AuthorProfile]](t,
 		provideAuthorProfile(),
 		dirMod,
-		fx.Supply(&http.Client{}, fakesource.Producing(t, scopeToken, &ctrl.author, &ctrl.authorErr)),
+		fx.Supply(&http.Client{}),
 	)
 	return sut, ctrl
 }
 
 func TestAuthorProfileSource_looksUpSeededProfile(t *testing.T) {
-	scopeToken := opaqueAuthorScope{}
-	sut, ctrl := setUpAuthorProfile(t, scopeToken)
+	sut, ctrl := setUpAuthorProfile(t)
 	want := domain.AuthorProfile{Handle: "alice", TenureDays: 420, SecurityTrained: true, RecentIncidents: 0}
-	ctrl.author = "alice"
 	ctrl.directory.SeedAuthor(want)
 
-	ctx := scope.Enter(t.Context(), scopeToken)
-	got, err := sut(ctx, scopeToken)
+	ctx := scope.EnterKeyed[AuthorEntityScope](t.Context())
+	got, err := sut(ctx, AuthorEntityScope{Handle: "alice"})
 	if err != nil {
 		t.Fatalf("sut: %v", err)
 	}
@@ -56,40 +51,20 @@ func TestAuthorProfileSource_looksUpSeededProfile(t *testing.T) {
 }
 
 func TestAuthorProfileSource_notFoundWhenAuthorAbsent(t *testing.T) {
-	scopeToken := opaqueAuthorScope{}
-	sut, ctrl := setUpAuthorProfile(t, scopeToken)
-	ctrl.author = "ghost"
+	sut, _ := setUpAuthorProfile(t)
 
-	ctx := scope.Enter(t.Context(), scopeToken)
-	if _, err := sut(ctx, scopeToken); !errors.Is(err, directory.ErrNotFound) {
+	ctx := scope.EnterKeyed[AuthorEntityScope](t.Context())
+	if _, err := sut(ctx, AuthorEntityScope{Handle: "ghost"}); !errors.Is(err, directory.ErrNotFound) {
 		t.Fatalf("got err %v, want directory.ErrNotFound", err)
 	}
 }
 
-func TestAuthorProfileSource_propagatesAuthorSourceErrorWithoutCallingDirectory(t *testing.T) {
-	scopeToken := opaqueAuthorScope{}
-	sut, ctrl := setUpAuthorProfile(t, scopeToken)
-	boom := errors.New("author source failed")
-	ctrl.author = "alice"
-	ctrl.authorErr = boom
-
-	ctx := scope.Enter(t.Context(), scopeToken)
-	if _, err := sut(ctx, scopeToken); !errors.Is(err, boom) {
-		t.Fatalf("got err %v, want %v", err, boom)
-	}
-	if ctrl.directory.AuthorLookupCount("alice") != 0 {
-		t.Fatalf("expected 0 directory calls on upstream error, got %d", ctrl.directory.AuthorLookupCount("alice"))
-	}
-}
-
 func TestAuthorProfileSource_propagatesDirectoryBackendError(t *testing.T) {
-	scopeToken := opaqueAuthorScope{}
-	sut, ctrl := setUpAuthorProfile(t, scopeToken)
-	ctrl.author = "alice"
+	sut, ctrl := setUpAuthorProfile(t)
 	ctrl.directory.FailAuthorLookups(http.StatusServiceUnavailable)
 
-	ctx := scope.Enter(t.Context(), scopeToken)
-	if _, err := sut(ctx, scopeToken); err == nil || !strings.Contains(err.Error(), "HTTP 503") {
+	ctx := scope.EnterKeyed[AuthorEntityScope](t.Context())
+	if _, err := sut(ctx, AuthorEntityScope{Handle: "alice"}); err == nil || !strings.Contains(err.Error(), "HTTP 503") {
 		t.Fatalf("got err %v, want HTTP 503 error", err)
 	}
 }

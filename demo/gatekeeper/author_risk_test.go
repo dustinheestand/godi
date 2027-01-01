@@ -16,23 +16,35 @@ import (
 type authorRiskController struct {
 	profile    domain.AuthorProfile
 	profileErr error
+	author     domain.AuthorHandle
+	authorErr  error
 }
 
-func setUpAuthorRisk(t *testing.T, scopeToken AuthorScope) (
+func setUpAuthorRisk(t *testing.T, entityScope AuthorEntityScope, authorToken AuthorScope) (
+	source.Source[AuthorEntityScope, domain.AuthorRiskScore],
 	source.Source[AuthorScope, domain.AuthorRiskScore],
 	*authorRiskController,
 ) {
 	t.Helper()
 	ctrl := &authorRiskController{}
-	sut := buildWithFx[source.Source[AuthorScope, domain.AuthorRiskScore]](t,
+	type out struct {
+		fx.In
+		Entity    source.Source[AuthorEntityScope, domain.AuthorRiskScore]
+		Initiator source.Source[AuthorScope, domain.AuthorRiskScore]
+	}
+	built := buildWithFx[out](t,
 		provideAuthorRiskScore(),
-		fx.Supply(fakesource.Producing(t, scopeToken, &ctrl.profile, &ctrl.profileErr)),
+		fx.Supply(
+			fakesource.Producing(t, entityScope, &ctrl.profile, &ctrl.profileErr),
+			fakesource.Producing(t, authorToken, &ctrl.author, &ctrl.authorErr),
+		),
 	)
-	return sut, ctrl
+	return built.Entity, built.Initiator, ctrl
 }
 
 func TestAuthorRiskScoreSource_computesRiskScore(t *testing.T) {
-	scopeToken := opaqueAuthorScope{}
+	entityScope := AuthorEntityScope{Handle: "alice"}
+	authorToken := opaqueAuthorScope{}
 	cases := []struct {
 		name    string
 		profile domain.AuthorProfile
@@ -51,13 +63,13 @@ func TestAuthorRiskScoreSource_computesRiskScore(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sut, ctrl := setUpAuthorRisk(t, scopeToken)
+			entitySut, _, ctrl := setUpAuthorRisk(t, entityScope, authorToken)
 			ctrl.profile = tc.profile
 
-			ctx := scope.Enter(t.Context(), scopeToken)
-			got, err := sut(ctx, scopeToken)
+			ctx := scope.EnterKeyed[AuthorEntityScope](t.Context())
+			got, err := entitySut(ctx, entityScope)
 			if err != nil {
-				t.Fatalf("sut: %v", err)
+				t.Fatalf("entitySut: %v", err)
 			}
 			if diff := cmp.Diff(tc.want, got); diff != "" {
 				t.Fatalf("AuthorRiskScore mismatch (-want +got):\n%s", diff)
@@ -67,13 +79,46 @@ func TestAuthorRiskScoreSource_computesRiskScore(t *testing.T) {
 }
 
 func TestAuthorRiskScoreSource_propagatesUpstreamProfileError(t *testing.T) {
-	scopeToken := opaqueAuthorScope{}
-	sut, ctrl := setUpAuthorRisk(t, scopeToken)
+	entityScope := AuthorEntityScope{Handle: "alice"}
+	authorToken := opaqueAuthorScope{}
+	entitySut, _, ctrl := setUpAuthorRisk(t, entityScope, authorToken)
 	boom := errors.New("profile failed")
 	ctrl.profileErr = boom
 
-	ctx := scope.Enter(t.Context(), scopeToken)
-	if _, err := sut(ctx, scopeToken); !errors.Is(err, boom) {
+	ctx := scope.EnterKeyed[AuthorEntityScope](t.Context())
+	if _, err := entitySut(ctx, entityScope); !errors.Is(err, boom) {
+		t.Fatalf("got err %v, want %v", err, boom)
+	}
+}
+
+func TestInitiatorRiskScoreSource_bridgesAuthorScopeToAuthorEntityScope(t *testing.T) {
+	entityScope := AuthorEntityScope{Handle: "alice"}
+	authorToken := opaqueAuthorScope{}
+	_, initSut, ctrl := setUpAuthorRisk(t, entityScope, authorToken)
+	ctrl.author = "alice"
+	ctrl.profile = domain.AuthorProfile{Handle: "alice", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1}
+
+	ctx := scope.EnterKeyed[AuthorEntityScope](t.Context())
+	ctx = scope.Enter(ctx, authorToken)
+	got, err := initSut(ctx, authorToken)
+	if err != nil {
+		t.Fatalf("initSut: %v", err)
+	}
+	if got != 75 {
+		t.Fatalf("got %d, want 75", got)
+	}
+}
+
+func TestInitiatorRiskScoreSource_propagatesAuthorHandleError(t *testing.T) {
+	entityScope := AuthorEntityScope{Handle: "alice"}
+	authorToken := opaqueAuthorScope{}
+	_, initSut, ctrl := setUpAuthorRisk(t, entityScope, authorToken)
+	boom := errors.New("author handle failed")
+	ctrl.authorErr = boom
+
+	ctx := scope.EnterKeyed[AuthorEntityScope](t.Context())
+	ctx = scope.Enter(ctx, authorToken)
+	if _, err := initSut(ctx, authorToken); !errors.Is(err, boom) {
 		t.Fatalf("got err %v, want %v", err, boom)
 	}
 }

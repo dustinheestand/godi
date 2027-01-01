@@ -835,4 +835,187 @@ func Run(t *testing.T, newHandler Factory) {
 				h.dir.AuthorLookupCount("alice"), h.pf.ReadCount(), h.art.ArtifactLookupCount("worker@v1"))
 		}
 	})
+
+	t.Run("ArtifactBuilderRisk_enforcesBuilderThresholdAnd404AcrossAllEndpoints", func(t *testing.T) {
+		h := newHarness(t, newHandler, wire.DefaultMaxBodyBytes)
+		sha := h.git.SeedCommit("alice@example.com")
+		h.dir.SeedEmail("alice@example.com", "alice")
+		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})                     // risk 0
+		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "carol", TenureDays: 500, SecurityTrained: true, RecentIncidents: 1}) // risk 45
+		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "dave", TenureDays: 30, SecurityTrained: false, RecentIncidents: 0})  // risk 50
+		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "bob", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1})  // risk 75
+		h.dir.SeedTicketRoute("REL-PROD", domain.EnvProd)
+
+		seedBuilt := func(id domain.ArtifactID, builder domain.AuthorHandle) {
+			d := "sha256:" + string(id)
+			h.art.SeedArtifact(domain.ArtifactRecord{
+				ID:        id,
+				Digest:    d,
+				CommitSHA: sha,
+				BuiltBy:   builder,
+				KeyID:     "releng-2026",
+				Signature: h.ks.Sign("releng-2026", d),
+				CreatedAt: h.now.Add(-1 * time.Hour),
+			})
+			h.art.SeedVulnReport(d, domain.VulnReport{ArtifactID: id})
+		}
+		seedBuilt("safe@v1", "carol")
+		seedBuilt("limit@v1", "dave")
+		seedBuilt("risky1@v1", "bob")
+		seedBuilt("risky2@v1", "bob")
+		seedBuilt("ghost@v1", "unknown-builder")
+
+		headers := map[string]string{
+			auth.HeaderCallerSubject: "sre-alice",
+			auth.HeaderCallerTeam:    "oncall",
+		}
+
+		// Dry-run: risk 45 allowed in prod; risk 50 and 75 blocked in prod with deduplicated bob lookup.
+		okDry := h.post(t, "/v1/dry-run", `{"change":{"author":"alice","artifacts":["safe@v1"]},"target_track":"prod"}`, headers)
+		if okDry.Code != http.StatusOK {
+			t.Fatalf("safe dry-run status = %d, body = %s", okDry.Code, okDry.Body.String())
+		}
+		var okDryGot wire.DryRunResponse
+		if err := json.Unmarshal(okDry.Body.Bytes(), &okDryGot); err != nil {
+			t.Fatalf("unmarshal safe dry-run: %v", err)
+		}
+		if !okDryGot.Decision.Allowed {
+			t.Fatalf("expected risk-45 builder allowed in prod, blockers=%v", okDryGot.Decision.BlockingReasons)
+		}
+
+		blkDry := h.post(t, "/v1/dry-run",
+			`{"change":{"author":"alice","artifacts":["safe@v1","limit@v1","risky1@v1","risky2@v1"]},"target_track":"prod"}`,
+			headers,
+		)
+		if blkDry.Code != http.StatusOK {
+			t.Fatalf("blocked dry-run status = %d, body = %s", blkDry.Code, blkDry.Body.String())
+		}
+		var blkDryGot wire.DryRunResponse
+		if err := json.Unmarshal(blkDry.Body.Bytes(), &blkDryGot); err != nil {
+			t.Fatalf("unmarshal blocked dry-run: %v", err)
+		}
+		wantDryBlockers := []string{
+			`limit@v1 [artifact-builder-risk]: artifact builder "dave" risk score 50 meets or exceeds prod limit 50`,
+			`risky1@v1 [artifact-builder-risk]: artifact builder "bob" risk score 75 meets or exceeds prod limit 50`,
+			`risky2@v1 [artifact-builder-risk]: artifact builder "bob" risk score 75 meets or exceeds prod limit 50`,
+		}
+		if blkDryGot.Decision.Allowed {
+			t.Fatal("expected high-risk builders to block prod dry-run")
+		}
+		if diff := cmp.Diff(wantDryBlockers, blkDryGot.Decision.BlockingReasons); diff != "" {
+			t.Fatalf("dry-run BlockingReasons mismatch (-want +got):\n%s", diff)
+		}
+		if h.dir.AuthorLookupCount("bob") != 1 {
+			t.Fatalf("expected 1 deduplicated bob lookup across 2 artifacts, got %d", h.dir.AuthorLookupCount("bob"))
+		}
+
+		// Promote: blocks prod (routed via ticket) without ledger write; allows staging.
+		promBlk := h.post(t, "/v1/releases/REL-PROD/promote",
+			`{"release":{"initiator":"alice","bundle":{"refs":["limit@v1"]}}}`, headers)
+		if promBlk.Code != http.StatusOK {
+			t.Fatalf("blocked promote status = %d, body = %s", promBlk.Code, promBlk.Body.String())
+		}
+		var promBlkGot wire.PromoteResponse
+		if err := json.Unmarshal(promBlk.Body.Bytes(), &promBlkGot); err != nil {
+			t.Fatalf("unmarshal blocked promote: %v", err)
+		}
+		if promBlkGot.Decision.Allowed || promBlkGot.Receipt != nil || promBlkGot.Audit != nil || h.led.CommitCount() != 0 {
+			t.Fatalf("expected blocked promote with 0 commits: %+v (commits=%d)", promBlkGot, h.led.CommitCount())
+		}
+
+		promStg := h.post(t, "/v1/releases/REL-STG/promote",
+			`{"release":{"initiator":"alice","bundle":{"refs":["risky1@v1"]}},"destination":{"env":"staging"}}`, headers)
+		if promStg.Code != http.StatusOK || h.led.CommitCount() != 1 {
+			t.Fatalf("staging promote status=%d commits=%d body=%s", promStg.Code, h.led.CommitCount(), promStg.Body.String())
+		}
+
+		// Git-tag webhook: blocks prod for high-risk builder without writing to ledger.
+		whHeaders := map[string]string{
+			auth.HeaderCallerSubject: "git-webhook",
+			auth.HeaderCallerTeam:    "ci",
+			"X-Webhook-Delivery":     "CI-500",
+		}
+		whBlk := h.post(t, "/webhooks/git-tag",
+			`{"ref":"refs/tags/prod/v1.0.0","head_commit":{"id":"`+string(sha)+`"},"artifacts":["risky1@v1"]}`, whHeaders)
+		if whBlk.Code != http.StatusOK {
+			t.Fatalf("blocked webhook status = %d, body = %s", whBlk.Code, whBlk.Body.String())
+		}
+		var whBlkGot wire.PromoteResponse
+		if err := json.Unmarshal(whBlk.Body.Bytes(), &whBlkGot); err != nil {
+			t.Fatalf("unmarshal blocked webhook: %v", err)
+		}
+		if whBlkGot.Decision.Allowed || whBlkGot.Receipt != nil || h.led.CommitCount() != 1 {
+			t.Fatalf("expected blocked webhook with no extra commit: %+v (commits=%d)", whBlkGot, h.led.CommitCount())
+		}
+
+		// Batch-check: allows dev & staging, blocks prod, deduplicates builder lookup across deployments.
+		bobBefore := h.dir.AuthorLookupCount("bob")
+		batchRec := h.post(t, "/v1/deployments/batch-check",
+			`{"author":"alice","deployments":[{"env":"dev","artifacts":["safe@v1","risky1@v1"]},{"env":"staging","artifacts":["safe@v1","risky1@v1"]},{"env":"prod","artifacts":["safe@v1","risky1@v1"]}]}`,
+			headers,
+		)
+		if batchRec.Code != http.StatusOK {
+			t.Fatalf("batch-check status = %d, body = %s", batchRec.Code, batchRec.Body.String())
+		}
+		var batchGot wire.BatchCheckResponse
+		if err := json.Unmarshal(batchRec.Body.Bytes(), &batchGot); err != nil {
+			t.Fatalf("unmarshal batch-check: %v", err)
+		}
+		if batchGot.Result.Allowed || !batchGot.Result.Deployments[0].Allowed || !batchGot.Result.Deployments[1].Allowed || batchGot.Result.Deployments[2].Allowed {
+			t.Fatalf("unexpected batch-check result: %+v", batchGot.Result)
+		}
+		wantBatchProd := []string{
+			`risky1@v1 [artifact-builder-risk]: artifact builder "bob" risk score 75 meets or exceeds prod limit 50`,
+		}
+		if diff := cmp.Diff(wantBatchProd, batchGot.Result.Deployments[2].BlockingReasons); diff != "" {
+			t.Fatalf("batch-check prod blockers mismatch (-want +got):\n%s", diff)
+		}
+		if h.dir.AuthorLookupCount("bob")-bobBefore != 1 {
+			t.Fatalf("expected 1 bob lookup across 3 deployments, got %d", h.dir.AuthorLookupCount("bob")-bobBefore)
+		}
+
+		// Missing BuiltBy author in Directory -> 404 across all 4 endpoints.
+		missingCases := []struct {
+			name    string
+			path    string
+			body    string
+			headers map[string]string
+		}{
+			{
+				name:    "dry-run missing builder -> 404",
+				path:    "/v1/dry-run",
+				body:    `{"change":{"author":"alice","artifacts":["ghost@v1"]},"target_track":"prod"}`,
+				headers: headers,
+			},
+			{
+				name:    "promote missing builder -> 404",
+				path:    "/v1/releases/REL-MISS-B/promote",
+				body:    `{"release":{"initiator":"alice","bundle":{"refs":["ghost@v1"]}},"destination":{"env":"prod"}}`,
+				headers: headers,
+			},
+			{
+				name:    "git-tag missing builder -> 404",
+				path:    "/webhooks/git-tag",
+				body:    `{"ref":"refs/tags/prod/v1.0.1","head_commit":{"id":"` + string(sha) + `"},"artifacts":["ghost@v1"]}`,
+				headers: whHeaders,
+			},
+			{
+				name:    "batch-check missing builder -> 404",
+				path:    "/v1/deployments/batch-check",
+				body:    `{"author":"alice","deployments":[{"env":"prod","artifacts":["ghost@v1"]}]}`,
+				headers: headers,
+			},
+		}
+		for _, tc := range missingCases {
+			t.Run(tc.name, func(t *testing.T) {
+				rec := h.post(t, tc.path, tc.body, tc.headers)
+				if rec.Code != http.StatusNotFound {
+					t.Fatalf("status = %d, want 404 (body=%s)", rec.Code, rec.Body.String())
+				}
+			})
+		}
+		if h.led.CommitCount() != 1 {
+			t.Fatalf("expected no ledger commits from 404 cases, got %d", h.led.CommitCount())
+		}
+	})
 }

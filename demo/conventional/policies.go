@@ -10,9 +10,7 @@ import (
 
 const maxProdAuthorRiskScore domain.AuthorRiskScore = 50
 
-// GateEvalInput carries every request-level input needed by any gate policy.
-// Adding a policy that needs a new upstream dependency requires expanding this
-// struct and updating Service.evaluateGate to fetch it.
+// GateEvalInput carries request-level inputs evaluated by gate policies.
 type GateEvalInput struct {
 	Author domain.AuthorHandle
 	Risk   domain.AuthorRiskScore
@@ -28,12 +26,13 @@ type GatePolicy func(GateEvalInput) domain.PolicyVerdict
 
 // ArtifactEvalInput carries every per-artifact input needed by any artifact policy.
 type ArtifactEvalInput struct {
-	Artifact domain.ArtifactRecord
-	SigCheck domain.SignatureCheck
-	Vulns    domain.VulnReport
-	Env      domain.Environment
-	Trust    domain.TrustLevel
-	Now      time.Time
+	Artifact    domain.ArtifactRecord
+	SigCheck    domain.SignatureCheck
+	Vulns       domain.VulnReport
+	BuilderRisk domain.AuthorRiskScore
+	Env         domain.Environment
+	Trust       domain.TrustLevel
+	Now         time.Time
 }
 
 // ArtifactPolicy evaluates a policy for one artifact in a release bundle.
@@ -54,6 +53,7 @@ func DefaultArtifactPolicies(maxProdAge time.Duration) []ArtifactPolicy {
 		SignaturePolicy,
 		VulnPolicy,
 		FreshnessPolicy(maxProdAge),
+		ArtifactBuilderRiskPolicy,
 		RegexPolicy("no-wip-commits", func(a domain.ArtifactRecord) string { return string(a.CommitSHA) },
 			regexp.MustCompile(`^wip-`), "artifacts built from WIP commits cannot be promoted"),
 		RegexPolicy("no-dev-artifacts", func(a domain.ArtifactRecord) string { return string(a.ID) },
@@ -61,9 +61,13 @@ func DefaultArtifactPolicies(maxProdAge time.Duration) []ArtifactPolicy {
 	}
 }
 
+func isProdFreezeActive(env domain.Environment, w domain.FreezeWindow, at time.Time) bool {
+	return env == domain.EnvProd && !w.Start.IsZero() && !at.Before(w.Start) && at.Before(w.End)
+}
+
 func FreezeWindowPolicy(in GateEvalInput) domain.PolicyVerdict {
 	w := in.Freeze
-	if in.Env != domain.EnvProd || w.Start.IsZero() || in.Now.Before(w.Start) || !in.Now.Before(w.End) {
+	if !isProdFreezeActive(in.Env, w, in.Now) {
 		return domain.PolicyVerdict{Policy: "freeze-window", Passed: true, Reason: "no active prod freeze"}
 	}
 	if in.Trust == domain.TrustMaintainer && in.Caller.Team == "oncall" {
@@ -182,6 +186,35 @@ func FreshnessPolicy(maxProdAge time.Duration) ArtifactPolicy {
 			}
 		}
 		return domain.PolicyVerdict{Policy: "freshness", Passed: true, Reason: "artifact is fresh"}
+	}
+}
+
+func ArtifactBuilderRiskPolicy(in ArtifactEvalInput) domain.PolicyVerdict {
+	if in.Env != domain.EnvProd {
+		return domain.PolicyVerdict{
+			Policy: "artifact-builder-risk",
+			Passed: true,
+			Reason: "artifact builder risk threshold enforced in prod only",
+		}
+	}
+	if in.BuilderRisk >= maxProdAuthorRiskScore {
+		return domain.PolicyVerdict{
+			Policy: "artifact-builder-risk",
+			Passed: false,
+			Reason: fmt.Sprintf("artifact builder %q risk score %d meets or exceeds prod limit %d", in.Artifact.BuiltBy, in.BuilderRisk, maxProdAuthorRiskScore),
+		}
+	}
+	if in.Artifact.BuiltBy == "" {
+		return domain.PolicyVerdict{
+			Policy: "artifact-builder-risk",
+			Passed: true,
+			Reason: "no artifact builder recorded",
+		}
+	}
+	return domain.PolicyVerdict{
+		Policy: "artifact-builder-risk",
+		Passed: true,
+		Reason: "artifact builder risk score within prod limit",
 	}
 }
 

@@ -1,4 +1,5 @@
-// Command gencompare extracts real Step 0 -> Step 6 git diffs, blast-radius and
+// Command gencompare extracts real Step 0 -> Step 7 (9-step, including the
+// clean-room Step 6.5 modularization refactor) git diffs, blast-radius and
 // test-preservation statistics from the parallel evolution/godi and
 // evolution/conventional branches, captures real side-by-side unit test code
 // and reusable outside-world edge fakes, executes the unmodified production
@@ -101,6 +102,7 @@ type edgeFakeReuseItem struct {
 
 type featureTestPair struct {
 	StepIndex    int             `json:"stepIndex"`
+	StepLabel    string          `json:"stepLabel"`
 	Title        string          `json:"title"`
 	Summary      string          `json:"summary"`
 	Conventional featureTestSide `json:"conventional"`
@@ -111,6 +113,8 @@ type featureTestSide struct {
 	File              string   `json:"file"`
 	FuncName          string   `json:"funcName"`
 	Collaborators     int      `json:"collaborators"`
+	BadgeLabel        string   `json:"badgeLabel,omitempty"`
+	ShortCountLabel   string   `json:"shortCountLabel,omitempty"`
 	CollaboratorList  []string `json:"collaboratorList"`
 	UnrelatedFixtures []string `json:"unrelatedFixtures"`
 	Verifies          string   `json:"verifies"`
@@ -119,6 +123,7 @@ type featureTestSide struct {
 
 type stepMeta struct {
 	Index          int
+	StepLabel      string
 	ID             string
 	ShortTitle     string
 	Title          string
@@ -134,6 +139,7 @@ type stepMeta struct {
 
 type stepCompare struct {
 	Index          int         `json:"index"`
+	StepLabel      string      `json:"stepLabel"`
 	ID             string      `json:"id"`
 	ShortTitle     string      `json:"shortTitle"`
 	Title          string      `json:"title"`
@@ -227,6 +233,7 @@ type collaboratorCalls struct {
 var stepDefinitions = []stepMeta{
 	{
 		Index:          0,
+		StepLabel:      "Step 0",
 		ID:             "step-0",
 		ShortTitle:     "Step 0: Baseline",
 		Title:          "Step 0 — Baseline Release Gatekeeper (DryRun + Promote)",
@@ -249,6 +256,7 @@ var stepDefinitions = []stepMeta{
 	},
 	{
 		Index:          1,
+		StepLabel:      "Step 1",
 		ID:             "step-1",
 		ShortTitle:     "Step 1: Freeze Policy",
 		Title:          "Step 1 — Add cross-cutting freeze-window policy reading live freeze.json",
@@ -271,6 +279,7 @@ var stepDefinitions = []stepMeta{
 	},
 	{
 		Index:          2,
+		StepLabel:      "Step 2",
 		ID:             "step-2",
 		ShortTitle:     "Step 2: Risk Diamond",
 		Title:          "Step 2 — Extract AuthorRiskScore diamond & add author-risk gate policy",
@@ -293,6 +302,7 @@ var stepDefinitions = []stepMeta{
 	},
 	{
 		Index:          3,
+		StepLabel:      "Step 3",
 		ID:             "step-3",
 		ShortTitle:     "Step 3: Lazy Ticket Routing",
 		Title:          "Step 3 — Make Promote destination.env optional (lazy ticket routing)",
@@ -315,6 +325,7 @@ var stepDefinitions = []stepMeta{
 	},
 	{
 		Index:          4,
+		StepLabel:      "Step 4",
 		ID:             "step-4",
 		ShortTitle:     "Step 4: Git-Tag Webhook",
 		Title:          "Step 4 — Add POST /webhooks/git-tag with parallel git + directory chain",
@@ -337,6 +348,7 @@ var stepDefinitions = []stepMeta{
 	},
 	{
 		Index:          5,
+		StepLabel:      "Step 5",
 		ID:             "step-5",
 		ShortTitle:     "Step 5: 3-Lifetime & Keyed Pool",
 		Title:          "Step 5 — Add POST /v1/deployments/batch-check across 3 lifetimes + keyed entity dedup",
@@ -359,6 +371,7 @@ var stepDefinitions = []stepMeta{
 	},
 	{
 		Index:          6,
+		StepLabel:      "Step 6",
 		ID:             "step-6",
 		ShortTitle:     "Step 6: Post-Write Audit",
 		Title:          "Step 6 — Add post-write PromotionAudit via receipt-carrying PromotedScope",
@@ -379,12 +392,58 @@ var stepDefinitions = []stepMeta{
 			"Verifying post-write audit wiring and zero redundant lookups still runs through the full 7-collaborator integration harness.",
 		},
 	},
+	{
+		Index:          7,
+		StepLabel:      "Step 6.5",
+		ID:             "step-6-5",
+		ShortTitle:     "Step 6.5: Modular Refactor",
+		Title:          "Step 6.5 — \"Please refactor this\": Clean-room modularization for unit testability",
+		Requirement:    "Clean-room benchmark: copy the Step 6 conventional Go service into a sterile standalone repo (zero godi, zero fx, zero DI guidelines) and ask a fresh coding agent to refactor it into modular, unit-testable components without changing external behavior—then import its output verbatim, quirks and all.",
+		HonestTakeaway: "Through Step 6, conventional Go's smaller LOC came from accepting a 3-file monolith tested through a full integration harness. The moment you ask for isolated unit testability, conventional Go pays the modularity tax all at once: splitting 3 prod files into 10 (+1,110/-684 -> 1,495 prod LOC) and jumping from 953 to 3,093 test LOC (+2,141/-1), introducing 9 nominal interfaces in deps.go and duplicating 4 hand-rolled Directory fakes across unit tests—while godi needs 0 files changed because every Source node was already an isolated, mock-free fx boundary from Day 0.",
+		WinnerBadge:    "godi: 0 lines changed",
+		WinnerSide:     "godi",
+		CollabTestGodi: "already isolated (0 edits)",
+		CollabTestConv: "9 mock interfaces + 4 Dir fakes",
+		HighlightsGodi: []string{
+			"0 files changed (empty commit): every Source node, policy, wire decoder, and RPC handler already has an isolated, mock-free fx unit test.",
+			"Zero nominal *Getter/*Lookup interfaces needed—collaborator *test packages and fakesource already separate I/O from logic.",
+			"100% of existing unit and integration tests pass untouched.",
+		},
+		HighlightsConv: []string{
+			"Verbatim clean-room LLM output: splits 3 monolithic files into 10 prod files (deps.go, author.go, artifact_loader.go, evaluator.go, promoter.go, requests.go, errgroup.go, service.go, policies.go, handlers.go) + 9 new unit test files.",
+			"Defines 9 nominal interfaces in deps.go (ArtifactCatalog, AuthorDirectory, TicketRouter, EmailAuthorDirectory, CommitLookup, DigestVerifier, FreezeReader, PromotionLedger, GateEvaluator) to break coupling for tests.",
+			"Duplicated test scaffolding: 4 separate hand-rolled Directory fakes across author_test.go, evaluator_test.go, promoter_test.go, and service_unit_test.go, bypassing real client code.",
+		},
+	},
+	{
+		Index:          8,
+		StepLabel:      "Step 7",
+		ID:             "step-7",
+		ShortTitle:     "Step 7: Builder Risk Policy",
+		Title:          "Step 7 — Add artifact-builder-risk policy across all 4 endpoints",
+		Requirement:    "Enforce an artifact-builder-risk policy on all 4 endpoints (DryRun, Promote, Git-Tag Webhook, BatchCheck): block prod deployments when an artifact's BuiltBy author has risk score >= 50, propagate 404 if BuiltBy is unknown in Directory, skip lookups on non-prod or empty BuiltBy, and coalesce builder lookups with initiator & sibling-artifact lookups to at most 1 Directory.LookupAuthor RPC per distinct handle.",
+		HonestTakeaway: "Now that both architectures are modular, the next feature flips even the diff-size story: godi writes LESS prod code (+119/-11 vs. +193/-41) and LESS than half the test diff (+334/-51 vs. +698/-30). To coalesce initiator + builder lookups across its newly split modules, the clean-room conventional Go agent invents a custom AuthorScope singleflight cache, clones ArtifactLoader via .withAuthors(), adds a runtime l.authors.(*AuthorResolver) type assertion, edits 5/10 prod files (including all 4 RPCs), and eagerly resolves builders even on non-prod paths. In godi, entering keyed AuthorEntityScope (+1 line in http.go) and registering builder_risk_policy.go (+1 line in module.go) touches 0 RPC handlers, 0 orchestrators, and 0 existing policies—lazily skipping non-prod lookups and testing real fx wiring with 0 collaborators.",
+		WinnerBadge:    "godi: keyed pool, 0 RPC edits",
+		WinnerSide:     "godi",
+		CollabTestGodi: "0 collaborators (pure fx unit test)",
+		CollabTestConv: "6 mock/stub structs (full Service)",
+		HighlightsGodi: []string{
+			"Keyed AuthorEntityScope (+1 line scope.EnterKeyed in http.go) automatically coalesces initiator + sibling-artifact BuiltBy lookups into 1 Directory RPC with 0 hand-rolled caches or mutexes.",
+			"builder_risk_policy.go plugs into DefaultArtifactPolicies() (+1 line in module.go) and lazily skips AuthorRisk in non-prod or when BuiltBy is empty; 0 lines changed in any RPC handler, gateDecision, artifactAssessment, or existing policy.",
+			"builder_risk_policy_test.go tests real fx wiring + threshold boundaries + error propagation with 0 collaborators (fakesource.Producing + ProducingEntries[AuthorEntityScope]).",
+		},
+		HighlightsConv: []string{
+			"Verbatim clean-room LLM output: hand-rolls an AuthorScope singleflight cache in author.go, adds ArtifactLoader.withAuthors() cloning + a runtime l.authors.(*AuthorResolver) type assertion in artifact_loader.go.",
+			"Edits 5/10 prod files (service.go across all 4 RPCs, artifact_loader.go, author.go, evaluator.go, policies.go) and 6 test files.",
+			"Eagerly resolves BuiltBy inside ArtifactLoader.Load even when targeting dev/staging, and tests cross-endpoint wiring in service_unit_test.go via 6 in-memory mock/stub structs (even leaving a context.Background() quirk verbatim).",
+		},
+	},
 }
 
 func main() {
 	repoDir := flag.String("repo", "..", "git repository root containing the evolution branches")
-	godiRef := flag.String("godi-ref", "evolution/godi", "git ref for the 7-step godi evolution branch")
-	convRef := flag.String("conv-ref", "evolution/conventional", "git ref for the 7-step conventional evolution branch")
+	godiRef := flag.String("godi-ref", "evolution/godi", "git ref for the 9-step godi evolution branch")
+	convRef := flag.String("conv-ref", "evolution/conventional", "git ref for the 9-step conventional evolution branch")
 	outPath := flag.String("out", "../docs/data.js", "output JS data bundle path")
 	flag.Parse()
 
@@ -409,6 +468,7 @@ func main() {
 	for i, def := range stepDefinitions {
 		steps[i] = stepCompare{
 			Index:          def.Index,
+			StepLabel:      def.StepLabel,
 			ID:             def.ID,
 			ShortTitle:     def.ShortTitle,
 			Title:          def.Title,
@@ -520,6 +580,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 	slices.Sort(preserved)
 
 	convIntegPath := filepath.Join(repoDir, "demo/conventional/integration_test.go")
+	convUnitPath := filepath.Join(repoDir, "demo/conventional/service_unit_test.go")
 	godiIntegPath := filepath.Join(repoDir, "demo/gatekeeper/integration_test.go")
 	freezeTestPath := filepath.Join(repoDir, "demo/gatekeeper/freeze_policy_test.go")
 	riskTestPath := filepath.Join(repoDir, "demo/gatekeeper/risk_policy_test.go")
@@ -527,6 +588,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 	commitAuthorTestPath := filepath.Join(repoDir, "demo/gatekeeper/commit_author_test.go")
 	deploymentCheckTestPath := filepath.Join(repoDir, "demo/gatekeeper/deployment_check_test.go")
 	promotionAuditTestPath := filepath.Join(repoDir, "demo/gatekeeper/promotion_audit_test.go")
+	builderRiskTestPath := filepath.Join(repoDir, "demo/gatekeeper/builder_risk_policy_test.go")
 
 	convFreezeCode, err := extractGoFunc(convIntegPath, "func TestIntegration_FreezeWindowLiveDiskReload(")
 	if err != nil {
@@ -578,6 +640,15 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 		return testabilityData{}, err
 	}
 	godiAuditCode, err := extractGoSlice(promotionAuditTestPath, "type promotionAuditController struct", "func TestPromotionAuditSource_emergencyOverrideDetection(")
+	if err != nil {
+		return testabilityData{}, err
+	}
+
+	convBuilderRiskCode, err := extractGoFunc(convUnitPath, "func TestService_ArtifactBuilderRisk_acrossAllUseCases(")
+	if err != nil {
+		return testabilityData{}, err
+	}
+	godiBuilderRiskCode, err := extractGoSlice(builderRiskTestPath, "type builderRiskPolicyController struct", "func TestBuilderRiskPolicy_propagatesUpstreamErrors(")
 	if err != nil {
 		return testabilityData{}, err
 	}
@@ -673,7 +744,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 				Bullets: []string{
 					"7 one-line calls inside setUpIntegration: artifactstest, directorytest, gitrepotest, keystoretest, policyfiletest, ledgertest, clocktest.",
 					"External package gatekeeper_test: tests strictly over http.Handler with zero internal scopes, zero internal handlers, and zero fx.Replace cutoffs.",
-					"Step 1 adds 1 policyfiletest.Module(t) call, Steps 2–3 and 5–6 change 0 lines of setUpIntegration (SeedTicketRoute is already in directorytest), and Step 4 adds 1 gitrepotest.Module(t) call.",
+					"Step 1 adds 1 policyfiletest.Module(t) call, Steps 2–3 and 5–7 change 0 lines of setUpIntegration (SeedTicketRoute is already in directorytest, and AuthorEntityScope reuses it), and Step 4 adds 1 gitrepotest.Module(t) call.",
 				},
 				Code: godiHarnessSnippet,
 			},
@@ -681,6 +752,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 		FeatureTests: []featureTestPair{
 			{
 				StepIndex: 1,
+				StepLabel: "Step 1",
 				Title:     "Step 1: Verifying freeze-window policy wiring & behavior",
 				Summary:   "Testing FreezeWindowPolicy as a bare pure function doesn't prove evaluateGate reads freeze.json once, wires Caller/Now/Trust/Env, or propagates errors. Conventional Go must run its full 7-collaborator integration harness with unrelated Ed25519-signed artifacts; godi tests real fx wiring with 0 collaborators.",
 				Conventional: featureTestSide{
@@ -714,6 +786,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 			},
 			{
 				StepIndex: 2,
+				StepLabel: "Step 2",
 				Title:     "Step 2: Verifying AuthorRiskScore diamond & author-risk policy",
 				Summary:   "To prove author-risk and author-trust share one LookupAuthor call in conventional Go, the test stands up the full 7-collaborator integration harness and seeds signed artifacts. In godi, risk_policy_test.go wires 0 collaborators, author_trust_test.go gets simpler, and 0 existing integration tests need editing.",
 				Conventional: featureTestSide{
@@ -746,6 +819,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 			},
 			{
 				StepIndex: 3,
+				StepLabel: "Step 3",
 				Title:     "Step 3: Verifying optional destination.env -> lazy ticket routing",
 				Summary:   "Because resolveEnv is an inline closure inside handlePromote passed into evaluateGate, conventional Go has to add a new route to directoryMux() and stand up all 7 collaborators + signed artifacts just to verify LookupTicketEnv. godi's promote_env_test.go wires ONLY directorytest.",
 				Conventional: featureTestSide{
@@ -779,6 +853,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 			},
 			{
 				StepIndex: 4,
+				StepLabel: "Step 4",
 				Title:     "Step 4: Verifying webhook git show -> email -> author resolution",
 				Summary:   "In conventional Go, the 2-hop resolveAuthor closure lives inside handleCommitPromote and runs inside evaluateGate, so verifying it requires real git init/commit + adding GET /v1/users to directoryMux() + the full 7-collaborator stack. In godi, commit_author_test.go keeps both tightly coupled hops in one cohesive module tested directly against gitrepotest + directorytest — reusing those exact behavioral fakes in integration tests without pre-shredding an unused intermediate Source.",
 				Conventional: featureTestSide{
@@ -810,6 +885,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 			},
 			{
 				StepIndex: 5,
+				StepLabel: "Step 5",
 				Title:     "Step 5: Verifying 3-lifetime batch deployment checks",
 				Summary:   "In conventional Go, verifying evaluateBatchCheck's 3-lifetime concurrency (1 LookupAuthor across 2 deployments x 2 artifacts) and artifact-policy reuse goes through the full 7-collaborator integration harness. In godi, deployment_check_test.go and batch_check_test.go verify real fx wiring, scope.Map isolation, and exact parent-lifetime forwarding ({Author: parentAuthor, Env: deploymentScope}) with 0 collaborators.",
 				Conventional: featureTestSide{
@@ -842,6 +918,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 			},
 			{
 				StepIndex: 6,
+				StepLabel: "Step 6",
 				Title:     "Step 6: Verifying post-write PromotionAudit & receipt scope",
 				Summary:   "In conventional Go, verifying post-write PromotionAudit derivation and zero redundant lookups goes through the full 7-collaborator integration harness with Ed25519 signing and HTTP promote requests. In godi, promotion_audit_test.go wires ONLY ledgertest + 3 fakesources to verify real fx wiring, post-commit ledger counts, emergency-override boundaries, and upstream error propagation.",
 				Conventional: featureTestSide{
@@ -870,6 +947,41 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 					},
 					Verifies: "Real fx wiring + real durable *ledger.Ledger: post-commit EnvPromotionCount, pre-write opaqueGateScope/ArtifactEntityScope forwarding, and full struct diff.",
 					Code:     godiAuditCode,
+				},
+			},
+			{
+				StepIndex: 7,
+				StepLabel: "Step 7",
+				Title:     "Step 7: Verifying artifact-builder-risk policy & keyed author dedup",
+				Summary:   "Even after Step 6.5's clean-room modularization refactor, verifying that artifact-builder-risk is wired across DryRun, Promote, CommitPromote, and BatchCheck requires standing up a Service with 6 hand-written mock/stub structs (bypassing real clients) and seeding commits, emails, ticket routes, and signed artifacts. In godi, builder_risk_policy_test.go tests real fx MultiBinder wiring, lazy non-prod skipping, threshold boundaries (49 vs 50), and upstream errors with 0 collaborators.",
+				Conventional: featureTestSide{
+					File:            "demo/conventional/service_unit_test.go",
+					FuncName:        "TestService_ArtifactBuilderRisk_acrossAllUseCases",
+					Collaborators:   6,
+					BadgeLabel:      "6 mock/stub structs wired",
+					ShortCountLabel: "6 mock stubs",
+					CollaboratorList: []string{
+						"fakeArtifactCatalog", "fakeDirectory", "stubCommitLookup", "fakeDigestVerifier", "fakeFreezeReader", "fakeLedger",
+					},
+					UnrelatedFixtures: []string{
+						"newUnitFixture() (6 hand-written mock/stub structs bypassing real clients)",
+						"f.commits.commits[\"sha-alice\"] + f.dir.emails + f.dir.ticketRoutes",
+						"f.seedSigned(...) x5 + fake Ed25519 verifier",
+						"Full Service.DryRun / Promote / CommitPromote / BatchCheck calls",
+					},
+					Verifies: "End-to-end builder-risk wiring across all 4 Service methods, but coupled to 6 mock interfaces and full Service setup.",
+					Code:     convBuilderRiskCode,
+				},
+				Godi: featureTestSide{
+					File:             "demo/gatekeeper/builder_risk_policy_test.go",
+					FuncName:         "setUpBuilderRiskPolicy + TestBuilderRiskPolicy_*",
+					Collaborators:    0,
+					CollaboratorList: []string{},
+					UnrelatedFixtures: []string{
+						"None — only ArtifactRecord, Environment, and ProducingEntries[AuthorEntityScope] via fakesource",
+					},
+					Verifies: "Real fx MultiBinder wiring (buildPolicyWithFx), prod boundary (49 vs 50), lazy skip on staging/dev/empty BuiltBy, and all 3 upstream error paths.",
+					Code:     godiBuilderRiskCode,
 				},
 			},
 		},
@@ -966,7 +1078,7 @@ func extractCommit(repoDir, sha, pkgPrefix string) (trackCommit, error) {
 	}
 	allPaths := splitNonEmpty(treeOut)
 
-	statusOut, err := gitOutput(repoDir, "diff", "--name-status", sha+"~1", sha, "--", pkgPrefix)
+	statusOut, err := gitOutput(repoDir, "diff", "--no-renames", "--name-status", sha+"~1", sha, "--", pkgPrefix)
 	if err != nil {
 		return trackCommit{}, err
 	}
@@ -986,7 +1098,7 @@ func extractCommit(repoDir, sha, pkgPrefix string) (trackCommit, error) {
 		}
 	}
 
-	numstatOut, err := gitOutput(repoDir, "diff", "--numstat", sha+"~1", sha, "--", pkgPrefix)
+	numstatOut, err := gitOutput(repoDir, "diff", "--no-renames", "--numstat", sha+"~1", sha, "--", pkgPrefix)
 	if err != nil {
 		return trackCommit{}, err
 	}
@@ -1201,7 +1313,7 @@ var liveScenarios = []scenarioSpec{
 			auth.HeaderCallerTeam:    "release",
 			auth.HeaderCallerBot:     "true",
 		},
-		Description:  "Omitted destination.env lazily calls Directory.LookupTicketEnv('REL-9001') once across all 3 artifacts and 8 policies, records to promotions.jsonl, then enters PromotedScope to derive PromotionAudit hitting pre-write authorRiskScore, freezeWindow, and artifactRecord caches.",
+		Description:  "Omitted destination.env lazily calls Directory.LookupTicketEnv('REL-9001') once across all 3 artifacts and 9 policies, coalesces initiator + 3x builder 'alice' into 1 Directory.LookupAuthor RPC via AuthorEntityScope, records to promotions.jsonl, then enters PromotedScope to derive PromotionAudit hitting pre-write caches.",
 		AuthorHandle: "alice",
 		WantStatus:   http.StatusOK,
 	},
@@ -1216,7 +1328,7 @@ var liveScenarios = []scenarioSpec{
 			auth.HeaderCallerTeam:    "platform",
 			auth.HeaderCallerBot:     "true",
 		},
-		Description:  "Strict JSON decode; 3 artifacts fan out concurrently while authorProfile, authorRiskScore, authorTrust, and freezeWindow execute once via singleflight (0 ledger writes).",
+		Description:  "Strict JSON decode; 3 artifacts fan out concurrently while keyed AuthorEntityScope coalesces initiator 'alice' and all 3 artifact builders into 1 Directory.LookupAuthor RPC (0 ledger writes).",
 		AuthorHandle: "alice",
 		WantStatus:   http.StatusOK,
 	},
@@ -1230,7 +1342,7 @@ var liveScenarios = []scenarioSpec{
 			auth.HeaderCallerSubject: "ci-runner",
 			auth.HeaderCallerTeam:    "platform",
 		},
-		Description:  "Active freeze.json + high-risk author 'bob' (score=75): gate_policies block once at GateScope (not repeated 3x per artifact), while authorRiskScore shares 1 Directory lookup with authorTrust.",
+		Description:  "Active freeze.json + high-risk initiator 'bob' (score=75): gate_policies block once at GateScope while keyed AuthorEntityScope coalesces 'bob' (1 RPC) and shared artifact builder 'alice' across all 3 prod artifacts (1 RPC) — 2 Directory lookups total instead of 4.",
 		ActiveFreeze: true,
 		AuthorHandle: "bob",
 		WantStatus:   http.StatusOK,
@@ -1245,7 +1357,7 @@ var liveScenarios = []scenarioSpec{
 			auth.HeaderCallerSubject: "release-dashboard",
 			auth.HeaderCallerTeam:    "platform",
 		},
-		Description:  "3-lifetime scope hierarchy + scope.EnterKeyed[ArtifactEntityScope]: authorProfile/authorTrust compute ONCE across 2 deployments, and shared api@v1 is fetched, scanned, and Ed25519-verified ONCE across staging + prod (3 unique entity calls for 4 evaluations, 0 freeze.json reads, 0 ledger writes).",
+		Description:  "3-lifetime scope hierarchy + keyed ArtifactEntityScope & AuthorEntityScope: artifact-builder-risk lazily skips staging and shares initiator 'alice' in prod (1 Directory lookup total), and shared api@v1 is fetched, scanned, and Ed25519-verified ONCE across staging + prod (3 unique entity calls for 4 evaluations, 0 freeze.json reads, 0 ledger writes).",
 		ActiveFreeze: true,
 		AuthorHandle: "alice",
 		WantStatus:   http.StatusOK,
@@ -1399,7 +1511,7 @@ func runTraceScenario(sc scenarioSpec) (traceBundle, error) {
 			ArtifactsLookup: artCount,
 			VulnLookup:      vulnCount,
 			KeystoreVerify:  ksCtrl.LookupCount("releng-2026"),
-			DirectoryAuthor: dirCtrl.AuthorLookupCount(sc.AuthorHandle),
+			DirectoryAuthor: dirCtrl.AuthorLookupCount("alice") + dirCtrl.AuthorLookupCount("bob"),
 			DirectoryEmail:  dirCtrl.EmailLookupCount("alice@example.com"),
 			DirectoryTicket: dirCtrl.TicketRouteLookupCount("REL-9001"),
 			GitCommit:       gitCommitCount,

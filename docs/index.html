@@ -14,7 +14,7 @@
           <span class="pill-logo">godi</span>
           godi vs. Conventional Go
         </h1>
-        <p>Yes, <code class="mono">godi</code> writes more production code per feature&mdash;what those boundaries buy is tightly scoped, mock-free unit verification, untouched behavior-preservation proofs, and integration tests built by reusing outside-world test fakes.</p>
+        <p><code class="mono">godi</code> writes more production code up front than a plain Go monolith&mdash;buying tightly scoped, mock-free unit verification, untouched behavior-preservation proofs, and reusable outside-world test fakes. Once conventional Go is refactored for isolated unit testability (clean-room Step 6.5), the gap narrows sharply&mdash;and on Step 7, <code class="mono">godi</code> writes <em>less</em> code.</p>
       </div>
       <div class="topbar-right">
         <span class="meta-chip">Contract suite: <strong>Identical HTTP black-box</strong></span>
@@ -26,7 +26,7 @@
 
     <nav class="nav-tabs" role="tablist">
       <button class="nav-tab active" data-tab="evolution" role="tab" aria-selected="true" type="button">
-        1. Step-by-Step Evolution (Step 0 &rarr; 6)
+        1. Step-by-Step Evolution (Step 0 &rarr; 7)
       </button>
       <button class="nav-tab" data-tab="testing" role="tab" aria-selected="false" type="button">
         2. Unit &amp; Integration Testing
@@ -211,9 +211,9 @@
             <i class="dot dot-conv"></i> When Conventional Go Wins (godi IS YAGNI)
           </h3>
           <ul class="verdict-list">
-            <li><strong>Less production code at every step:</strong> Conventional Go is genuinely more compact (1,069 prod LOC vs. 2,251 prod LOC at Step 6) because it skips per-node module structs and <code class="mono">fx</code> wiring.</li>
+            <li><strong>Less upfront code as a monolith:</strong> Through Step 6, a conventional Go monolith is genuinely half the size (3 files / 1,069 prod LOC vs. 34 files / 2,251 prod LOC) because it skips per-node module structs and <code class="mono">fx</code> wiring. Even after Step 6.5&rsquo;s modular refactor + Step 7, it totals 1,647 vs. 2,359 prod LOC.</li>
             <li><strong>Simple CRUD or 1&ndash;2 stable endpoints:</strong> As Step 0 proves, a clean Go <code class="mono">Service</code> struct fits in 3 files (~642 LOC) and reads top-to-bottom in five minutes.</li>
-            <li><strong>Integration tests are cheap enough on their own:</strong> When standing up all collaborators in tests is trivial and you don&rsquo;t mind editing the central test harness on each feature, you don&rsquo;t need per-node graph boundaries.</li>
+            <li><strong>Integration tests are cheap enough on their own:</strong> When accepting a monolith and standing up all collaborators in tests is trivial&mdash;so you never need Step 6.5&rsquo;s modular refactor&mdash;you don&rsquo;t need per-node graph boundaries.</li>
             <li><strong>Zero appetite for DI container conventions:</strong> <code class="mono">godi</code> pairs with Uber <code class="mono">fx</code>; teams that dislike DI containers pay a real learning cost.</li>
           </ul>
         </div>
@@ -223,10 +223,10 @@
             <i class="dot dot-godi"></i> When godi Pays Off (Verifiability &amp; Evolution)
           </h3>
           <ul class="verdict-list">
-            <li><strong>Untouched behavior-preservation proofs:</strong> 16 of 20 Step-0 unit test files had <strong>0 lines modified</strong> across Steps 1&ndash;4 (before Step 5&rsquo;s <code class="mono">EnvScope</code> + <code class="mono">ArtifactEntityScope</code> extraction), and extracting <code class="mono">AuthorRiskScore</code> at Step 2 edited <strong>0 existing integration tests</strong> (0 lines changed in <code class="mono">setUpIntegration</code>).</li>
+            <li><strong>Modularity without a Step 6.5 rewrite tax:</strong> When a clean-room LLM refactors the Step 6 monolith for isolated unit tests, conventional Go explodes from 3 to 10 prod files (+1,110/&minus;684 prod LOC, +2,141 test LOC, 9 nominal interfaces, 4 duplicate Directory fakes). <code class="mono">godi</code> changes <strong>0 lines</strong>&mdash;and then writes <em>less</em> code on Step 7 (+119/&minus;11 vs. +193/&minus;41 prod LOC).</li>
+            <li><strong>Untouched behavior-preservation proofs:</strong> 16 of 20 Step-0 unit test files had <strong>0 lines modified</strong> across Steps 1&ndash;4, Step 2&rsquo;s internal refactor edited <strong>0 existing integration tests</strong>, and Step 7 touched <strong>0 RPC handlers or existing policies</strong>.</li>
             <li><strong>Tightly scoped, mock-free feature unit tests:</strong> Every new node is verified with real <code class="mono">fx</code> wiring using real collaborators only where it directly touches stateful/external dependencies and plain data (<code class="mono">fakesource.Producing</code>) for everything else&mdash;avoiding both full-service harnesses and nominal <code class="mono">*Getter</code> mock sprawl.</li>
-            <li><strong>Reusable outside-world fakes in integration tests:</strong> Each collaborator package that interfaces with the outside world owns ONE behavioral <code class="mono">*test</code> fake, reused verbatim from 1-node unit tests to full unmodified <code class="mono">ServiceModule()</code> integration tests&mdash;with zero internal edge cutoffs.</li>
-            <li><strong>Cross-cutting plugins &amp; structural concurrency:</strong> Adding <code class="mono">freeze-window</code>, lazy ticket routing, or a permissive git-tag webhook never edits <code class="mono">DryRun</code>, <code class="mono">gateDecision</code>, or existing policies; singleflight dedup and fan-out are structural.</li>
+            <li><strong>Reusable outside-world fakes &amp; structural scoping:</strong> Each outside-world collaborator owns ONE behavioral <code class="mono">*test</code> fake reused verbatim in unmodified <code class="mono">ServiceModule()</code> integration tests, while keyed pools (<code class="mono">ArtifactEntityScope</code>, <code class="mono">AuthorEntityScope</code>) replace ad-hoc singleflight caches and runtime type assertions.</li>
           </ul>
         </div>
       </div>
@@ -247,17 +247,22 @@
             <tbody>
               <tr>
                 <td><strong>Production LOC &amp; Baseline Simplicity</strong></td>
-                <td><span class="matrix-tag tag-win-conv">Winner</span> 3 prod files (1,069 LOC at Step 6), plain structs, less code written per addition.</td>
-                <td>34 prod files (2,251 LOC at Step 6); explicit per-node modules and <code class="mono">fx</code> wiring cost more lines up front and per feature.</td>
+                <td><span class="matrix-tag tag-win-conv">Winner (Monolith)</span> 3 files / 1,069 LOC at Step 6; grows to 10 files / 1,647 LOC (+3,761 test LOC) after clean-room modularization + Step 7.</td>
+                <td>35 prod files / 2,359 LOC at Step 7; higher upfront wiring cost, but narrower gap once modularized (1.43&times;) and <em>smaller</em> diff on Step 7 (+119/&minus;11 vs. +193/&minus;41).</td>
+              </tr>
+              <tr>
+                <td><strong>Clean-Room Modularization &amp; Ad-Hoc Scoping (Steps 6.5 &rarr; 7)</strong></td>
+                <td><span class="matrix-tag tag-manual">Rewrite + Ad-Hoc</span> Step 6.5 splits 3 &rarr; 10 files with 9 nominal interfaces (<code class="mono">deps.go</code>) and 4 duplicate Directory fakes. Step 7 then hand-rolls an <code class="mono">AuthorScope</code> singleflight cache, <code class="mono">.withAuthors()</code> clone, runtime <code class="mono">(*AuthorResolver)</code> assertion, and edits all 4 RPCs.</td>
+                <td><span class="matrix-tag tag-structural">0 Edits &rarr; Keyed Pool</span> Step 6.5 changes <strong>0 files</strong>. Step 7 adds <code class="mono">scope.EnterKeyed[AuthorEntityScope]</code> (+1 line in <code class="mono">http.go</code>) + <code class="mono">builder_risk_policy.go</code> (+1 line in <code class="mono">module.go</code>), touches 0 RPCs/existing policies, and lazily skips non-prod lookups.</td>
               </tr>
               <tr>
                 <td><strong>Behavior Preservation (Untouched Unit Tests)</strong></td>
-                <td><span class="matrix-tag tag-manual">Coupled</span> Every step modifies <code class="mono">service.go</code>, <code class="mono">handlers.go</code>, and <code class="mono">service_test.go</code> (updating existing <code class="mono">Config{}</code> setups).</td>
-                <td><span class="matrix-tag tag-structural">Preserved</span> 16/20 Step-0 unit test files had 0 lines modified across Steps 1&ndash;4 (3/20 untouched across all 6 steps including Step 5&rsquo;s <code class="mono">EnvScope</code> + <code class="mono">ArtifactEntityScope</code> refactor and Step 6&rsquo;s <code class="mono">PromotedScope</code> audit).</td>
+                <td><span class="matrix-tag tag-manual">Coupled</span> Steps 1&ndash;6 edit <code class="mono">service.go</code> and <code class="mono">service_test.go</code>; even after modularization, Step 7 edits 5/10 prod files and 5 unit test files.</td>
+                <td><span class="matrix-tag tag-structural">Preserved</span> 16/20 Step-0 unit test files had 0 lines modified across Steps 1&ndash;4, 25/25 untouched on Step 6.5, and 2/20 untouched across all 7 feature steps including Step 5&rsquo;s and Step 7&rsquo;s keyed-scope extractions.</td>
               </tr>
               <tr>
                 <td><strong>Unit-Testing New Feature Wiring</strong></td>
-                <td><span class="matrix-tag tag-manual">7 Collaborators</span> Pure leaf functions test math only; verifying wiring/dedup requires all 7 collaborators + unrelated Ed25519 artifacts (or mock interfaces).</td>
+                <td><span class="matrix-tag tag-manual">7 Collabs / 6 Mocks</span> Steps 1&ndash;6 require the full 7-collaborator harness; after Step 6.5, verifying Step 7&rsquo;s cross-endpoint wiring in <code class="mono">service_unit_test.go</code> still requires 6 hand-written mock/stub structs bypassing real clients.</td>
                 <td><span class="matrix-tag tag-structural">Direct Collabs + Data</span> Every new node gets a hermetic <code class="mono">fx</code>-wired unit test: real collaborators only where it directly touches stateful/external dependencies, plain data (<code class="mono">fakesource.Producing</code>) for everything else, and zero mocks.</td>
               </tr>
               <tr>

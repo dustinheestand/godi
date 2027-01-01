@@ -9,23 +9,22 @@ window.COMPARISON_DATA = {
   },
   "steadyState": {
     "godi": {
-      "prodFiles": 34,
-      "prodLines": 2251,
-      "testFiles": 36,
-      "testLines": 5703,
+      "prodFiles": 35,
+      "prodLines": 2359,
+      "testFiles": 37,
+      "testLines": 5945,
       "coverage": "100.0%"
     },
     "conventional": {
-      "prodFiles": 3,
-      "prodLines": 1069,
-      "testFiles": 3,
-      "testLines": 979,
+      "prodFiles": 10,
+      "prodLines": 1647,
+      "testFiles": 12,
+      "testLines": 3761,
       "coverage": "100.0%"
     }
   },
   "testability": {
     "preservedGodiUnitTests": [
-      "author_profile_test.go",
       "dry_run_handler_test.go",
       "promotion_writer_test.go"
     ],
@@ -33,6 +32,7 @@ window.COMPARISON_DATA = {
     "featureTests": [
       {
         "stepIndex": 1,
+        "stepLabel": "Step 1",
         "title": "Step 1: Verifying freeze-window policy wiring \u0026 behavior",
         "summary": "Testing FreezeWindowPolicy as a bare pure function doesn't prove evaluateGate reads freeze.json once, wires Caller/Now/Trust/Env, or propagates errors. Conventional Go must run its full 7-collaborator integration harness with unrelated Ed25519-signed artifacts; godi tests real fx wiring with 0 collaborators.",
         "conventional": {
@@ -72,6 +72,7 @@ window.COMPARISON_DATA = {
       },
       {
         "stepIndex": 2,
+        "stepLabel": "Step 2",
         "title": "Step 2: Verifying AuthorRiskScore diamond \u0026 author-risk policy",
         "summary": "To prove author-risk and author-trust share one LookupAuthor call in conventional Go, the test stands up the full 7-collaborator integration harness and seeds signed artifacts. In godi, risk_policy_test.go wires 0 collaborators, author_trust_test.go gets simpler, and 0 existing integration tests need editing.",
         "conventional": {
@@ -110,6 +111,7 @@ window.COMPARISON_DATA = {
       },
       {
         "stepIndex": 3,
+        "stepLabel": "Step 3",
         "title": "Step 3: Verifying optional destination.env -\u003e lazy ticket routing",
         "summary": "Because resolveEnv is an inline closure inside handlePromote passed into evaluateGate, conventional Go has to add a new route to directoryMux() and stand up all 7 collaborators + signed artifacts just to verify LookupTicketEnv. godi's promote_env_test.go wires ONLY directorytest.",
         "conventional": {
@@ -151,6 +153,7 @@ window.COMPARISON_DATA = {
       },
       {
         "stepIndex": 4,
+        "stepLabel": "Step 4",
         "title": "Step 4: Verifying webhook git show -\u003e email -\u003e author resolution",
         "summary": "In conventional Go, the 2-hop resolveAuthor closure lives inside handleCommitPromote and runs inside evaluateGate, so verifying it requires real git init/commit + adding GET /v1/users to directoryMux() + the full 7-collaborator stack. In godi, commit_author_test.go keeps both tightly coupled hops in one cohesive module tested directly against gitrepotest + directorytest — reusing those exact behavioral fakes in integration tests without pre-shredding an unused intermediate Source.",
         "conventional": {
@@ -191,6 +194,7 @@ window.COMPARISON_DATA = {
       },
       {
         "stepIndex": 5,
+        "stepLabel": "Step 5",
         "title": "Step 5: Verifying 3-lifetime batch deployment checks",
         "summary": "In conventional Go, verifying evaluateBatchCheck's 3-lifetime concurrency (1 LookupAuthor across 2 deployments x 2 artifacts) and artifact-policy reuse goes through the full 7-collaborator integration harness. In godi, deployment_check_test.go and batch_check_test.go verify real fx wiring, scope.Map isolation, and exact parent-lifetime forwarding ({Author: parentAuthor, Env: deploymentScope}) with 0 collaborators.",
         "conventional": {
@@ -229,6 +233,7 @@ window.COMPARISON_DATA = {
       },
       {
         "stepIndex": 6,
+        "stepLabel": "Step 6",
         "title": "Step 6: Verifying post-write PromotionAudit \u0026 receipt scope",
         "summary": "In conventional Go, verifying post-write PromotionAudit derivation and zero redundant lookups goes through the full 7-collaborator integration harness with Ed25519 signing and HTTP promote requests. In godi, promotion_audit_test.go wires ONLY ledgertest + 3 fakesources to verify real fx wiring, post-commit ledger counts, emergency-override boundaries, and upstream error propagation.",
         "conventional": {
@@ -265,6 +270,46 @@ window.COMPARISON_DATA = {
           ],
           "verifies": "Real fx wiring + real durable *ledger.Ledger: post-commit EnvPromotionCount, pre-write opaqueGateScope/ArtifactEntityScope forwarding, and full struct diff.",
           "code": "type promotionAuditController struct {\n\trisk      domain.AuthorRiskScore\n\triskErr   error\n\tfreeze    domain.FreezeWindow\n\tfreezeErr error\n\tartifacts []fakesource.Entry[ArtifactEntityScope, domain.ArtifactRecord]\n\tledger    *ledgertest.Controller\n\trawLedger *ledger.Ledger\n}\n\nfunc setUpPromotionAudit(\n\tt *testing.T,\n\tpreToken GateScope,\n\textraOpts ...fx.Option,\n) (source.Source[PromotedScope, domain.PromotionAudit], *promotionAuditController) {\n\tt.Helper()\n\tctrl := \u0026promotionAuditController{}\n\tledMod, ledCtrl := ledgertest.Module(t)\n\tctrl.ledger = ledCtrl\n\tvar rawLedger *ledger.Ledger\n\topts := []fx.Option{\n\t\tprovidePromotionAudit(),\n\t\tledMod,\n\t\tfx.Supply(\n\t\t\tfakesource.Producing[AuthorScope](t, preToken, \u0026ctrl.risk, \u0026ctrl.riskErr),\n\t\t\tfakesource.Producing[GateScope](t, preToken, \u0026ctrl.freeze, \u0026ctrl.freezeErr),\n\t\t\tfakesource.ProducingEntries(t, \u0026ctrl.artifacts),\n\t\t),\n\t\tfx.Populate(\u0026rawLedger),\n\t}\n\topts = append(opts, extraOpts...)\n\tsut := buildWithFx[source.Source[PromotedScope, domain.PromotionAudit]](t, opts...)\n\tctrl.rawLedger = rawLedger\n\treturn sut, ctrl\n}\n\nfunc TestPromotionAuditSource_buildsAuditWithPostCommitLedgerCount(t *testing.T) {\n\tpreToken := opaqueGateScope{}\n\tnow := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)\n\tsut, ctrl := setUpPromotionAudit(t, preToken)\n\n\t// Record one staging promotion and two prod promotions in the real temp ledger.\n\tif _, err := ctrl.rawLedger.RecordPromotion(t.Context(), ledger.RecordInput{\n\t\tEnv: domain.EnvStaging, ArtifactIDs: []domain.ArtifactID{\"api@v0\"},\n\t\tPromotedBy: \"alice\", TicketID: \"REL-0\", Now: now.Add(-2 * time.Hour),\n\t}); err != nil {\n\t\tt.Fatalf(\"seed staging: %v\", err)\n\t}\n\tif _, err := ctrl.rawLedger.RecordPromotion(t.Context(), ledger.RecordInput{\n\t\tEnv: domain.EnvProd, ArtifactIDs: []domain.ArtifactID{\"api@v0\"},\n\t\tPromotedBy: \"alice\", TicketID: \"REL-1\", Now: now.Add(-1 * time.Hour),\n\t}); err != nil {\n\t\tt.Fatalf(\"seed prod 1: %v\", err)\n\t}\n\treceipt, err := ctrl.rawLedger.RecordPromotion(t.Context(), ledger.RecordInput{\n\t\tEnv: domain.EnvProd, ArtifactIDs: []domain.ArtifactID{\"api@v1\", \"web@v1\"},\n\t\tPromotedBy: \"alice\", TicketID: \"REL-2\", Now: now,\n\t})\n\tif err != nil {\n\t\tt.Fatalf(\"seed prod 2: %v\", err)\n\t}\n\n\tctrl.risk = 10\n\tctrl.artifacts = []fakesource.Entry[ArtifactEntityScope, domain.ArtifactRecord]{\n\t\t{\n\t\t\tScope: ArtifactEntityScope{ID: \"api@v1\"},\n\t\t\tValue: domain.ArtifactRecord{ID: \"api@v1\", Digest: \"sha256:api\", CommitSHA: \"aaa111\", BuiltBy: \"alice\"},\n\t\t},\n\t\t{\n\t\t\tScope: ArtifactEntityScope{ID: \"web@v1\"},\n\t\t\tValue: domain.ArtifactRecord{ID: \"web@v1\", Digest: \"sha256:web\", CommitSHA: \"bbb222\", BuiltBy: \"bob\"},\n\t\t},\n\t}\n\n\tpost := PromotedScope{Pre: preToken, Receipt: receipt}\n\tctx := scope.EnterKeyed[ArtifactEntityScope](t.Context())\n\tctx = scope.Enter(ctx, post)\n\n\tgot, err := sut(ctx, post)\n\tif err != nil {\n\t\tt.Fatalf(\"sut: %v\", err)\n\t}\n\twant := domain.PromotionAudit{\n\t\tPromotionID:       \"promo-0003\",\n\t\tLedgerVersion:     3,\n\t\tTicketID:          \"REL-2\",\n\t\tTargetEnv:         domain.EnvProd,\n\t\tInitiator:         \"alice\",\n\t\tInitiatorRisk:     10,\n\t\tEmergencyOverride: false,\n\t\tEnvPromotionCount: 2,\n\t\tArtifacts: []domain.PromotedArtifactAudit{\n\t\t\t{ArtifactID: \"api@v1\", Digest: \"sha256:api\", CommitSHA: \"aaa111\", BuiltBy: \"alice\"},\n\t\t\t{ArtifactID: \"web@v1\", Digest: \"sha256:web\", CommitSHA: \"bbb222\", BuiltBy: \"bob\"},\n\t\t},\n\t}\n\tif diff := cmp.Diff(want, got); diff != \"\" {\n\t\tt.Fatalf(\"PromotionAudit mismatch (-want +got):\\n%s\", diff)\n\t}\n}"
+        }
+      },
+      {
+        "stepIndex": 7,
+        "stepLabel": "Step 7",
+        "title": "Step 7: Verifying artifact-builder-risk policy \u0026 keyed author dedup",
+        "summary": "Even after Step 6.5's clean-room modularization refactor, verifying that artifact-builder-risk is wired across DryRun, Promote, CommitPromote, and BatchCheck requires standing up a Service with 6 hand-written mock/stub structs (bypassing real clients) and seeding commits, emails, ticket routes, and signed artifacts. In godi, builder_risk_policy_test.go tests real fx MultiBinder wiring, lazy non-prod skipping, threshold boundaries (49 vs 50), and upstream errors with 0 collaborators.",
+        "conventional": {
+          "file": "demo/conventional/service_unit_test.go",
+          "funcName": "TestService_ArtifactBuilderRisk_acrossAllUseCases",
+          "collaborators": 6,
+          "badgeLabel": "6 mock/stub structs wired",
+          "shortCountLabel": "6 mock stubs",
+          "collaboratorList": [
+            "fakeArtifactCatalog",
+            "fakeDirectory",
+            "stubCommitLookup",
+            "fakeDigestVerifier",
+            "fakeFreezeReader",
+            "fakeLedger"
+          ],
+          "unrelatedFixtures": [
+            "newUnitFixture() (6 hand-written mock/stub structs bypassing real clients)",
+            "f.commits.commits[\"sha-alice\"] + f.dir.emails + f.dir.ticketRoutes",
+            "f.seedSigned(...) x5 + fake Ed25519 verifier",
+            "Full Service.DryRun / Promote / CommitPromote / BatchCheck calls"
+          ],
+          "verifies": "End-to-end builder-risk wiring across all 4 Service methods, but coupled to 6 mock interfaces and full Service setup.",
+          "code": "func TestService_ArtifactBuilderRisk_acrossAllUseCases(t *testing.T) {\n\tf := newUnitFixture()\n\tf.dir.authors[\"carol\"] = domain.AuthorProfile{Handle: \"carol\", TenureDays: 500, SecurityTrained: true, RecentIncidents: 1} // risk 45\n\tf.dir.authors[\"dave\"] = domain.AuthorProfile{Handle: \"dave\", TenureDays: 30, SecurityTrained: false, RecentIncidents: 0}   // risk 50\n\tf.dir.authors[\"bob\"] = domain.AuthorProfile{Handle: \"bob\", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1}    // risk 75\n\tf.commits.commits[\"sha-alice\"] = domain.CommitRecord{SHA: \"sha-alice\", AuthorEmail: \"alice@example.com\"}\n\tf.dir.emails[\"alice@example.com\"] = \"alice\"\n\tf.dir.ticketRoutes[\"REL-PROD\"] = domain.EnvProd\n\n\tseedWithBuilder := func(id domain.ArtifactID, builder domain.AuthorHandle) {\n\t\tf.seedSigned(id)\n\t\tart := f.catalog.artifacts[id]\n\t\tart.BuiltBy = builder\n\t\tf.catalog.artifacts[id] = art\n\t}\n\tseedWithBuilder(\"safe@v1\", \"carol\")\n\tseedWithBuilder(\"borderline@v1\", \"dave\")\n\tseedWithBuilder(\"risky1@v1\", \"bob\")\n\tseedWithBuilder(\"risky2@v1\", \"bob\")\n\tseedWithBuilder(\"ghost@v1\", \"missing-builder\")\n\n\tctx := auth.WithCaller(context.Background(), domain.Caller{Subject: \"sre\", Team: \"oncall\"})\n\n\t// 1. DryRun: builder risk 45 passes prod; risk 50 and 75 block prod; duplicate builder looked up once.\n\tif dec, err := f.svc.DryRun(ctx, DryRunRequest{\n\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"safe@v1\"}, Env: domain.EnvProd,\n\t}); err != nil || !dec.Allowed {\n\t\tt.Fatalf(\"DryRun safe builder = (%+v, %v), want allowed\", dec, err)\n\t}\n\tdec, err := f.svc.DryRun(ctx, DryRunRequest{\n\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"safe@v1\", \"borderline@v1\", \"risky1@v1\", \"risky2@v1\"}, Env: domain.EnvProd,\n\t})\n\tif err != nil {\n\t\tt.Fatalf(\"DryRun risky builders: %v\", err)\n\t}\n\tif dec.Allowed || !dec.Assessments[0].Allowed || dec.Assessments[1].Allowed || dec.Assessments[2].Allowed || dec.Assessments[3].Allowed {\n\t\tt.Fatalf(\"unexpected DryRun assessments: %+v\", dec)\n\t}\n\twantReasons := []string{\n\t\t`borderline@v1 [artifact-builder-risk]: artifact builder \"dave\" risk score 50 meets or exceeds prod limit 50`,\n\t\t`risky1@v1 [artifact-builder-risk]: artifact builder \"bob\" risk score 75 meets or exceeds prod limit 50`,\n\t\t`risky2@v1 [artifact-builder-risk]: artifact builder \"bob\" risk score 75 meets or exceeds prod limit 50`,\n\t}\n\tif diff := cmp.Diff(wantReasons, dec.BlockingReasons); diff != \"\" {\n\t\tt.Fatalf(\"DryRun blockers mismatch (-want +got):\\n%s\", diff)\n\t}\n\tif f.dir.authorCalls[\"bob\"] != 1 {\n\t\tt.Fatalf(\"expected 1 deduplicated bob lookup across 2 risky artifacts, got %d\", f.dir.authorCalls[\"bob\"])\n\t}\n\n\t// Staging allows high-risk builder.\n\tif stagingDec, err := f.svc.DryRun(ctx, DryRunRequest{\n\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"risky1@v1\"}, Env: domain.EnvStaging,\n\t}); err != nil || !stagingDec.Allowed {\n\t\tt.Fatalf(\"DryRun staging risky builder = (%+v, %v), want allowed\", stagingDec, err)\n\t}\n\n\t// 2. Promote: blocks prod (via ticket route) with 0 ledger writes; allows staging.\n\tpromBlk, err := f.svc.Promote(ctx, PromoteRequest{\n\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"risky1@v1\"}, TicketID: \"REL-PROD\",\n\t})\n\tif err != nil {\n\t\tt.Fatalf(\"Promote risky builder: %v\", err)\n\t}\n\tif promBlk.Decision.Allowed || promBlk.Receipt != nil || promBlk.Audit != nil || len(f.ledger.recorded) != 0 {\n\t\tt.Fatalf(\"expected blocked Promote with no ledger write: %+v (writes=%d)\", promBlk, len(f.ledger.recorded))\n\t}\n\n\t// 3. CommitPromote (git-tag): blocks prod with 0 ledger writes even without DeliveryID.\n\twhBlk, err := f.svc.CommitPromote(ctx, CommitPromoteRequest{\n\t\tCommitSHA: \"sha-alice\", Artifacts: []domain.ArtifactID{\"borderline@v1\"}, Env: domain.EnvProd,\n\t})\n\tif err != nil {\n\t\tt.Fatalf(\"CommitPromote risky builder: %v\", err)\n\t}\n\tif whBlk.Decision.Allowed || whBlk.Receipt != nil || len(f.ledger.recorded) != 0 {\n\t\tt.Fatalf(\"expected blocked CommitPromote: %+v (writes=%d)\", whBlk, len(f.ledger.recorded))\n\t}\n\n\t// 4. BatchCheck: allows dev/staging, blocks prod, deduplicates builder lookup across deployments.\n\tbobBefore := f.dir.authorCalls[\"bob\"]\n\taliceBefore := f.dir.authorCalls[\"alice\"]\n\tbatch, err := f.svc.BatchCheck(ctx, BatchCheckRequest{\n\t\tAuthor: \"alice\",\n\t\tDeployments: []DeploymentTarget{\n\t\t\t{Env: domain.EnvDev, Artifacts: []domain.ArtifactID{\"safe@v1\", \"risky1@v1\"}},\n\t\t\t{Env: domain.EnvStaging, Artifacts: []domain.ArtifactID{\"safe@v1\", \"risky1@v1\"}},\n\t\t\t{Env: domain.EnvProd, Artifacts: []domain.ArtifactID{\"safe@v1\", \"risky1@v1\"}},\n\t\t},\n\t})\n\tif err != nil {\n\t\tt.Fatalf(\"BatchCheck: %v\", err)\n\t}\n\tif batch.Allowed || !batch.Deployments[0].Allowed || !batch.Deployments[1].Allowed || batch.Deployments[2].Allowed {\n\t\tt.Fatalf(\"unexpected BatchCheck allowed flags: %+v\", batch)\n\t}\n\twantProdBlockers := []string{\n\t\t`risky1@v1 [artifact-builder-risk]: artifact builder \"bob\" risk score 75 meets or exceeds prod limit 50`,\n\t}\n\tif diff := cmp.Diff(wantProdBlockers, batch.Deployments[2].BlockingReasons); diff != \"\" {\n\t\tt.Fatalf(\"BatchCheck prod blockers mismatch (-want +got):\\n%s\", diff)\n\t}\n\tif f.dir.authorCalls[\"bob\"]-bobBefore != 1 || f.dir.authorCalls[\"alice\"]-aliceBefore != 1 {\n\t\tt.Fatalf(\"expected 1 lookup each for bob \u0026 alice in batch-check, got bob=%d alice=%d\",\n\t\t\tf.dir.authorCalls[\"bob\"]-bobBefore, f.dir.authorCalls[\"alice\"]-aliceBefore)\n\t}\n\n\t// 5. Missing builder in Directory propagates ErrNotFound across all 4 use cases.\n\tif _, err := f.svc.DryRun(ctx, DryRunRequest{\n\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"ghost@v1\"}, Env: domain.EnvProd,\n\t}); !errors.Is(err, domain.ErrNotFound) {\n\t\tt.Fatalf(\"DryRun missing builder err = %v, want ErrNotFound\", err)\n\t}\n\tif _, err := f.svc.Promote(ctx, PromoteRequest{\n\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"ghost@v1\"}, TicketID: \"REL-1\", ExplicitEnv: domain.EnvProd,\n\t}); !errors.Is(err, domain.ErrNotFound) {\n\t\tt.Fatalf(\"Promote missing builder err = %v, want ErrNotFound\", err)\n\t}\n\tif _, err := f.svc.CommitPromote(ctx, CommitPromoteRequest{\n\t\tCommitSHA: \"sha-alice\", Artifacts: []domain.ArtifactID{\"ghost@v1\"}, Env: domain.EnvProd, DeliveryID: \"CI-1\",\n\t}); !errors.Is(err, domain.ErrNotFound) {\n\t\tt.Fatalf(\"CommitPromote missing builder err = %v, want ErrNotFound\", err)\n\t}\n\tif _, err := f.svc.BatchCheck(ctx, BatchCheckRequest{\n\t\tAuthor: \"alice\", Deployments: []DeploymentTarget{{Env: domain.EnvProd, Artifacts: []domain.ArtifactID{\"ghost@v1\"}}},\n\t}); !errors.Is(err, domain.ErrNotFound) {\n\t\tt.Fatalf(\"BatchCheck missing builder err = %v, want ErrNotFound\", err)\n\t}\n}"
+        },
+        "godi": {
+          "file": "demo/gatekeeper/builder_risk_policy_test.go",
+          "funcName": "setUpBuilderRiskPolicy + TestBuilderRiskPolicy_*",
+          "collaborators": 0,
+          "collaboratorList": [],
+          "unrelatedFixtures": [
+            "None — only ArtifactRecord, Environment, and ProducingEntries[AuthorEntityScope] via fakesource"
+          ],
+          "verifies": "Real fx MultiBinder wiring (buildPolicyWithFx), prod boundary (49 vs 50), lazy skip on staging/dev/empty BuiltBy, and all 3 upstream error paths.",
+          "code": "type builderRiskPolicyController struct {\n\tartifact    domain.ArtifactRecord\n\tartifactErr error\n\tenv         domain.Environment\n\tenvErr      error\n\tauthorRisks []fakesource.Entry[AuthorEntityScope, domain.AuthorRiskScore]\n}\n\nfunc setUpBuilderRiskPolicy(t *testing.T, scopeToken ArtifactScope) (\n\tsource.Source[ArtifactScope, domain.PolicyVerdict],\n\t*builderRiskPolicyController,\n) {\n\tt.Helper()\n\tctrl := \u0026builderRiskPolicyController{}\n\tsut := buildPolicyWithFx(t,\n\t\tprovideBuilderRiskPolicy(),\n\t\tfx.Supply(\n\t\t\tfakesource.Producing(t, scopeToken.Entity, \u0026ctrl.artifact, \u0026ctrl.artifactErr),\n\t\t\tfakesource.Producing(t, scopeToken.Env, \u0026ctrl.env, \u0026ctrl.envErr),\n\t\t\tfakesource.ProducingEntries(t, \u0026ctrl.authorRisks),\n\t\t),\n\t)\n\treturn sut, ctrl\n}\n\nfunc TestBuilderRiskPolicy_evaluatesProdThresholdAndSkipsNonProdOrEmptyBuilder(t *testing.T) {\n\tscopeToken := ArtifactScope{\n\t\tAuthor: opaqueAuthorScope{},\n\t\tEnv:    opaqueEnvScope{},\n\t\tEntity: ArtifactEntityScope{ID: \"api@v1\"},\n\t}\n\tcases := []struct {\n\t\tname        string\n\t\tenv         domain.Environment\n\t\tbuiltBy     domain.AuthorHandle\n\t\tbuilderRisk domain.AuthorRiskScore\n\t\twant        domain.PolicyVerdict\n\t}{\n\t\t{\n\t\t\tname:        \"passes prod at risk 0\",\n\t\t\tenv:         domain.EnvProd,\n\t\t\tbuiltBy:     \"alice\",\n\t\t\tbuilderRisk: 0,\n\t\t\twant:        domain.PolicyVerdict{Policy: \"artifact-builder-risk\", Passed: true, Reason: \"artifact builder risk score within prod limit\"},\n\t\t},\n\t\t{\n\t\t\tname:        \"passes prod at risk 49\",\n\t\t\tenv:         domain.EnvProd,\n\t\t\tbuiltBy:     \"carol\",\n\t\t\tbuilderRisk: 49,\n\t\t\twant:        domain.PolicyVerdict{Policy: \"artifact-builder-risk\", Passed: true, Reason: \"artifact builder risk score within prod limit\"},\n\t\t},\n\t\t{\n\t\t\tname:        \"blocks prod at exact 50 boundary\",\n\t\t\tenv:         domain.EnvProd,\n\t\t\tbuiltBy:     \"dave\",\n\t\t\tbuilderRisk: 50,\n\t\t\twant:        domain.PolicyVerdict{Policy: \"artifact-builder-risk\", Passed: false, Reason: `artifact builder \"dave\" risk score 50 meets or exceeds prod limit 50`},\n\t\t},\n\t\t{\n\t\t\tname:        \"blocks prod at risk 75\",\n\t\t\tenv:         domain.EnvProd,\n\t\t\tbuiltBy:     \"bob\",\n\t\t\tbuilderRisk: 75,\n\t\t\twant:        domain.PolicyVerdict{Policy: \"artifact-builder-risk\", Passed: false, Reason: `artifact builder \"bob\" risk score 75 meets or exceeds prod limit 50`},\n\t\t},\n\t\t{\n\t\t\tname:    \"skips author risk lookup in staging\",\n\t\t\tenv:     domain.EnvStaging,\n\t\t\tbuiltBy: \"bob\",\n\t\t\twant:    domain.PolicyVerdict{Policy: \"artifact-builder-risk\", Passed: true, Reason: \"artifact builder risk threshold enforced in prod only\"},\n\t\t},\n\t\t{\n\t\t\tname:    \"skips author risk lookup in dev\",\n\t\t\tenv:     domain.EnvDev,\n\t\t\tbuiltBy: \"bob\",\n\t\t\twant:    domain.PolicyVerdict{Policy: \"artifact-builder-risk\", Passed: true, Reason: \"artifact builder risk threshold enforced in prod only\"},\n\t\t},\n\t\t{\n\t\t\tname:    \"passes prod when BuiltBy is empty without calling AuthorRisk\",\n\t\t\tenv:     domain.EnvProd,\n\t\t\tbuiltBy: \"\",\n\t\t\twant:    domain.PolicyVerdict{Policy: \"artifact-builder-risk\", Passed: true, Reason: \"no artifact builder recorded\"},\n\t\t},\n\t}\n\n\tfor _, tc := range cases {\n\t\tt.Run(tc.name, func(t *testing.T) {\n\t\t\tsut, ctrl := setUpBuilderRiskPolicy(t, scopeToken)\n\t\t\tctrl.env = tc.env\n\t\t\tctrl.artifact = domain.ArtifactRecord{ID: \"api@v1\", BuiltBy: tc.builtBy}\n\t\t\tif tc.env == domain.EnvProd \u0026\u0026 tc.builtBy != \"\" {\n\t\t\t\tctrl.authorRisks = []fakesource.Entry[AuthorEntityScope, domain.AuthorRiskScore]{\n\t\t\t\t\t{Scope: AuthorEntityScope{Handle: tc.builtBy}, Value: tc.builderRisk},\n\t\t\t\t}\n\t\t\t}\n\n\t\t\tctx := scope.EnterKeyed[AuthorEntityScope](t.Context())\n\t\t\tctx = scope.Enter(ctx, scopeToken)\n\t\t\tgot, err := sut(ctx, scopeToken)\n\t\t\tif err != nil {\n\t\t\t\tt.Fatalf(\"sut: %v\", err)\n\t\t\t}\n\t\t\tif diff := cmp.Diff(tc.want, got); diff != \"\" {\n\t\t\t\tt.Fatalf(\"PolicyVerdict mismatch (-want +got):\\n%s\", diff)\n\t\t\t}\n\t\t})\n\t}\n}"
         }
       }
     ],
@@ -337,7 +382,7 @@ window.COMPARISON_DATA = {
         "bullets": [
           "7 one-line calls inside setUpIntegration: artifactstest, directorytest, gitrepotest, keystoretest, policyfiletest, ledgertest, clocktest.",
           "External package gatekeeper_test: tests strictly over http.Handler with zero internal scopes, zero internal handlers, and zero fx.Replace cutoffs.",
-          "Step 1 adds 1 policyfiletest.Module(t) call, Steps 2–3 and 5–6 change 0 lines of setUpIntegration (SeedTicketRoute is already in directorytest), and Step 4 adds 1 gitrepotest.Module(t) call."
+          "Step 1 adds 1 policyfiletest.Module(t) call, Steps 2–3 and 5–7 change 0 lines of setUpIntegration (SeedTicketRoute is already in directorytest, and AuthorEntityScope reuses it), and Step 4 adds 1 gitrepotest.Module(t) call."
         ],
         "code": "type integrationController struct {\n\tnow        time.Time\n\tartifacts  *artifactstest.Controller\n\tdirectory  *directorytest.Controller\n\tgitRepo    *gitrepotest.Controller\n\tkeystore   *keystoretest.Controller\n\tpolicyFile *policyfiletest.Controller\n\tledger     *ledgertest.Controller\n\tclock      *clocktest.Controller\n}\n\n// setUpIntegration wires the unmodified production ServiceModule() against the\n// behavioral *test modules owned by each outside-world collaborator package.\nfunc setUpIntegration(t *testing.T) (http.Handler, *integrationController) {\n\tt.Helper()\n\tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n\tartMod, artCtrl := artifactstest.Module(t)\n\tdirMod, dirCtrl := directorytest.Module(t)\n\trepoMod, repoCtrl := gitrepotest.Module(t)\n\tksMod, ksCtrl := keystoretest.Module(t)\n\tpfMod, pfCtrl := policyfiletest.Module(t)\n\tledMod, ledCtrl := ledgertest.Module(t)\n\tclkMod, clkCtrl := clocktest.Module(t, now)\n\n\tvar handler http.Handler\n\tapp := fxtest.New(t,\n\t\tfx.NopLogger,\n\t\tartMod, dirMod, repoMod, ksMod, pfMod, ledMod, clkMod,\n\t\tfx.Supply(\n\t\t\t\u0026http.Client{},\n\t\t\tgatekeeper.FreshnessConfig{MaxProdAge: 24 * time.Hour},\n\t\t\tgatekeeper.HTTPConfig{MaxBodyBytes: wire.DefaultMaxBodyBytes},\n\t\t),\n\t\tauth.Module(),\n\t\tgatekeeper.ServiceModule(),\n\t\tfx.Populate(\u0026handler),\n\t)\n\tapp.RequireStart()\n\tt.Cleanup(app.RequireStop)\n\n\treturn handler, \u0026integrationController{\n\t\tnow:        now,\n\t\tartifacts:  artCtrl,\n\t\tdirectory:  dirCtrl,\n\t\tgitRepo:    repoCtrl,\n\t\tkeystore:   ksCtrl,\n\t\tpolicyFile: pfCtrl,\n\t\tledger:     ledCtrl,\n\t\tclock:      clkCtrl,\n\t}\n}"
       }
@@ -346,6 +391,7 @@ window.COMPARISON_DATA = {
   "steps": [
     {
       "index": 0,
+      "stepLabel": "Step 0",
       "id": "step-0",
       "shortTitle": "Step 0: Baseline",
       "title": "Step 0 — Baseline Release Gatekeeper (DryRun + Promote)",
@@ -366,7 +412,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "direct collabs + data",
       "collabTestConv": "bespoke harness + 5 collabs",
       "godi": {
-        "commitSHA": "d33fe81",
+        "commitSHA": "09f0b32",
         "commitMessage": "Step 0 (godi): Baseline Release Gatekeeper (DryRun + Promote)",
         "metrics": {
           "existingProdModified": 0,
@@ -907,7 +953,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "b91d548",
+        "commitSHA": "29bf88c",
         "commitMessage": "Step 0 (conventional): Baseline Release Gatekeeper (DryRun + Promote)",
         "metrics": {
           "existingProdModified": 0,
@@ -994,6 +1040,7 @@ window.COMPARISON_DATA = {
     },
     {
       "index": 1,
+      "stepLabel": "Step 1",
       "id": "step-1",
       "shortTitle": "Step 1: Freeze Policy",
       "title": "Step 1 — Add cross-cutting freeze-window policy reading live freeze.json",
@@ -1014,7 +1061,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "0 (policy) / 1 (policyfile)",
       "collabTestConv": "6 collabs + freeze.json harness",
       "godi": {
-        "commitSHA": "88b4941",
+        "commitSHA": "d04720c",
         "commitMessage": "Step 1 (godi): Add freeze-window gate policy reading live freeze.json",
         "metrics": {
           "existingProdModified": 1,
@@ -1562,7 +1609,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "1129e34",
+        "commitSHA": "4080c6d",
         "commitMessage": "Step 1 (conventional): Add freeze-window gate policy reading live freeze.json",
         "metrics": {
           "existingProdModified": 2,
@@ -1648,6 +1695,7 @@ window.COMPARISON_DATA = {
     },
     {
       "index": 2,
+      "stepLabel": "Step 2",
       "id": "step-2",
       "shortTitle": "Step 2: Risk Diamond",
       "title": "Step 2 — Extract AuthorRiskScore diamond \u0026 add author-risk gate policy",
@@ -1668,7 +1716,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "0 collaborators (pure fx unit test)",
       "collabTestConv": "6 collabs + signed artifacts",
       "godi": {
-        "commitSHA": "fb8731c",
+        "commitSHA": "7646302",
         "commitMessage": "Step 2 (godi): Extract AuthorRiskScore diamond and add author-risk policy",
         "metrics": {
           "existingProdModified": 2,
@@ -2262,7 +2310,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "a925f7c",
+        "commitSHA": "615f83f",
         "commitMessage": "Step 2 (conventional): Extract AuthorRiskScore diamond and add author-risk policy",
         "metrics": {
           "existingProdModified": 2,
@@ -2348,6 +2396,7 @@ window.COMPARISON_DATA = {
     },
     {
       "index": 3,
+      "stepLabel": "Step 3",
       "id": "step-3",
       "shortTitle": "Step 3: Lazy Ticket Routing",
       "title": "Step 3 — Make Promote destination.env optional (lazy ticket routing)",
@@ -2368,7 +2417,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "1 (directorytest only)",
       "collabTestConv": "6 collabs + new fake HTTP route",
       "godi": {
-        "commitSHA": "0a14aea",
+        "commitSHA": "71f25b0",
         "commitMessage": "Step 3 (godi): Make Promote destination.env optional with lazy ticket routing",
         "metrics": {
           "existingProdModified": 3,
@@ -2983,7 +3032,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "36d50f3",
+        "commitSHA": "6cc800c",
         "commitMessage": "Step 3 (conventional): Make Promote destination.env optional with lazy ticket routing",
         "metrics": {
           "existingProdModified": 2,
@@ -3069,6 +3118,7 @@ window.COMPARISON_DATA = {
     },
     {
       "index": 4,
+      "stepLabel": "Step 4",
       "id": "step-4",
       "shortTitle": "Step 4: Git-Tag Webhook",
       "title": "Step 4 — Add POST /webhooks/git-tag with parallel git + directory chain",
@@ -3089,7 +3139,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "2 direct fakes (gitrepo + directory)",
       "collabTestConv": "7 collabs + git init + /v1/users mux",
       "godi": {
-        "commitSHA": "7646d59",
+        "commitSHA": "a514b66",
         "commitMessage": "Step 4 (godi): Add POST /webhooks/git-tag with parallel git + directory resolution",
         "metrics": {
           "existingProdModified": 3,
@@ -3775,7 +3825,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "75cd008",
+        "commitSHA": "3aa164c",
         "commitMessage": "Step 4 (conventional): Add POST /webhooks/git-tag with parallel git + directory resolution",
         "metrics": {
           "existingProdModified": 2,
@@ -3861,6 +3911,7 @@ window.COMPARISON_DATA = {
     },
     {
       "index": 5,
+      "stepLabel": "Step 5",
       "id": "step-5",
       "shortTitle": "Step 5: 3-Lifetime \u0026 Keyed Pool",
       "title": "Step 5 — Add POST /v1/deployments/batch-check across 3 lifetimes + keyed entity dedup",
@@ -3881,7 +3932,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "0 collaborators (pure fx unit tests)",
       "collabTestConv": "7 collabs (second orchestrator + harness)",
       "godi": {
-        "commitSHA": "43d90c9",
+        "commitSHA": "5dc01ec",
         "commitMessage": "Step 5 (godi): Add POST /v1/deployments/batch-check with 3-lifetime scopes and keyed ArtifactEntityScope",
         "metrics": {
           "existingProdModified": 19,
@@ -4689,7 +4740,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "7764177",
+        "commitSHA": "8af6424",
         "commitMessage": "Step 5 (conventional): Add POST /v1/deployments/batch-check with 3-lifetime orchestration and artifact dedup",
         "metrics": {
           "existingProdModified": 2,
@@ -4775,6 +4826,7 @@ window.COMPARISON_DATA = {
     },
     {
       "index": 6,
+      "stepLabel": "Step 6",
       "id": "step-6",
       "shortTitle": "Step 6: Post-Write Audit",
       "title": "Step 6 — Add post-write PromotionAudit via receipt-carrying PromotedScope",
@@ -4795,7 +4847,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "1 (ledgertest only)",
       "collabTestConv": "7 collabs + full HTTP promote",
       "godi": {
-        "commitSHA": "232b245",
+        "commitSHA": "b1b692e",
         "commitMessage": "Step 6 (godi): Add post-write PromotionAudit via receipt-carrying PromotedScope",
         "metrics": {
           "existingProdModified": 4,
@@ -4803,17 +4855,17 @@ window.COMPARISON_DATA = {
           "existingUnitTestsModified": 2,
           "existingIntegrationTestsModified": 1,
           "newProdFiles": 1,
-          "newTestFiles": 2,
+          "newTestFiles": 1,
           "newUnitTestFiles": 1,
           "totalProdFiles": 34,
-          "totalTestFiles": 36,
+          "totalTestFiles": 35,
           "totalUnitTestFiles": 33,
           "prodLinesAdded": 142,
           "prodLinesRemoved": 3,
-          "testLinesAdded": 482,
+          "testLinesAdded": 441,
           "testLinesRemoved": 1,
           "totalProdLines": 2251,
-          "totalTestLines": 5703,
+          "totalTestLines": 5662,
           "coverage": "100.0%"
         },
         "files": [
@@ -4912,18 +4964,6 @@ window.COMPARISON_DATA = {
             "removed": 0,
             "lines": 254,
             "diff": "diff --git a/demo/gatekeeper/promotion_audit_test.go b/demo/gatekeeper/promotion_audit_test.go\nnew file mode 100644\nindex 0000000..47b7728\n--- /dev/null\n+++ b/demo/gatekeeper/promotion_audit_test.go\n@@ -0,0 +1,254 @@\n+package gatekeeper\n+\n+import (\n+\t\"errors\"\n+\t\"testing\"\n+\t\"time\"\n+\n+\t\"github.com/google/go-cmp/cmp\"\n+\t\"go.uber.org/fx\"\n+\n+\t\"github.com/dustinheestand/godi/demo/collab/ledger\"\n+\t\"github.com/dustinheestand/godi/demo/collab/ledger/ledgertest\"\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+\t\"github.com/dustinheestand/godi/fakesource\"\n+\t\"github.com/dustinheestand/godi/scope\"\n+\t\"github.com/dustinheestand/godi/source\"\n+)\n+\n+type promotionAuditController struct {\n+\trisk      domain.AuthorRiskScore\n+\triskErr   error\n+\tfreeze    domain.FreezeWindow\n+\tfreezeErr error\n+\tartifacts []fakesource.Entry[ArtifactEntityScope, domain.ArtifactRecord]\n+\tledger    *ledgertest.Controller\n+\trawLedger *ledger.Ledger\n+}\n+\n+func setUpPromotionAudit(\n+\tt *testing.T,\n+\tpreToken GateScope,\n+\textraOpts ...fx.Option,\n+) (source.Source[PromotedScope, domain.PromotionAudit], *promotionAuditController) {\n+\tt.Helper()\n+\tctrl := \u0026promotionAuditController{}\n+\tledMod, ledCtrl := ledgertest.Module(t)\n+\tctrl.ledger = ledCtrl\n+\tvar rawLedger *ledger.Ledger\n+\topts := []fx.Option{\n+\t\tprovidePromotionAudit(),\n+\t\tledMod,\n+\t\tfx.Supply(\n+\t\t\tfakesource.Producing[AuthorScope](t, preToken, \u0026ctrl.risk, \u0026ctrl.riskErr),\n+\t\t\tfakesource.Producing[GateScope](t, preToken, \u0026ctrl.freeze, \u0026ctrl.freezeErr),\n+\t\t\tfakesource.ProducingEntries(t, \u0026ctrl.artifacts),\n+\t\t),\n+\t\tfx.Populate(\u0026rawLedger),\n+\t}\n+\topts = append(opts, extraOpts...)\n+\tsut := buildWithFx[source.Source[PromotedScope, domain.PromotionAudit]](t, opts...)\n+\tctrl.rawLedger = rawLedger\n+\treturn sut, ctrl\n+}\n+\n+func TestPromotionAuditSource_buildsAuditWithPostCommitLedgerCount(t *testing.T) {\n+\tpreToken := opaqueGateScope{}\n+\tnow := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)\n+\tsut, ctrl := setUpPromotionAudit(t, preToken)\n+\n+\t// Record one staging promotion and two prod promotions in the real temp ledger.\n+\tif _, err := ctrl.rawLedger.RecordPromotion(t.Context(), ledger.RecordInput{\n+\t\tEnv: domain.EnvStaging, ArtifactIDs: []domain.ArtifactID{\"api@v0\"},\n+\t\tPromotedBy: \"alice\", TicketID: \"REL-0\", Now: now.Add(-2 * time.Hour),\n+\t}); err != nil {\n+\t\tt.Fatalf(\"seed staging: %v\", err)\n+\t}\n+\tif _, err := ctrl.rawLedger.RecordPromotion(t.Context(), ledger.RecordInput{\n+\t\tEnv: domain.EnvProd, ArtifactIDs: []domain.ArtifactID{\"api@v0\"},\n+\t\tPromotedBy: \"alice\", TicketID: \"REL-1\", Now: now.Add(-1 * time.Hour),\n+\t}); err != nil {\n+\t\tt.Fatalf(\"seed prod 1: %v\", err)\n+\t}\n+\treceipt, err := ctrl.rawLedger.RecordPromotion(t.Context(), ledger.RecordInput{\n+\t\tEnv: domain.EnvProd, ArtifactIDs: []domain.ArtifactID{\"api@v1\", \"web@v1\"},\n+\t\tPromotedBy: \"alice\", TicketID: \"REL-2\", Now: now,\n+\t})\n+\tif err != nil {\n+\t\tt.Fatalf(\"seed prod 2: %v\", err)\n+\t}\n+\n+\tctrl.risk = 10\n+\tctrl.artifacts = []fakesource.Entry[ArtifactEntityScope, domain.ArtifactRecord]{\n+\t\t{\n+\t\t\tScope: ArtifactEntityScope{ID: \"api@v1\"},\n+\t\t\tValue: domain.ArtifactRecord{ID: \"api@v1\", Digest: \"sha256:api\", CommitSHA: \"aaa111\", BuiltBy: \"alice\"},\n+\t\t},\n+\t\t{\n+\t\t\tScope: ArtifactEntityScope{ID: \"web@v1\"},\n+\t\t\tValue: domain.ArtifactRecord{ID: \"web@v1\", Digest: \"sha256:web\", CommitSHA: \"bbb222\", BuiltBy: \"bob\"},\n+\t\t},\n+\t}\n+\n+\tpost := PromotedScope{Pre: preToken, Receipt: receipt}\n+\tctx := scope.EnterKeyed[ArtifactEntityScope](t.Context())\n+\tctx = scope.Enter(ctx, post)\n+\n+\tgot, err := sut(ctx, post)\n+\tif err != nil {\n+\t\tt.Fatalf(\"sut: %v\", err)\n+\t}\n+\twant := domain.PromotionAudit{\n+\t\tPromotionID:       \"promo-0003\",\n+\t\tLedgerVersion:     3,\n+\t\tTicketID:          \"REL-2\",\n+\t\tTargetEnv:         domain.EnvProd,\n+\t\tInitiator:         \"alice\",\n+\t\tInitiatorRisk:     10,\n+\t\tEmergencyOverride: false,\n+\t\tEnvPromotionCount: 2,\n+\t\tArtifacts: []domain.PromotedArtifactAudit{\n+\t\t\t{ArtifactID: \"api@v1\", Digest: \"sha256:api\", CommitSHA: \"aaa111\", BuiltBy: \"alice\"},\n+\t\t\t{ArtifactID: \"web@v1\", Digest: \"sha256:web\", CommitSHA: \"bbb222\", BuiltBy: \"bob\"},\n+\t\t},\n+\t}\n+\tif diff := cmp.Diff(want, got); diff != \"\" {\n+\t\tt.Fatalf(\"PromotionAudit mismatch (-want +got):\\n%s\", diff)\n+\t}\n+}\n+\n+func TestPromotionAuditSource_emergencyOverrideDetection(t *testing.T) {\n+\tpreToken := opaqueGateScope{}\n+\tnow := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)\n+\tactiveWindow := domain.FreezeWindow{\n+\t\tStart:  now.Add(-1 * time.Hour),\n+\t\tEnd:    now.Add(2 * time.Hour),\n+\t\tReason: \"holiday freeze\",\n+\t}\n+\tcases := []struct {\n+\t\tname         string\n+\t\tenv          domain.Environment\n+\t\tfreeze       domain.FreezeWindow\n+\t\trecordedAt   time.Time\n+\t\twantOverride bool\n+\t}{\n+\t\t{\n+\t\t\tname:         \"prod within active freeze window\",\n+\t\t\tenv:          domain.EnvProd,\n+\t\t\tfreeze:       activeWindow,\n+\t\t\trecordedAt:   now,\n+\t\t\twantOverride: true,\n+\t\t},\n+\t\t{\n+\t\t\tname:         \"prod at exact window start\",\n+\t\t\tenv:          domain.EnvProd,\n+\t\t\tfreeze:       activeWindow,\n+\t\t\trecordedAt:   activeWindow.Start,\n+\t\t\twantOverride: true,\n+\t\t},\n+\t\t{\n+\t\t\tname:         \"prod at exact window end is outside\",\n+\t\t\tenv:          domain.EnvProd,\n+\t\t\tfreeze:       activeWindow,\n+\t\t\trecordedAt:   activeWindow.End,\n+\t\t\twantOverride: false,\n+\t\t},\n+\t\t{\n+\t\t\tname:         \"staging during active freeze is not override\",\n+\t\t\tenv:          domain.EnvStaging,\n+\t\t\tfreeze:       activeWindow,\n+\t\t\trecordedAt:   now,\n+\t\t\twantOverride: false,\n+\t\t},\n+\t\t{\n+\t\t\tname:         \"prod with no freeze window\",\n+\t\t\tenv:          domain.EnvProd,\n+\t\t\tfreeze:       domain.FreezeWindow{},\n+\t\t\trecordedAt:   now,\n+\t\t\twantOverride: false,\n+\t\t},\n+\t}\n+\n+\tfor _, tc := range cases {\n+\t\tt.Run(tc.name, func(t *testing.T) {\n+\t\t\tsut, ctrl := setUpPromotionAudit(t, preToken)\n+\t\t\tctrl.freeze = tc.freeze\n+\t\t\tctrl.artifacts = []fakesource.Entry[ArtifactEntityScope, domain.ArtifactRecord]{\n+\t\t\t\t{Scope: ArtifactEntityScope{ID: \"api@v1\"}, Value: domain.ArtifactRecord{ID: \"api@v1\"}},\n+\t\t\t}\n+\t\t\treceipt := domain.PromotionReceipt{\n+\t\t\t\tPromotionID:   \"promo-0001\",\n+\t\t\t\tEnv:           tc.env,\n+\t\t\t\tArtifactIDs:   []domain.ArtifactID{\"api@v1\"},\n+\t\t\t\tPromotedBy:    \"alice\",\n+\t\t\t\tTicketID:      \"REL-1\",\n+\t\t\t\tRecordedAt:    tc.recordedAt,\n+\t\t\t\tLedgerVersion: 1,\n+\t\t\t}\n+\t\t\tpost := PromotedScope{Pre: preToken, Receipt: receipt}\n+\t\t\tctx := scope.EnterKeyed[ArtifactEntityScope](t.Context())\n+\t\t\tctx = scope.Enter(ctx, post)\n+\n+\t\t\tgot, err := sut(ctx, post)\n+\t\t\tif err != nil {\n+\t\t\t\tt.Fatalf(\"sut: %v\", err)\n+\t\t\t}\n+\t\t\tif got.EmergencyOverride != tc.wantOverride {\n+\t\t\t\tt.Fatalf(\"EmergencyOverride = %t, want %t\", got.EmergencyOverride, tc.wantOverride)\n+\t\t\t}\n+\t\t})\n+\t}\n+}\n+\n+func TestPromotionAuditSource_propagatesUpstreamErrors(t *testing.T) {\n+\tpreToken := opaqueGateScope{}\n+\tboom := errors.New(\"boom\")\n+\treceipt := domain.PromotionReceipt{\n+\t\tPromotionID: \"promo-0001\",\n+\t\tEnv:         domain.EnvProd,\n+\t\tArtifactIDs: []domain.ArtifactID{\"api@v1\"},\n+\t}\n+\tcases := []struct {\n+\t\tname        string\n+\t\triskErr     error\n+\t\tfreezeErr   error\n+\t\tartifactErr error\n+\t\twantErr     error\n+\t}{\n+\t\t{name: \"risk\", riskErr: boom, wantErr: boom},\n+\t\t{name: \"freeze\", freezeErr: boom, wantErr: boom},\n+\t\t{name: \"artifact\", artifactErr: boom, wantErr: boom},\n+\t}\n+\n+\tfor _, tc := range cases {\n+\t\tt.Run(tc.name, func(t *testing.T) {\n+\t\t\tsut, ctrl := setUpPromotionAudit(t, preToken)\n+\t\t\tctrl.riskErr = tc.riskErr\n+\t\t\tctrl.freezeErr = tc.freezeErr\n+\t\t\tctrl.artifacts = []fakesource.Entry[ArtifactEntityScope, domain.ArtifactRecord]{\n+\t\t\t\t{Scope: ArtifactEntityScope{ID: \"api@v1\"}, Err: tc.artifactErr},\n+\t\t\t}\n+\t\t\tpost := PromotedScope{Pre: preToken, Receipt: receipt}\n+\t\t\tctx := scope.EnterKeyed[ArtifactEntityScope](t.Context())\n+\t\t\tctx = scope.Enter(ctx, post)\n+\n+\t\t\tif _, err := sut(ctx, post); !errors.Is(err, tc.wantErr) {\n+\t\t\t\tt.Fatalf(\"got err %v, want %v\", err, tc.wantErr)\n+\t\t\t}\n+\t\t})\n+\t}\n+}\n+\n+func TestPromotionAuditSource_propagatesReceiptError(t *testing.T) {\n+\tpreToken := opaqueGateScope{}\n+\tboom := errors.New(\"receipt unavailable\")\n+\tsut, _ := setUpPromotionAudit(t, preToken,\n+\t\tfx.Replace(source.ConstErr[PromotedScope, domain.PromotionReceipt](boom)),\n+\t)\n+\tpost := PromotedScope{Pre: preToken}\n+\tctx := scope.Enter(t.Context(), post)\n+\n+\tif _, err := sut(ctx, post); !errors.Is(err, boom) {\n+\t\tt.Fatalf(\"got err %v, want %v\", err, boom)\n+\t}\n+}\n"
-          },
-          {
-            "path": "demo/gatekeeper/contract_test.go",
-            "name": "contract_test.go",
-            "category": "test",
-            "isTest": true,
-            "isIntegrationTest": true,
-            "status": "added",
-            "added": 41,
-            "removed": 0,
-            "lines": 41,
-            "diff": "diff --git a/demo/gatekeeper/contract_test.go b/demo/gatekeeper/contract_test.go\nnew file mode 100644\nindex 0000000..cecc52d\n--- /dev/null\n+++ b/demo/gatekeeper/contract_test.go\n@@ -0,0 +1,41 @@\n+package gatekeeper_test\n+\n+import (\n+\t\"net/http\"\n+\t\"testing\"\n+\n+\t\"go.uber.org/fx\"\n+\t\"go.uber.org/fx/fxtest\"\n+\n+\t\"github.com/dustinheestand/godi/demo/collab/auth\"\n+\t\"github.com/dustinheestand/godi/demo/collab/clock\"\n+\t\"github.com/dustinheestand/godi/demo/contracttest\"\n+\t\"github.com/dustinheestand/godi/demo/gatekeeper\"\n+)\n+\n+func TestContract_GodiImplementation(t *testing.T) {\n+\tcontracttest.Run(t, func(t *testing.T, deps contracttest.Deps) http.Handler {\n+\t\tvar handler http.Handler\n+\t\tapp := fxtest.New(t,\n+\t\t\tfx.NopLogger,\n+\t\t\tfx.Supply(\n+\t\t\t\tdeps.Artifacts,\n+\t\t\t\tdeps.Directory,\n+\t\t\t\tdeps.GitRepo,\n+\t\t\t\tdeps.Keystore,\n+\t\t\t\tdeps.PolicyFile,\n+\t\t\t\tdeps.Ledger,\n+\t\t\t\tdeps.Now,\n+\t\t\t\tgatekeeper.FreshnessConfig{MaxProdAge: deps.MaxProdAge},\n+\t\t\t\tgatekeeper.HTTPConfig{MaxBodyBytes: deps.MaxBodyBytes},\n+\t\t\t),\n+\t\t\tauth.Module(),\n+\t\t\tclock.Module(),\n+\t\t\tgatekeeper.ServiceModule(),\n+\t\t\tfx.Populate(\u0026handler),\n+\t\t)\n+\t\tapp.RequireStart()\n+\t\tt.Cleanup(app.RequireStop)\n+\t\treturn handler\n+\t})\n+}\n"
           },
           {
             "path": "demo/gatekeeper/integration_test.go",
@@ -5600,7 +5640,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "f032781",
+        "commitSHA": "3975796",
         "commitMessage": "Step 6 (conventional): Add post-write PromotionAudit widening evaluateGate into gateEvalResult",
         "metrics": {
           "existingProdModified": 2,
@@ -5608,17 +5648,17 @@ window.COMPARISON_DATA = {
           "existingUnitTestsModified": 0,
           "existingIntegrationTestsModified": 1,
           "newProdFiles": 0,
-          "newTestFiles": 1,
+          "newTestFiles": 0,
           "newUnitTestFiles": 0,
           "totalProdFiles": 3,
-          "totalTestFiles": 3,
+          "totalTestFiles": 2,
           "totalUnitTestFiles": 1,
           "prodLinesAdded": 83,
           "prodLinesRemoved": 20,
-          "testLinesAdded": 78,
+          "testLinesAdded": 52,
           "testLinesRemoved": 0,
           "totalProdLines": 1069,
-          "totalTestLines": 979,
+          "totalTestLines": 953,
           "coverage": "100.0%"
         },
         "files": [
@@ -5645,18 +5685,6 @@ window.COMPARISON_DATA = {
             "removed": 4,
             "lines": 510,
             "diff": "diff --git a/demo/conventional/service.go b/demo/conventional/service.go\nindex bc0f822..472a856 100644\n--- a/demo/conventional/service.go\n+++ b/demo/conventional/service.go\n@@ -1,457 +1,510 @@\n // Package conventional implements the exact same Release Gatekeeper service in\n // idiomatic, steel-manned conventional Go (explicit Service struct, staged\n // concurrent orchestration, and plain policy functions) without godi or fx.\n //\n // It shares demo/domain, demo/wire, demo/collab/*, and demo/contracttest with\n // demo/gatekeeper so both implementations can be compared apples-to-apples\n // under identical deduplication, concurrency, and testability invariants.\n package conventional\n \n import (\n \t\"cmp\"\n \t\"context\"\n \t\"errors\"\n \t\"fmt\"\n \t\"slices\"\n \t\"sync\"\n \t\"time\"\n \n \t\"github.com/dustinheestand/godi/demo/collab/artifacts\"\n \t\"github.com/dustinheestand/godi/demo/collab/auth\"\n \t\"github.com/dustinheestand/godi/demo/collab/clock\"\n \t\"github.com/dustinheestand/godi/demo/collab/directory\"\n \t\"github.com/dustinheestand/godi/demo/collab/gitrepo\"\n \t\"github.com/dustinheestand/godi/demo/collab/keystore\"\n \t\"github.com/dustinheestand/godi/demo/collab/ledger\"\n \t\"github.com/dustinheestand/godi/demo/collab/policyfile\"\n \t\"github.com/dustinheestand/godi/demo/domain\"\n )\n \n // Config holds collaborators and settings for constructing a Service.\n type Config struct {\n \tArtifacts        *artifacts.Client\n \tDirectory        *directory.Client\n \tGitRepo          *gitrepo.Client\n \tKeystore         *keystore.Store\n \tPolicyFile       *policyfile.Store\n \tLedger           *ledger.Ledger\n \tNow              clock.NowFunc\n \tMaxProdAge       time.Duration\n \tMaxBodyBytes     int64\n \tGatePolicies     []GatePolicy\n \tArtifactPolicies []ArtifactPolicy\n }\n \n // Service implements the Release Gatekeeper using conventional Go wiring and\n // explicit concurrent orchestration.\n type Service struct {\n \tartifacts        *artifacts.Client\n \tdirectory        *directory.Client\n \tgitRepo          *gitrepo.Client\n \tkeystore         *keystore.Store\n \tpolicyFile       *policyfile.Store\n \tledger           *ledger.Ledger\n \tnow              clock.NowFunc\n \tmaxBodyBytes     int64\n \tgatePolicies     []GatePolicy\n \tartifactPolicies []ArtifactPolicy\n }\n \n // NewService builds a Service with default policies when none are overridden.\n func NewService(cfg Config) *Service {\n \tgatePolicies := cfg.GatePolicies\n \tif gatePolicies == nil {\n \t\tgatePolicies = DefaultGatePolicies()\n \t}\n \tartifactPolicies := cfg.ArtifactPolicies\n \tif artifactPolicies == nil {\n \t\tartifactPolicies = DefaultArtifactPolicies(cfg.MaxProdAge)\n \t}\n \treturn \u0026Service{\n \t\tartifacts:        cfg.Artifacts,\n \t\tdirectory:        cfg.Directory,\n \t\tgitRepo:          cfg.GitRepo,\n \t\tkeystore:         cfg.Keystore,\n \t\tpolicyFile:       cfg.PolicyFile,\n \t\tledger:           cfg.Ledger,\n \t\tnow:              cfg.Now,\n \t\tmaxBodyBytes:     cfg.MaxBodyBytes,\n \t\tgatePolicies:     gatePolicies,\n \t\tartifactPolicies: artifactPolicies,\n \t}\n }\n \n // evaluateInput carries endpoint-specific inputs and lazy resolvers into the\n // shared release-gate evaluator.\n type evaluateInput struct {\n \tartifacts     []domain.ArtifactID\n \tresolveAuthor func(context.Context) (domain.AuthorHandle, error)\n \tresolveEnv    func(context.Context) (domain.Environment, error)\n }\n \n type fetchedArtifact struct {\n \trecord   domain.ArtifactRecord\n \tsigCheck domain.SignatureCheck\n \tvulns    domain.VulnReport\n }\n \n-func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.GateDecision, error) {\n+type gateEvalResult struct {\n+\tdecision  domain.GateDecision\n+\trisk      domain.AuthorRiskScore\n+\tfreeze    domain.FreezeWindow\n+\tartifacts []domain.ArtifactRecord\n+}\n+\n+func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (gateEvalResult, error) {\n \tcaller, err := extractCaller(ctx)\n \tif err != nil {\n-\t\treturn domain.GateDecision{}, err\n+\t\treturn gateEvalResult{}, err\n \t}\n \tnow := s.now()\n \n \tvar (\n \t\tauthor  domain.AuthorHandle\n \t\trisk    domain.AuthorRiskScore\n \t\ttrust   domain.TrustLevel\n \t\tenv     domain.Environment\n \t\tfreeze  domain.FreezeWindow\n \t\tfetched = make([]fetchedArtifact, len(in.artifacts))\n \t)\n \n \t// Coordinate all independent I/O branches manually so author/git/directory,\n \t// ticket-routing, freeze.json, and the per-artifact fan-out run in parallel\n \t// and execute each lookup at most once.\n \tg := newErrGroup(ctx)\n \n \tg.Go(func(ctx context.Context) error {\n \t\th, err := in.resolveAuthor(ctx)\n \t\tif err != nil {\n \t\t\treturn err\n \t\t}\n \t\tprofile, err := s.directory.LookupAuthor(ctx, h)\n \t\tif err != nil {\n \t\t\treturn fmt.Errorf(\"looking up author %q: %w\", h, err)\n \t\t}\n \t\tauthor = h\n \t\trisk = computeAuthorRiskScore(profile)\n \t\ttrust = deriveTrustLevel(risk)\n \t\treturn nil\n \t})\n \n \tg.Go(func(ctx context.Context) error {\n \t\tresolved, err := in.resolveEnv(ctx)\n \t\tif err != nil {\n \t\t\treturn err\n \t\t}\n \t\tenv = resolved\n \t\treturn nil\n \t})\n \n \tg.Go(func(ctx context.Context) error {\n \t\tw, err := s.policyFile.ReadFreezeWindow(ctx)\n \t\tif err != nil {\n \t\t\treturn fmt.Errorf(\"reading freeze window: %w\", err)\n \t\t}\n \t\tfreeze = w\n \t\treturn nil\n \t})\n \n \tfor i, id := range in.artifacts {\n \t\tg.Go(func(ctx context.Context) error {\n \t\t\tfa, err := s.fetchArtifactData(ctx, id)\n \t\t\tif err != nil {\n \t\t\t\treturn err\n \t\t\t}\n \t\t\tfetched[i] = fa\n \t\t\treturn nil\n \t\t})\n \t}\n \n \tif err := g.Wait(); err != nil {\n-\t\treturn domain.GateDecision{}, err\n+\t\treturn gateEvalResult{}, err\n \t}\n \n \tgateIn := GateEvalInput{\n \t\tAuthor: author,\n \t\tRisk:   risk,\n \t\tTrust:  trust,\n \t\tEnv:    env,\n \t\tFreeze: freeze,\n \t\tCaller: caller,\n \t\tNow:    now,\n \t}\n \tgateVerdicts := make([]domain.PolicyVerdict, len(s.gatePolicies))\n \tfor i, p := range s.gatePolicies {\n \t\tgateVerdicts[i] = p(gateIn)\n \t}\n \tslices.SortFunc(gateVerdicts, func(a, b domain.PolicyVerdict) int {\n \t\treturn cmp.Compare(a.Policy, b.Policy)\n \t})\n \n \tassessments := make([]domain.ArtifactAssessment, len(fetched))\n \tfor i, fa := range fetched {\n \t\tassessments[i] = s.assessFetchedArtifact(fa, env, trust, now)\n \t}\n \n \tdecision := domain.GateDecision{\n \t\tAllowed:        true,\n \t\tTargetEnv:      env,\n \t\tInitiator:      author,\n \t\tInitiatorTrust: trust,\n \t\tRequestedBy:    caller,\n \t\tGateVerdicts:   gateVerdicts,\n \t\tAssessments:    assessments,\n \t}\n \tfor _, v := range gateVerdicts {\n \t\tif !v.Passed {\n \t\t\tdecision.Allowed = false\n \t\t\tdecision.BlockingReasons = append(decision.BlockingReasons,\n \t\t\t\tfmt.Sprintf(\"[%s]: %s\", v.Policy, v.Reason))\n \t\t}\n \t}\n \tfor _, a := range assessments {\n \t\tif !a.Allowed {\n \t\t\tdecision.Allowed = false\n \t\t\tfor _, v := range a.Verdicts {\n \t\t\t\tif !v.Passed {\n \t\t\t\t\tdecision.BlockingReasons = append(decision.BlockingReasons,\n \t\t\t\t\t\tfmt.Sprintf(\"%s [%s]: %s\", a.ArtifactID, v.Policy, v.Reason))\n \t\t\t\t}\n \t\t\t}\n \t\t}\n \t}\n-\treturn decision, nil\n+\trecords := make([]domain.ArtifactRecord, len(fetched))\n+\tfor i, fa := range fetched {\n+\t\trecords[i] = fa.record\n+\t}\n+\treturn gateEvalResult{\n+\t\tdecision:  decision,\n+\t\trisk:      risk,\n+\t\tfreeze:    freeze,\n+\t\tartifacts: records,\n+\t}, nil\n+}\n+\n+func (s *Service) buildPromotionAudit(\n+\teval gateEvalResult,\n+\treceipt domain.PromotionReceipt,\n+) domain.PromotionAudit {\n+\tenvCount := 0\n+\tfor _, p := range s.ledger.ListPromotions() {\n+\t\tif p.Env == receipt.Env {\n+\t\t\tenvCount++\n+\t\t}\n+\t}\n+\temergencyOverride := receipt.Env == domain.EnvProd \u0026\u0026\n+\t\t!eval.freeze.Start.IsZero() \u0026\u0026\n+\t\t!receipt.RecordedAt.Before(eval.freeze.Start) \u0026\u0026\n+\t\treceipt.RecordedAt.Before(eval.freeze.End)\n+\n+\tartifacts := make([]domain.PromotedArtifactAudit, len(eval.artifacts))\n+\tfor i, r := range eval.artifacts {\n+\t\tartifacts[i] = domain.PromotedArtifactAudit{\n+\t\t\tArtifactID: r.ID,\n+\t\t\tDigest:     r.Digest,\n+\t\t\tCommitSHA:  r.CommitSHA,\n+\t\t\tBuiltBy:    r.BuiltBy,\n+\t\t}\n+\t}\n+\treturn domain.PromotionAudit{\n+\t\tPromotionID:       receipt.PromotionID,\n+\t\tLedgerVersion:     receipt.LedgerVersion,\n+\t\tTicketID:          receipt.TicketID,\n+\t\tTargetEnv:         receipt.Env,\n+\t\tInitiator:         receipt.PromotedBy,\n+\t\tInitiatorRisk:     eval.risk,\n+\t\tEmergencyOverride: emergencyOverride,\n+\t\tEnvPromotionCount: envCount,\n+\t\tArtifacts:         artifacts,\n+\t}\n }\n \n type batchDeploymentInput struct {\n \tenv       domain.Environment\n \tartifacts []domain.ArtifactID\n }\n \n // evaluateBatchCheck is a second imperative orchestrator coordinating 3\n // lifetimes and cross-deployment artifact deduplication by hand: 1\n // request-level LookupAuthor outside the loops, a manually deduplicated\n // uniqueIDs map for shared artifacts across deployments, and per-deployment\n // policy evaluation.\n func (s *Service) evaluateBatchCheck(\n \tctx context.Context,\n \tauthor domain.AuthorHandle,\n \tdeployments []batchDeploymentInput,\n ) (domain.BatchCheckResult, error) {\n \tcaller, err := extractCaller(ctx)\n \tif err != nil {\n \t\treturn domain.BatchCheckResult{}, err\n \t}\n \tnow := s.now()\n \n \tvar uniqueIDs []domain.ArtifactID\n \tindexByID := make(map[domain.ArtifactID]int)\n \tfor _, dep := range deployments {\n \t\tfor _, id := range dep.artifacts {\n \t\t\tif _, seen := indexByID[id]; !seen {\n \t\t\t\tindexByID[id] = len(uniqueIDs)\n \t\t\t\tuniqueIDs = append(uniqueIDs, id)\n \t\t\t}\n \t\t}\n \t}\n \n \tvar (\n \t\ttrust   domain.TrustLevel\n \t\tfetched = make([]fetchedArtifact, len(uniqueIDs))\n \t)\n \n \tg := newErrGroup(ctx)\n \tg.Go(func(ctx context.Context) error {\n \t\tprofile, err := s.directory.LookupAuthor(ctx, author)\n \t\tif err != nil {\n \t\t\treturn fmt.Errorf(\"looking up author %q: %w\", author, err)\n \t\t}\n \t\ttrust = deriveTrustLevel(computeAuthorRiskScore(profile))\n \t\treturn nil\n \t})\n \n \tfor i, id := range uniqueIDs {\n \t\tg.Go(func(ctx context.Context) error {\n \t\t\tfa, err := s.fetchArtifactData(ctx, id)\n \t\t\tif err != nil {\n \t\t\t\treturn err\n \t\t\t}\n \t\t\tfetched[i] = fa\n \t\t\treturn nil\n \t\t})\n \t}\n \n \tif err := g.Wait(); err != nil {\n \t\treturn domain.BatchCheckResult{}, err\n \t}\n \n \tresult := domain.BatchCheckResult{\n \t\tAllowed:        true,\n \t\tInitiator:      author,\n \t\tInitiatorTrust: trust,\n \t\tRequestedBy:    caller,\n \t\tDeployments:    make([]domain.DeploymentCheck, len(deployments)),\n \t}\n \tfor i, dep := range deployments {\n \t\tcheck := domain.DeploymentCheck{\n \t\t\tTargetEnv:   dep.env,\n \t\t\tAllowed:     true,\n \t\t\tAssessments: make([]domain.ArtifactAssessment, len(dep.artifacts)),\n \t\t}\n \t\tfor j, id := range dep.artifacts {\n \t\t\tfa := fetched[indexByID[id]]\n \t\t\ta := s.assessFetchedArtifact(fa, dep.env, trust, now)\n \t\t\tcheck.Assessments[j] = a\n \t\t\tif !a.Allowed {\n \t\t\t\tcheck.Allowed = false\n \t\t\t\tresult.Allowed = false\n \t\t\t\tfor _, v := range a.Verdicts {\n \t\t\t\t\tif !v.Passed {\n \t\t\t\t\t\tcheck.BlockingReasons = append(check.BlockingReasons,\n \t\t\t\t\t\t\tfmt.Sprintf(\"%s [%s]: %s\", a.ArtifactID, v.Policy, v.Reason))\n \t\t\t\t\t}\n \t\t\t\t}\n \t\t\t}\n \t\t}\n \t\tresult.Deployments[i] = check\n \t}\n \treturn result, nil\n }\n \n func (s *Service) assessFetchedArtifact(\n \tfa fetchedArtifact,\n \tenv domain.Environment,\n \ttrust domain.TrustLevel,\n \tnow time.Time,\n ) domain.ArtifactAssessment {\n \tartIn := ArtifactEvalInput{\n \t\tArtifact: fa.record,\n \t\tSigCheck: fa.sigCheck,\n \t\tVulns:    fa.vulns,\n \t\tEnv:      env,\n \t\tTrust:    trust,\n \t\tNow:      now,\n \t}\n \tverdicts := make([]domain.PolicyVerdict, len(s.artifactPolicies))\n \tfor j, p := range s.artifactPolicies {\n \t\tverdicts[j] = p(artIn)\n \t}\n \tslices.SortFunc(verdicts, func(a, b domain.PolicyVerdict) int {\n \t\treturn cmp.Compare(a.Policy, b.Policy)\n \t})\n \tallowed := !slices.ContainsFunc(verdicts, func(v domain.PolicyVerdict) bool {\n \t\treturn !v.Passed\n \t})\n \treturn domain.ArtifactAssessment{\n \t\tArtifactID: fa.record.ID,\n \t\tDigest:     fa.record.Digest,\n \t\tVerdicts:   verdicts,\n \t\tAllowed:    allowed,\n \t}\n }\n \n func (s *Service) fetchArtifactData(ctx context.Context, id domain.ArtifactID) (fetchedArtifact, error) {\n \tart, err := s.artifacts.LookupArtifact(ctx, id)\n \tif err != nil {\n \t\treturn fetchedArtifact{}, fmt.Errorf(\"looking up artifact %q: %w\", id, err)\n \t}\n \n \tvar (\n \t\tsig   domain.SignatureCheck\n \t\tvulns domain.VulnReport\n \t)\n \tg := newErrGroup(ctx)\n \tg.Go(func(ctx context.Context) error {\n \t\tsc, err := s.verifySignature(ctx, art)\n \t\tif err != nil {\n \t\t\treturn err\n \t\t}\n \t\tsig = sc\n \t\treturn nil\n \t})\n \tg.Go(func(ctx context.Context) error {\n \t\trep, err := s.artifacts.LookupVulnReport(ctx, art.Digest)\n \t\tif err != nil {\n \t\t\treturn fmt.Errorf(\"looking up vuln report for %q: %w\", art.Digest, err)\n \t\t}\n \t\tvulns = rep\n \t\treturn nil\n \t})\n \tif err := g.Wait(); err != nil {\n \t\treturn fetchedArtifact{}, err\n \t}\n \treturn fetchedArtifact{record: art, sigCheck: sig, vulns: vulns}, nil\n }\n \n func (s *Service) verifySignature(ctx context.Context, art domain.ArtifactRecord) (domain.SignatureCheck, error) {\n \tif art.KeyID == \"\" || art.Signature == \"\" {\n \t\treturn domain.SignatureCheck{State: domain.SignatureUnsigned}, nil\n \t}\n \tvalid, err := s.keystore.VerifyDigest(ctx, art.KeyID, art.Digest, art.Signature)\n \tif err != nil {\n \t\tif errors.Is(err, keystore.ErrUnknownKey) {\n \t\t\treturn domain.SignatureCheck{KeyID: art.KeyID, State: domain.SignatureUntrustedKey}, nil\n \t\t}\n \t\treturn domain.SignatureCheck{}, fmt.Errorf(\"verifying signature for %q: %w\", art.ID, err)\n \t}\n \tif !valid {\n \t\treturn domain.SignatureCheck{KeyID: art.KeyID, State: domain.SignatureInvalid}, nil\n \t}\n \treturn domain.SignatureCheck{KeyID: art.KeyID, State: domain.SignatureValid}, nil\n }\n \n func computeAuthorRiskScore(p domain.AuthorProfile) domain.AuthorRiskScore {\n \tscore := p.RecentIncidents * 45\n \tif !p.SecurityTrained {\n \t\tscore += 30\n \t}\n \tswitch {\n \tcase p.TenureDays \u003c 90:\n \t\tscore += 20\n \tcase p.TenureDays \u003c 365:\n \t\tscore += 10\n \t}\n \treturn domain.AuthorRiskScore(min(score, 100))\n }\n \n func deriveTrustLevel(risk domain.AuthorRiskScore) domain.TrustLevel {\n \tswitch {\n \tcase risk \u003e= 80:\n \t\treturn domain.TrustUntrusted\n \tcase risk == 0:\n \t\treturn domain.TrustMaintainer\n \tcase risk \u003c= 15:\n \t\treturn domain.TrustTrusted\n \tdefault:\n \t\treturn domain.TrustStandard\n \t}\n }\n \n func extractCaller(ctx context.Context) (domain.Caller, error) {\n \treturn auth.CallerFromContext(ctx)\n }\n \n // errGroup is a minimal cancel-on-first-error goroutine group (mirroring\n // golang.org/x/sync/errgroup using only the Go standard library).\n type errGroup struct {\n \tctx     context.Context\n \tcancel  context.CancelFunc\n \twg      sync.WaitGroup\n \terrOnce sync.Once\n \terr     error\n }\n \n func newErrGroup(ctx context.Context) *errGroup {\n \tgctx, cancel := context.WithCancel(ctx)\n \treturn \u0026errGroup{ctx: gctx, cancel: cancel}\n }\n \n func (g *errGroup) Go(fn func(context.Context) error) {\n \tg.wg.Go(func() {\n \t\tif err := fn(g.ctx); err != nil {\n \t\t\tg.errOnce.Do(func() {\n \t\t\t\tg.err = err\n \t\t\t\tg.cancel()\n \t\t\t})\n \t\t}\n \t})\n }\n \n func (g *errGroup) Wait() error {\n \tg.wg.Wait()\n \tg.cancel()\n \treturn g.err\n }\n"
-          },
-          {
-            "path": "demo/conventional/contract_test.go",
-            "name": "contract_test.go",
-            "category": "test",
-            "isTest": true,
-            "isIntegrationTest": true,
-            "status": "added",
-            "added": 26,
-            "removed": 0,
-            "lines": 26,
-            "diff": "diff --git a/demo/conventional/contract_test.go b/demo/conventional/contract_test.go\nnew file mode 100644\nindex 0000000..3f93203\n--- /dev/null\n+++ b/demo/conventional/contract_test.go\n@@ -0,0 +1,26 @@\n+package conventional_test\n+\n+import (\n+\t\"net/http\"\n+\t\"testing\"\n+\n+\t\"github.com/dustinheestand/godi/demo/contracttest\"\n+\t\"github.com/dustinheestand/godi/demo/conventional\"\n+)\n+\n+func TestContract_ConventionalImplementation(t *testing.T) {\n+\tcontracttest.Run(t, func(_ *testing.T, deps contracttest.Deps) http.Handler {\n+\t\tsvc := conventional.NewService(conventional.Config{\n+\t\t\tArtifacts:    deps.Artifacts,\n+\t\t\tDirectory:    deps.Directory,\n+\t\t\tGitRepo:      deps.GitRepo,\n+\t\t\tKeystore:     deps.Keystore,\n+\t\t\tPolicyFile:   deps.PolicyFile,\n+\t\t\tLedger:       deps.Ledger,\n+\t\t\tNow:          deps.Now,\n+\t\t\tMaxProdAge:   deps.MaxProdAge,\n+\t\t\tMaxBodyBytes: deps.MaxBodyBytes,\n+\t\t})\n+\t\treturn svc.HTTPHandler()\n+\t})\n+}\n"
           },
           {
             "path": "demo/conventional/integration_test.go",
@@ -5694,6 +5722,2219 @@ window.COMPARISON_DATA = {
           }
         ]
       }
+    },
+    {
+      "index": 7,
+      "stepLabel": "Step 6.5",
+      "id": "step-6-5",
+      "shortTitle": "Step 6.5: Modular Refactor",
+      "title": "Step 6.5 — \"Please refactor this\": Clean-room modularization for unit testability",
+      "requirement": "Clean-room benchmark: copy the Step 6 conventional Go service into a sterile standalone repo (zero godi, zero fx, zero DI guidelines) and ask a fresh coding agent to refactor it into modular, unit-testable components without changing external behavior—then import its output verbatim, quirks and all.",
+      "honestTakeaway": "Through Step 6, conventional Go's smaller LOC came from accepting a 3-file monolith tested through a full integration harness. The moment you ask for isolated unit testability, conventional Go pays the modularity tax all at once: splitting 3 prod files into 10 (+1,110/-684 -\u003e 1,495 prod LOC) and jumping from 953 to 3,093 test LOC (+2,141/-1), introducing 9 nominal interfaces in deps.go and duplicating 4 hand-rolled Directory fakes across unit tests—while godi needs 0 files changed because every Source node was already an isolated, mock-free fx boundary from Day 0.",
+      "winnerBadge": "godi: 0 lines changed",
+      "winnerSide": "godi",
+      "highlightsGodi": [
+        "0 files changed (empty commit): every Source node, policy, wire decoder, and RPC handler already has an isolated, mock-free fx unit test.",
+        "Zero nominal *Getter/*Lookup interfaces needed—collaborator *test packages and fakesource already separate I/O from logic.",
+        "100% of existing unit and integration tests pass untouched."
+      ],
+      "highlightsConv": [
+        "Verbatim clean-room LLM output: splits 3 monolithic files into 10 prod files (deps.go, author.go, artifact_loader.go, evaluator.go, promoter.go, requests.go, errgroup.go, service.go, policies.go, handlers.go) + 9 new unit test files.",
+        "Defines 9 nominal interfaces in deps.go (ArtifactCatalog, AuthorDirectory, TicketRouter, EmailAuthorDirectory, CommitLookup, DigestVerifier, FreezeReader, PromotionLedger, GateEvaluator) to break coupling for tests.",
+        "Duplicated test scaffolding: 4 separate hand-rolled Directory fakes across author_test.go, evaluator_test.go, promoter_test.go, and service_unit_test.go, bypassing real client code."
+      ],
+      "collabTestGodi": "already isolated (0 edits)",
+      "collabTestConv": "9 mock interfaces + 4 Dir fakes",
+      "godi": {
+        "commitSHA": "e5e5d7a",
+        "commitMessage": "Step 6.5 (godi): Refactor for modularity \u0026 isolated unit tests (0 changes needed)",
+        "metrics": {
+          "existingProdModified": 0,
+          "existingTestsModified": 0,
+          "existingUnitTestsModified": 0,
+          "existingIntegrationTestsModified": 0,
+          "newProdFiles": 0,
+          "newTestFiles": 0,
+          "newUnitTestFiles": 0,
+          "totalProdFiles": 34,
+          "totalTestFiles": 35,
+          "totalUnitTestFiles": 33,
+          "prodLinesAdded": 0,
+          "prodLinesRemoved": 0,
+          "testLinesAdded": 0,
+          "testLinesRemoved": 0,
+          "totalProdLines": 2251,
+          "totalTestLines": 5662,
+          "coverage": "100.0%"
+        },
+        "files": [
+          {
+            "path": "demo/gatekeeper/artifact_assessment.go",
+            "name": "artifact_assessment.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 54
+          },
+          {
+            "path": "demo/gatekeeper/artifact_assessments.go",
+            "name": "artifact_assessments.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 41
+          },
+          {
+            "path": "demo/gatekeeper/artifact_record.go",
+            "name": "artifact_record.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 36
+          },
+          {
+            "path": "demo/gatekeeper/author_profile.go",
+            "name": "author_profile.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 36
+          },
+          {
+            "path": "demo/gatekeeper/author_risk.go",
+            "name": "author_risk.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 27
+          },
+          {
+            "path": "demo/gatekeeper/author_trust.go",
+            "name": "author_trust.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 26
+          },
+          {
+            "path": "demo/gatekeeper/author_trust_policy.go",
+            "name": "author_trust_policy.go",
+            "category": "policy",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 53
+          },
+          {
+            "path": "demo/gatekeeper/batch_check.go",
+            "name": "batch_check.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 77
+          },
+          {
+            "path": "demo/gatekeeper/batch_check_handler.go",
+            "name": "batch_check_handler.go",
+            "category": "boundary",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 39
+          },
+          {
+            "path": "demo/gatekeeper/batch_check_wire.go",
+            "name": "batch_check_wire.go",
+            "category": "boundary",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 64
+          },
+          {
+            "path": "demo/gatekeeper/commit_author.go",
+            "name": "commit_author.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 48
+          },
+          {
+            "path": "demo/gatekeeper/commit_promote_handler.go",
+            "name": "commit_promote_handler.go",
+            "category": "boundary",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 81
+          },
+          {
+            "path": "demo/gatekeeper/commit_promote_wire.go",
+            "name": "commit_promote_wire.go",
+            "category": "boundary",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 84
+          },
+          {
+            "path": "demo/gatekeeper/deployment_check.go",
+            "name": "deployment_check.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 82
+          },
+          {
+            "path": "demo/gatekeeper/dry_run_handler.go",
+            "name": "dry_run_handler.go",
+            "category": "boundary",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 39
+          },
+          {
+            "path": "demo/gatekeeper/dry_run_wire.go",
+            "name": "dry_run_wire.go",
+            "category": "boundary",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 59
+          },
+          {
+            "path": "demo/gatekeeper/freeze_policy.go",
+            "name": "freeze_policy.go",
+            "category": "policy",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 77
+          },
+          {
+            "path": "demo/gatekeeper/freeze_window.go",
+            "name": "freeze_window.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 33
+          },
+          {
+            "path": "demo/gatekeeper/freshness_policy.go",
+            "name": "freshness_policy.go",
+            "category": "policy",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 67
+          },
+          {
+            "path": "demo/gatekeeper/gate_decision.go",
+            "name": "gate_decision.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 97
+          },
+          {
+            "path": "demo/gatekeeper/http.go",
+            "name": "http.go",
+            "category": "wiring",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 83
+          },
+          {
+            "path": "demo/gatekeeper/module.go",
+            "name": "module.go",
+            "category": "wiring",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 120
+          },
+          {
+            "path": "demo/gatekeeper/promote_env.go",
+            "name": "promote_env.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 48
+          },
+          {
+            "path": "demo/gatekeeper/promote_handler.go",
+            "name": "promote_handler.go",
+            "category": "boundary",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 81
+          },
+          {
+            "path": "demo/gatekeeper/promote_wire.go",
+            "name": "promote_wire.go",
+            "category": "boundary",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 92
+          },
+          {
+            "path": "demo/gatekeeper/promotion_audit.go",
+            "name": "promotion_audit.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 103
+          },
+          {
+            "path": "demo/gatekeeper/promotion_writer.go",
+            "name": "promotion_writer.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 57
+          },
+          {
+            "path": "demo/gatekeeper/regex_policy.go",
+            "name": "regex_policy.go",
+            "category": "policy",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 60
+          },
+          {
+            "path": "demo/gatekeeper/risk_policy.go",
+            "name": "risk_policy.go",
+            "category": "policy",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 56
+          },
+          {
+            "path": "demo/gatekeeper/scopes.go",
+            "name": "scopes.go",
+            "category": "wiring",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 204
+          },
+          {
+            "path": "demo/gatekeeper/signature_check.go",
+            "name": "signature_check.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 50
+          },
+          {
+            "path": "demo/gatekeeper/signature_policy.go",
+            "name": "signature_policy.go",
+            "category": "policy",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 77
+          },
+          {
+            "path": "demo/gatekeeper/vuln_policy.go",
+            "name": "vuln_policy.go",
+            "category": "policy",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 64
+          },
+          {
+            "path": "demo/gatekeeper/vuln_report.go",
+            "name": "vuln_report.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 36
+          },
+          {
+            "path": "demo/gatekeeper/artifact_assessment_test.go",
+            "name": "artifact_assessment_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 179
+          },
+          {
+            "path": "demo/gatekeeper/artifact_assessments_test.go",
+            "name": "artifact_assessments_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 107
+          },
+          {
+            "path": "demo/gatekeeper/artifact_record_test.go",
+            "name": "artifact_record_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 103
+          },
+          {
+            "path": "demo/gatekeeper/author_profile_test.go",
+            "name": "author_profile_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 95
+          },
+          {
+            "path": "demo/gatekeeper/author_risk_test.go",
+            "name": "author_risk_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 79
+          },
+          {
+            "path": "demo/gatekeeper/author_trust_policy_test.go",
+            "name": "author_trust_policy_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 123
+          },
+          {
+            "path": "demo/gatekeeper/author_trust_test.go",
+            "name": "author_trust_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 77
+          },
+          {
+            "path": "demo/gatekeeper/batch_check_handler_test.go",
+            "name": "batch_check_handler_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 64
+          },
+          {
+            "path": "demo/gatekeeper/batch_check_test.go",
+            "name": "batch_check_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 171
+          },
+          {
+            "path": "demo/gatekeeper/batch_check_wire_test.go",
+            "name": "batch_check_wire_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 107
+          },
+          {
+            "path": "demo/gatekeeper/commit_author_test.go",
+            "name": "commit_author_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 124
+          },
+          {
+            "path": "demo/gatekeeper/commit_promote_handler_test.go",
+            "name": "commit_promote_handler_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 186
+          },
+          {
+            "path": "demo/gatekeeper/commit_promote_wire_test.go",
+            "name": "commit_promote_wire_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 163
+          },
+          {
+            "path": "demo/gatekeeper/deployment_check_test.go",
+            "name": "deployment_check_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 169
+          },
+          {
+            "path": "demo/gatekeeper/dry_run_handler_test.go",
+            "name": "dry_run_handler_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 62
+          },
+          {
+            "path": "demo/gatekeeper/dry_run_wire_test.go",
+            "name": "dry_run_wire_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 123
+          },
+          {
+            "path": "demo/gatekeeper/freeze_policy_test.go",
+            "name": "freeze_policy_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 269
+          },
+          {
+            "path": "demo/gatekeeper/freeze_window_test.go",
+            "name": "freeze_window_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 59
+          },
+          {
+            "path": "demo/gatekeeper/freshness_policy_test.go",
+            "name": "freshness_policy_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 138
+          },
+          {
+            "path": "demo/gatekeeper/gate_decision_test.go",
+            "name": "gate_decision_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 210
+          },
+          {
+            "path": "demo/gatekeeper/http_test.go",
+            "name": "http_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 203
+          },
+          {
+            "path": "demo/gatekeeper/integration_test.go",
+            "name": "integration_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": true,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 961
+          },
+          {
+            "path": "demo/gatekeeper/promote_env_test.go",
+            "name": "promote_env_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 135
+          },
+          {
+            "path": "demo/gatekeeper/promote_handler_test.go",
+            "name": "promote_handler_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 186
+          },
+          {
+            "path": "demo/gatekeeper/promote_wire_test.go",
+            "name": "promote_wire_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 162
+          },
+          {
+            "path": "demo/gatekeeper/promotion_audit_test.go",
+            "name": "promotion_audit_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 254
+          },
+          {
+            "path": "demo/gatekeeper/promotion_writer_test.go",
+            "name": "promotion_writer_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 103
+          },
+          {
+            "path": "demo/gatekeeper/regex_policy_test.go",
+            "name": "regex_policy_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 96
+          },
+          {
+            "path": "demo/gatekeeper/risk_policy_test.go",
+            "name": "risk_policy_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 128
+          },
+          {
+            "path": "demo/gatekeeper/scopes_test.go",
+            "name": "scopes_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 177
+          },
+          {
+            "path": "demo/gatekeeper/signature_check_test.go",
+            "name": "signature_check_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 127
+          },
+          {
+            "path": "demo/gatekeeper/signature_policy_test.go",
+            "name": "signature_policy_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 163
+          },
+          {
+            "path": "demo/gatekeeper/testhelpers_test.go",
+            "name": "testhelpers_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": true,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 115
+          },
+          {
+            "path": "demo/gatekeeper/vuln_policy_test.go",
+            "name": "vuln_policy_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 149
+          },
+          {
+            "path": "demo/gatekeeper/vuln_report_test.go",
+            "name": "vuln_report_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 95
+          }
+        ]
+      },
+      "conventional": {
+        "commitSHA": "54a5f9f",
+        "commitMessage": "Step 6.5 (conventional): Refactor into modular, unit-testable components (clean-room verbatim)",
+        "metrics": {
+          "existingProdModified": 3,
+          "existingTestsModified": 1,
+          "existingUnitTestsModified": 0,
+          "existingIntegrationTestsModified": 1,
+          "newProdFiles": 7,
+          "newTestFiles": 9,
+          "newUnitTestFiles": 9,
+          "totalProdFiles": 10,
+          "totalTestFiles": 11,
+          "totalUnitTestFiles": 10,
+          "prodLinesAdded": 1110,
+          "prodLinesRemoved": 684,
+          "testLinesAdded": 2141,
+          "testLinesRemoved": 1,
+          "totalProdLines": 1495,
+          "totalTestLines": 3093,
+          "coverage": "100.0%"
+        },
+        "files": [
+          {
+            "path": "demo/conventional/handlers.go",
+            "name": "handlers.go",
+            "category": "boundary",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "modified",
+            "added": 56,
+            "removed": 272,
+            "lines": 148,
+            "diff": "diff --git a/demo/conventional/handlers.go b/demo/conventional/handlers.go\nindex 7c5a29e..025c235 100644\n--- a/demo/conventional/handlers.go\n+++ b/demo/conventional/handlers.go\n@@ -1,364 +1,148 @@\n package conventional\n \n import (\n \t\"context\"\n \t\"errors\"\n-\t\"fmt\"\n \t\"net/http\"\n-\t\"strings\"\n \n \t\"github.com/dustinheestand/godi/demo/collab/auth\"\n \t\"github.com/dustinheestand/godi/demo/collab/ledger\"\n \t\"github.com/dustinheestand/godi/demo/domain\"\n \t\"github.com/dustinheestand/godi/demo/wire\"\n )\n \n-const (\n-\tpathParamTicketID     = \"ticket_id\"\n-\theaderWebhookDelivery = \"X-Webhook-Delivery\"\n-)\n-\n-type dryRunPayload struct {\n-\tChange *struct {\n-\t\tAuthor    string   `json:\"author\"`\n-\t\tArtifacts []string `json:\"artifacts\"`\n-\t} `json:\"change\"`\n-\tTargetTrack string `json:\"target_track\"`\n-}\n-\n-type promotePayload struct {\n-\tRelease *struct {\n-\t\tInitiator string `json:\"initiator\"`\n-\t\tBundle    *struct {\n-\t\t\tRefs []string `json:\"refs\"`\n-\t\t} `json:\"bundle\"`\n-\t} `json:\"release\"`\n-\tDestination *struct {\n-\t\tEnv string `json:\"env\"`\n-\t} `json:\"destination\"`\n+// gatekeeperService is the narrow use-case interface consumed by the HTTP\n+// transport layer so HTTP routing, decoding, and status mapping can be tested\n+// independently from the service's collaborators.\n+type gatekeeperService interface {\n+\tDryRun(ctx context.Context, req DryRunRequest) (domain.GateDecision, error)\n+\tPromote(ctx context.Context, req PromoteRequest) (PromoteResult, error)\n+\tCommitPromote(ctx context.Context, req CommitPromoteRequest) (PromoteResult, error)\n+\tBatchCheck(ctx context.Context, req BatchCheckRequest) (domain.BatchCheckResult, error)\n }\n \n-type webhookPayload struct {\n-\tRef        string `json:\"ref\"`\n-\tHeadCommit *struct {\n-\t\tID string `json:\"id\"`\n-\t} `json:\"head_commit\"`\n-\tArtifacts []string `json:\"artifacts\"`\n+// HTTPHandler returns the net/http router serving all four Release Gatekeeper\n+// endpoints wrapped with auth.HTTPMiddleware.\n+func (s *Service) HTTPHandler() http.Handler {\n+\treturn newHTTPHandler(s, s.maxBodyBytes)\n }\n \n-type batchCheckPayload struct {\n-\tAuthor      string `json:\"author\"`\n-\tDeployments []struct {\n-\t\tEnv       string   `json:\"env\"`\n-\t\tArtifacts []string `json:\"artifacts\"`\n-\t} `json:\"deployments\"`\n+type httpTransport struct {\n+\tsvc          gatekeeperService\n+\tmaxBodyBytes int64\n }\n \n-// HTTPHandler returns the net/http router serving all four Release Gatekeeper\n-// endpoints wrapped with auth.HTTPMiddleware.\n-func (s *Service) HTTPHandler() http.Handler {\n+func newHTTPHandler(svc gatekeeperService, maxBodyBytes int64) http.Handler {\n+\tt := \u0026httpTransport{svc: svc, maxBodyBytes: maxBodyBytes}\n \tmux := http.NewServeMux()\n-\tmux.HandleFunc(\"POST /v1/dry-run\", s.handleDryRun)\n-\tmux.HandleFunc(\"POST /v1/releases/{ticket_id}/promote\", s.handlePromote)\n-\tmux.HandleFunc(\"POST /webhooks/git-tag\", s.handleCommitPromote)\n-\tmux.HandleFunc(\"POST /v1/deployments/batch-check\", s.handleBatchCheck)\n+\tmux.HandleFunc(\"POST /v1/dry-run\", t.handleDryRun)\n+\tmux.HandleFunc(\"POST /v1/releases/{ticket_id}/promote\", t.handlePromote)\n+\tmux.HandleFunc(\"POST /webhooks/git-tag\", t.handleCommitPromote)\n+\tmux.HandleFunc(\"POST /v1/deployments/batch-check\", t.handleBatchCheck)\n \treturn auth.HTTPMiddleware(mux)\n }\n \n-func (s *Service) handleDryRun(w http.ResponseWriter, r *http.Request) {\n-\traw, err := wire.ReadInboundRequest(r, s.maxBodyBytes)\n+func (h *httpTransport) handleDryRun(w http.ResponseWriter, r *http.Request) {\n+\traw, err := wire.ReadInboundRequest(r, h.maxBodyBytes)\n \tif err != nil {\n \t\twriteHTTPError(w, err)\n \t\treturn\n \t}\n-\tpayload, err := wire.DecodeJSONStrict[dryRunPayload](raw.Body)\n+\treq, err := ParseDryRunRequest(raw)\n \tif err != nil {\n \t\twriteHTTPError(w, err)\n \t\treturn\n \t}\n-\tif payload.Change == nil {\n-\t\twriteHTTPError(w, fmt.Errorf(\"%w: missing required field change\", domain.ErrInvalidRequest))\n-\t\treturn\n-\t}\n-\tauthor, err := requireField(\"change.author\", payload.Change.Author)\n+\tdecision, err := h.svc.DryRun(r.Context(), req)\n \tif err != nil {\n \t\twriteHTTPError(w, err)\n \t\treturn\n \t}\n-\tartifacts, err := parseArtifacts(\"change.artifacts\", payload.Change.Artifacts)\n-\tif err != nil {\n-\t\twriteHTTPError(w, err)\n-\t\treturn\n-\t}\n-\tenv, err := domain.ParseEnvironment(payload.TargetTrack)\n-\tif err != nil {\n-\t\twriteHTTPError(w, err)\n-\t\treturn\n-\t}\n-\n-\teval, err := s.evaluateGate(r.Context(), evaluateInput{\n-\t\tartifacts:     artifacts,\n-\t\tresolveAuthor: func(context.Context) (domain.AuthorHandle, error) { return domain.AuthorHandle(author), nil },\n-\t\tresolveEnv:    func(context.Context) (domain.Environment, error) { return env, nil },\n-\t})\n-\tif err != nil {\n-\t\twriteHTTPError(w, err)\n-\t\treturn\n-\t}\n-\twire.WriteJSON(w, http.StatusOK, wire.DryRunResponse{Decision: eval.decision})\n+\twire.WriteJSON(w, http.StatusOK, wire.DryRunResponse{Decision: decision})\n }\n \n-func (s *Service) handlePromote(w http.ResponseWriter, r *http.Request) {\n-\traw, err := wire.ReadInboundRequest(r, s.maxBodyBytes, pathParamTicketID)\n+func (h *httpTransport) handlePromote(w http.ResponseWriter, r *http.Request) {\n+\traw, err := wire.ReadInboundRequest(r, h.maxBodyBytes, pathParamTicketID)\n \tif err != nil {\n \t\twriteHTTPError(w, err)\n \t\treturn\n \t}\n-\tpayload, err := wire.DecodeJSONStrict[promotePayload](raw.Body)\n+\treq, err := ParsePromoteRequest(raw)\n \tif err != nil {\n \t\twriteHTTPError(w, err)\n \t\treturn\n \t}\n-\tif payload.Release == nil || payload.Release.Bundle == nil {\n-\t\twriteHTTPError(w, fmt.Errorf(\"%w: missing required field release.bundle\", domain.ErrInvalidRequest))\n-\t\treturn\n-\t}\n-\tauthor, err := requireField(\"release.initiator\", payload.Release.Initiator)\n-\tif err != nil {\n-\t\twriteHTTPError(w, err)\n-\t\treturn\n-\t}\n-\tartifacts, err := parseArtifacts(\"release.bundle.refs\", payload.Release.Bundle.Refs)\n-\tif err != nil {\n-\t\twriteHTTPError(w, err)\n-\t\treturn\n-\t}\n-\tticketStr, err := requireField(pathParamTicketID+\" path parameter\", raw.Path[pathParamTicketID])\n-\tif err != nil {\n-\t\twriteHTTPError(w, err)\n-\t\treturn\n-\t}\n-\tticket := domain.TicketID(ticketStr)\n-\n-\tvar explicitEnv domain.Environment\n-\tif payload.Destination != nil \u0026\u0026 strings.TrimSpace(payload.Destination.Env) != \"\" {\n-\t\texplicitEnv, err = domain.ParseEnvironment(payload.Destination.Env)\n-\t\tif err != nil {\n-\t\t\twriteHTTPError(w, err)\n-\t\t\treturn\n-\t\t}\n-\t}\n-\n-\teval, err := s.evaluateGate(r.Context(), evaluateInput{\n-\t\tartifacts:     artifacts,\n-\t\tresolveAuthor: func(context.Context) (domain.AuthorHandle, error) { return domain.AuthorHandle(author), nil },\n-\t\tresolveEnv: func(ctx context.Context) (domain.Environment, error) {\n-\t\t\tif explicitEnv != \"\" {\n-\t\t\t\treturn explicitEnv, nil\n-\t\t\t}\n-\t\t\treturn s.directory.LookupTicketEnv(ctx, ticket)\n-\t\t},\n-\t})\n+\tres, err := h.svc.Promote(r.Context(), req)\n \tif err != nil {\n \t\twriteHTTPError(w, err)\n \t\treturn\n \t}\n-\tif !eval.decision.Allowed {\n-\t\twire.WriteJSON(w, http.StatusOK, wire.PromoteResponse{Decision: eval.decision})\n-\t\treturn\n-\t}\n-\n-\treceipt, err := s.ledger.RecordPromotion(r.Context(), ledger.RecordInput{\n-\t\tEnv:         eval.decision.TargetEnv,\n-\t\tArtifactIDs: artifacts,\n-\t\tPromotedBy:  eval.decision.Initiator,\n-\t\tApprovedBy:  eval.decision.RequestedBy,\n-\t\tTicketID:    ticket,\n-\t\tNow:         s.now(),\n-\t})\n-\tif err != nil {\n-\t\twriteHTTPError(w, err)\n-\t\treturn\n-\t}\n-\taudit := s.buildPromotionAudit(eval, receipt)\n \twire.WriteJSON(w, http.StatusOK, wire.PromoteResponse{\n-\t\tDecision: eval.decision,\n-\t\tReceipt:  \u0026receipt,\n-\t\tAudit:    \u0026audit,\n+\t\tDecision: res.Decision,\n+\t\tReceipt:  res.Receipt,\n+\t\tAudit:    res.Audit,\n \t})\n }\n \n-func (s *Service) handleCommitPromote(w http.ResponseWriter, r *http.Request) {\n-\traw, err := wire.ReadInboundRequest(r, s.maxBodyBytes)\n+func (h *httpTransport) handleCommitPromote(w http.ResponseWriter, r *http.Request) {\n+\traw, err := wire.ReadInboundRequest(r, h.maxBodyBytes)\n \tif err != nil {\n \t\twriteHTTPError(w, err)\n \t\treturn\n \t}\n-\tpayload, err := wire.DecodeJSONPermissive[webhookPayload](raw.Body)\n+\treq, err := ParseCommitPromoteRequest(raw)\n \tif err != nil {\n \t\twriteHTTPError(w, err)\n \t\treturn\n \t}\n-\tif payload.HeadCommit == nil {\n-\t\twriteHTTPError(w, fmt.Errorf(\"%w: missing required field head_commit\", domain.ErrInvalidRequest))\n-\t\treturn\n-\t}\n-\tshaStr, err := requireField(\"head_commit.id\", payload.HeadCommit.ID)\n-\tif err != nil {\n-\t\twriteHTTPError(w, err)\n-\t\treturn\n-\t}\n-\tsha := domain.CommitSHA(shaStr)\n-\n-\tenv, err := parseWebhookTagEnv(payload.Ref)\n-\tif err != nil {\n-\t\twriteHTTPError(w, err)\n-\t\treturn\n-\t}\n-\tartifacts, err := parseArtifacts(\"artifacts\", payload.Artifacts)\n-\tif err != nil {\n-\t\twriteHTTPError(w, err)\n-\t\treturn\n-\t}\n-\n-\teval, err := s.evaluateGate(r.Context(), evaluateInput{\n-\t\tartifacts: artifacts,\n-\t\tresolveAuthor: func(ctx context.Context) (domain.AuthorHandle, error) {\n-\t\t\trec, err := s.gitRepo.LookupCommit(ctx, sha)\n-\t\t\tif err != nil {\n-\t\t\t\treturn \"\", err\n-\t\t\t}\n-\t\t\treturn s.directory.LookupAuthorByEmail(ctx, rec.AuthorEmail)\n-\t\t},\n-\t\tresolveEnv: func(context.Context) (domain.Environment, error) { return env, nil },\n-\t})\n-\tif err != nil {\n-\t\twriteHTTPError(w, err)\n-\t\treturn\n-\t}\n-\tif !eval.decision.Allowed {\n-\t\twire.WriteJSON(w, http.StatusOK, wire.PromoteResponse{Decision: eval.decision})\n-\t\treturn\n-\t}\n-\n-\tticketStr, err := requireField(headerWebhookDelivery+\" header\", raw.Headers.Get(headerWebhookDelivery))\n-\tif err != nil {\n-\t\twriteHTTPError(w, err)\n-\t\treturn\n-\t}\n-\n-\treceipt, err := s.ledger.RecordPromotion(r.Context(), ledger.RecordInput{\n-\t\tEnv:         eval.decision.TargetEnv,\n-\t\tArtifactIDs: artifacts,\n-\t\tPromotedBy:  eval.decision.Initiator,\n-\t\tApprovedBy:  eval.decision.RequestedBy,\n-\t\tTicketID:    domain.TicketID(ticketStr),\n-\t\tNow:         s.now(),\n-\t})\n+\tres, err := h.svc.CommitPromote(r.Context(), req)\n \tif err != nil {\n \t\twriteHTTPError(w, err)\n \t\treturn\n \t}\n-\taudit := s.buildPromotionAudit(eval, receipt)\n \twire.WriteJSON(w, http.StatusOK, wire.PromoteResponse{\n-\t\tDecision: eval.decision,\n-\t\tReceipt:  \u0026receipt,\n-\t\tAudit:    \u0026audit,\n+\t\tDecision: res.Decision,\n+\t\tReceipt:  res.Receipt,\n+\t\tAudit:    res.Audit,\n \t})\n }\n \n-func (s *Service) handleBatchCheck(w http.ResponseWriter, r *http.Request) {\n-\traw, err := wire.ReadInboundRequest(r, s.maxBodyBytes)\n+func (h *httpTransport) handleBatchCheck(w http.ResponseWriter, r *http.Request) {\n+\traw, err := wire.ReadInboundRequest(r, h.maxBodyBytes)\n \tif err != nil {\n \t\twriteHTTPError(w, err)\n \t\treturn\n \t}\n-\tpayload, err := wire.DecodeJSONStrict[batchCheckPayload](raw.Body)\n+\treq, err := ParseBatchCheckRequest(raw)\n \tif err != nil {\n \t\twriteHTTPError(w, err)\n \t\treturn\n \t}\n-\tauthor, err := requireField(\"author\", payload.Author)\n-\tif err != nil {\n-\t\twriteHTTPError(w, err)\n-\t\treturn\n-\t}\n-\tif len(payload.Deployments) == 0 {\n-\t\twriteHTTPError(w, fmt.Errorf(\"%w: deployments must contain at least one target\", domain.ErrInvalidRequest))\n-\t\treturn\n-\t}\n-\ttargets := make([]batchDeploymentInput, len(payload.Deployments))\n-\tfor i, dep := range payload.Deployments {\n-\t\tenv, err := domain.ParseEnvironment(dep.Env)\n-\t\tif err != nil {\n-\t\t\twriteHTTPError(w, fmt.Errorf(\"deployments[%d].env: %w\", i, err))\n-\t\t\treturn\n-\t\t}\n-\t\tartifacts, err := parseArtifacts(fmt.Sprintf(\"deployments[%d].artifacts\", i), dep.Artifacts)\n-\t\tif err != nil {\n-\t\t\twriteHTTPError(w, err)\n-\t\t\treturn\n-\t\t}\n-\t\ttargets[i] = batchDeploymentInput{env: env, artifacts: artifacts}\n-\t}\n-\n-\tresult, err := s.evaluateBatchCheck(r.Context(), domain.AuthorHandle(author), targets)\n+\tresult, err := h.svc.BatchCheck(r.Context(), req)\n \tif err != nil {\n \t\twriteHTTPError(w, err)\n \t\treturn\n \t}\n \twire.WriteJSON(w, http.StatusOK, wire.BatchCheckResponse{Result: result})\n }\n \n-func parseWebhookTagEnv(rawRef string) (domain.Environment, error) {\n-\tref := strings.TrimSpace(rawRef)\n-\trest, ok := strings.CutPrefix(ref, \"refs/tags/\")\n-\tif !ok {\n-\t\treturn \"\", fmt.Errorf(\"%w: webhook ref %q must start with refs/tags/\", domain.ErrInvalidRequest, rawRef)\n-\t}\n-\tenvRaw, tag, ok := strings.Cut(rest, \"/\")\n-\tif !ok || strings.TrimSpace(tag) == \"\" {\n-\t\treturn \"\", fmt.Errorf(\"%w: webhook ref %q must match refs/tags/\u003cenv\u003e/\u003ctag\u003e\", domain.ErrInvalidRequest, rawRef)\n-\t}\n-\treturn domain.ParseEnvironment(envRaw)\n-}\n-\n-func requireField(field, raw string) (string, error) {\n-\ttrimmed := strings.TrimSpace(raw)\n-\tif trimmed == \"\" {\n-\t\treturn \"\", fmt.Errorf(\"%w: missing required field %s\", domain.ErrInvalidRequest, field)\n-\t}\n-\treturn trimmed, nil\n-}\n-\n-func parseArtifacts(field string, raw []string) ([]domain.ArtifactID, error) {\n-\tif len(raw) == 0 {\n-\t\treturn nil, fmt.Errorf(\"%w: %s must contain at least one artifact\", domain.ErrInvalidRequest, field)\n-\t}\n-\tout := make([]domain.ArtifactID, len(raw))\n-\tfor i, item := range raw {\n-\t\ttrimmed := strings.TrimSpace(item)\n-\t\tif trimmed == \"\" {\n-\t\t\treturn nil, fmt.Errorf(\"%w: %s[%d] must be non-empty\", domain.ErrInvalidRequest, field, i)\n-\t\t}\n-\t\tout[i] = domain.ArtifactID(trimmed)\n-\t}\n-\treturn out, nil\n-}\n-\n-func writeHTTPError(w http.ResponseWriter, err error) {\n-\tstatus := http.StatusInternalServerError\n+func httpStatusForError(err error) int {\n \tswitch {\n \tcase errors.Is(err, wire.ErrBodyTooLarge):\n-\t\tstatus = http.StatusRequestEntityTooLarge\n+\t\treturn http.StatusRequestEntityTooLarge\n \tcase errors.Is(err, domain.ErrInvalidRequest):\n-\t\tstatus = http.StatusBadRequest\n+\t\treturn http.StatusBadRequest\n \tcase errors.Is(err, auth.ErrUnauthenticated):\n-\t\tstatus = http.StatusUnauthorized\n+\t\treturn http.StatusUnauthorized\n \tcase errors.Is(err, domain.ErrNotFound):\n-\t\tstatus = http.StatusNotFound\n+\t\treturn http.StatusNotFound\n \tcase errors.Is(err, ledger.ErrAlreadyPromoted):\n-\t\tstatus = http.StatusConflict\n+\t\treturn http.StatusConflict\n+\tdefault:\n+\t\treturn http.StatusInternalServerError\n \t}\n-\twire.WriteJSON(w, status, wire.ErrorResponse{Error: err.Error()})\n+}\n+\n+func writeHTTPError(w http.ResponseWriter, err error) {\n+\twire.WriteJSON(w, httpStatusForError(err), wire.ErrorResponse{Error: err.Error()})\n }\n"
+          },
+          {
+            "path": "demo/conventional/policies.go",
+            "name": "policies.go",
+            "category": "policy",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "modified",
+            "added": 6,
+            "removed": 4,
+            "lines": 197,
+            "diff": "diff --git a/demo/conventional/policies.go b/demo/conventional/policies.go\nindex 588f082..d3e6cb8 100644\n--- a/demo/conventional/policies.go\n+++ b/demo/conventional/policies.go\n@@ -1,195 +1,197 @@\n package conventional\n \n import (\n \t\"fmt\"\n \t\"regexp\"\n \t\"time\"\n \n \t\"github.com/dustinheestand/godi/demo/domain\"\n )\n \n const maxProdAuthorRiskScore domain.AuthorRiskScore = 50\n \n-// GateEvalInput carries every request-level input needed by any gate policy.\n-// Adding a policy that needs a new upstream dependency requires expanding this\n-// struct and updating Service.evaluateGate to fetch it.\n+// GateEvalInput carries request-level inputs evaluated by gate policies.\n type GateEvalInput struct {\n \tAuthor domain.AuthorHandle\n \tRisk   domain.AuthorRiskScore\n \tTrust  domain.TrustLevel\n \tEnv    domain.Environment\n \tFreeze domain.FreezeWindow\n \tCaller domain.Caller\n \tNow    time.Time\n }\n \n // GatePolicy evaluates a request-level release policy once per request.\n type GatePolicy func(GateEvalInput) domain.PolicyVerdict\n \n // ArtifactEvalInput carries every per-artifact input needed by any artifact policy.\n type ArtifactEvalInput struct {\n \tArtifact domain.ArtifactRecord\n \tSigCheck domain.SignatureCheck\n \tVulns    domain.VulnReport\n \tEnv      domain.Environment\n \tTrust    domain.TrustLevel\n \tNow      time.Time\n }\n \n // ArtifactPolicy evaluates a policy for one artifact in a release bundle.\n type ArtifactPolicy func(ArtifactEvalInput) domain.PolicyVerdict\n \n // DefaultGatePolicies returns the standard request-level policies.\n func DefaultGatePolicies() []GatePolicy {\n \treturn []GatePolicy{\n \t\tFreezeWindowPolicy,\n \t\tAuthorRiskPolicy,\n \t\tAuthorTrustPolicy,\n \t}\n }\n \n // DefaultArtifactPolicies returns the standard per-artifact policies.\n func DefaultArtifactPolicies(maxProdAge time.Duration) []ArtifactPolicy {\n \treturn []ArtifactPolicy{\n \t\tSignaturePolicy,\n \t\tVulnPolicy,\n \t\tFreshnessPolicy(maxProdAge),\n \t\tRegexPolicy(\"no-wip-commits\", func(a domain.ArtifactRecord) string { return string(a.CommitSHA) },\n \t\t\tregexp.MustCompile(`^wip-`), \"artifacts built from WIP commits cannot be promoted\"),\n \t\tRegexPolicy(\"no-dev-artifacts\", func(a domain.ArtifactRecord) string { return string(a.ID) },\n \t\t\tregexp.MustCompile(`-dev$`), \"dev-tagged artifacts cannot be promoted\"),\n \t}\n }\n \n+func isProdFreezeActive(env domain.Environment, w domain.FreezeWindow, at time.Time) bool {\n+\treturn env == domain.EnvProd \u0026\u0026 !w.Start.IsZero() \u0026\u0026 !at.Before(w.Start) \u0026\u0026 at.Before(w.End)\n+}\n+\n func FreezeWindowPolicy(in GateEvalInput) domain.PolicyVerdict {\n \tw := in.Freeze\n-\tif in.Env != domain.EnvProd || w.Start.IsZero() || in.Now.Before(w.Start) || !in.Now.Before(w.End) {\n+\tif !isProdFreezeActive(in.Env, w, in.Now) {\n \t\treturn domain.PolicyVerdict{Policy: \"freeze-window\", Passed: true, Reason: \"no active prod freeze\"}\n \t}\n \tif in.Trust == domain.TrustMaintainer \u0026\u0026 in.Caller.Team == \"oncall\" {\n \t\treturn domain.PolicyVerdict{\n \t\t\tPolicy: \"freeze-window\",\n \t\t\tPassed: true,\n \t\t\tReason: \"emergency freeze override granted for oncall maintainer\",\n \t\t}\n \t}\n \treason := w.Reason\n \tif reason == \"\" {\n \t\treason = \"production freeze active\"\n \t}\n \treturn domain.PolicyVerdict{\n \t\tPolicy: \"freeze-window\",\n \t\tPassed: false,\n \t\tReason: fmt.Sprintf(\"%s (requires maintainer trust and oncall caller, got %s/%s)\", reason, in.Trust, in.Caller.Team),\n \t}\n }\n \n func AuthorRiskPolicy(in GateEvalInput) domain.PolicyVerdict {\n \tif in.Env != domain.EnvProd {\n \t\treturn domain.PolicyVerdict{Policy: \"author-risk\", Passed: true, Reason: \"author risk threshold enforced in prod only\"}\n \t}\n \tif in.Risk \u003e= maxProdAuthorRiskScore {\n \t\treturn domain.PolicyVerdict{\n \t\t\tPolicy: \"author-risk\",\n \t\t\tPassed: false,\n \t\t\tReason: fmt.Sprintf(\"author risk score %d meets or exceeds prod limit %d\", in.Risk, maxProdAuthorRiskScore),\n \t\t}\n \t}\n \treturn domain.PolicyVerdict{Policy: \"author-risk\", Passed: true, Reason: \"author risk score within prod limit\"}\n }\n \n func AuthorTrustPolicy(in GateEvalInput) domain.PolicyVerdict {\n \tif in.Trust == domain.TrustUntrusted \u0026\u0026 in.Env == domain.EnvProd {\n \t\treturn domain.PolicyVerdict{\n \t\t\tPolicy: \"author-trust\",\n \t\t\tPassed: false,\n \t\t\tReason: fmt.Sprintf(\"author %q has untrusted standing for prod\", in.Author),\n \t\t}\n \t}\n \treturn domain.PolicyVerdict{Policy: \"author-trust\", Passed: true, Reason: \"author trust standing sufficient\"}\n }\n \n func SignaturePolicy(in ArtifactEvalInput) domain.PolicyVerdict {\n \tswitch in.SigCheck.State {\n \tcase domain.SignatureValid:\n \t\treturn domain.PolicyVerdict{\n \t\t\tPolicy: \"signature\",\n \t\t\tPassed: true,\n \t\t\tReason: fmt.Sprintf(\"verified ed25519 signature by key %q\", in.SigCheck.KeyID),\n \t\t}\n \tcase domain.SignatureUntrustedKey:\n \t\treturn domain.PolicyVerdict{\n \t\t\tPolicy: \"signature\",\n \t\t\tPassed: false,\n \t\t\tReason: fmt.Sprintf(\"untrusted signing key %q\", in.SigCheck.KeyID),\n \t\t}\n \tcase domain.SignatureInvalid:\n \t\treturn domain.PolicyVerdict{\n \t\t\tPolicy: \"signature\",\n \t\t\tPassed: false,\n \t\t\tReason: fmt.Sprintf(\"invalid ed25519 signature for key %q\", in.SigCheck.KeyID),\n \t\t}\n \tdefault:\n \t\tif in.Env == domain.EnvProd {\n \t\t\treturn domain.PolicyVerdict{Policy: \"signature\", Passed: false, Reason: \"prod requires signed artifacts\"}\n \t\t}\n \t\tif in.Env == domain.EnvStaging \u0026\u0026 in.Trust \u003c domain.TrustMaintainer {\n \t\t\treturn domain.PolicyVerdict{\n \t\t\t\tPolicy: \"signature\",\n \t\t\t\tPassed: false,\n \t\t\t\tReason: fmt.Sprintf(\"unsigned staging release requires maintainer trust (have %s)\", in.Trust),\n \t\t\t}\n \t\t}\n \t\treturn domain.PolicyVerdict{Policy: \"signature\", Passed: true, Reason: \"unsigned allowed in \" + string(in.Env)}\n \t}\n }\n \n func VulnPolicy(in ArtifactEvalInput) domain.PolicyVerdict {\n \tif in.Vulns.Critical \u003e 0 {\n \t\treturn domain.PolicyVerdict{\n \t\t\tPolicy: \"vulnerabilities\",\n \t\t\tPassed: false,\n \t\t\tReason: fmt.Sprintf(\"%d critical vulnerabilities found\", in.Vulns.Critical),\n \t\t}\n \t}\n \tif in.Env == domain.EnvProd {\n \t\tmaxHigh := 0\n \t\tif in.Trust == domain.TrustMaintainer {\n \t\t\tmaxHigh = 1\n \t\t}\n \t\tif in.Vulns.High \u003e maxHigh {\n \t\t\treturn domain.PolicyVerdict{\n \t\t\t\tPolicy: \"vulnerabilities\",\n \t\t\t\tPassed: false,\n \t\t\t\tReason: fmt.Sprintf(\"%d high vulnerabilities exceed prod limit %d for %s\", in.Vulns.High, maxHigh, in.Trust),\n \t\t\t}\n \t\t}\n \t}\n \treturn domain.PolicyVerdict{Policy: \"vulnerabilities\", Passed: true, Reason: \"within vulnerability threshold\"}\n }\n \n func FreshnessPolicy(maxProdAge time.Duration) ArtifactPolicy {\n \treturn func(in ArtifactEvalInput) domain.PolicyVerdict {\n \t\tif in.Env != domain.EnvProd {\n \t\t\treturn domain.PolicyVerdict{Policy: \"freshness\", Passed: true, Reason: \"freshness enforced in prod only\"}\n \t\t}\n \t\tage := in.Now.Sub(in.Artifact.CreatedAt)\n \t\tif age \u003e maxProdAge {\n \t\t\treturn domain.PolicyVerdict{\n \t\t\t\tPolicy: \"freshness\",\n \t\t\t\tPassed: false,\n \t\t\t\tReason: fmt.Sprintf(\"artifact age %s exceeds max %s\", age.Round(time.Minute), maxProdAge),\n \t\t\t}\n \t\t}\n \t\treturn domain.PolicyVerdict{Policy: \"freshness\", Passed: true, Reason: \"artifact is fresh\"}\n \t}\n }\n \n func RegexPolicy(name string, field func(domain.ArtifactRecord) string, disallow *regexp.Regexp, reason string) ArtifactPolicy {\n \treturn func(in ArtifactEvalInput) domain.PolicyVerdict {\n \t\tif disallow.MatchString(field(in.Artifact)) {\n \t\t\treturn domain.PolicyVerdict{Policy: name, Passed: false, Reason: reason}\n \t\t}\n \t\treturn domain.PolicyVerdict{Policy: name, Passed: true, Reason: \"matched no disallowed pattern\"}\n \t}\n }\n"
+          },
+          {
+            "path": "demo/conventional/service.go",
+            "name": "service.go",
+            "category": "orchestrator",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "modified",
+            "added": 189,
+            "removed": 408,
+            "lines": 291,
+            "diff": "diff --git a/demo/conventional/service.go b/demo/conventional/service.go\nindex 472a856..f0ef553 100644\n--- a/demo/conventional/service.go\n+++ b/demo/conventional/service.go\n@@ -1,510 +1,291 @@\n-// Package conventional implements the exact same Release Gatekeeper service in\n-// idiomatic, steel-manned conventional Go (explicit Service struct, staged\n-// concurrent orchestration, and plain policy functions) without godi or fx.\n-//\n-// It shares demo/domain, demo/wire, demo/collab/*, and demo/contracttest with\n-// demo/gatekeeper so both implementations can be compared apples-to-apples\n-// under identical deduplication, concurrency, and testability invariants.\n+// Package gatekeeper implements the Release Gatekeeper HTTP service,\n+// concurrent dependency evaluation, release policies, and audit recording.\n package conventional\n \n import (\n-\t\"cmp\"\n \t\"context\"\n-\t\"errors\"\n \t\"fmt\"\n-\t\"slices\"\n-\t\"sync\"\n \t\"time\"\n \n-\t\"github.com/dustinheestand/godi/demo/collab/artifacts\"\n \t\"github.com/dustinheestand/godi/demo/collab/auth\"\n \t\"github.com/dustinheestand/godi/demo/collab/clock\"\n-\t\"github.com/dustinheestand/godi/demo/collab/directory\"\n-\t\"github.com/dustinheestand/godi/demo/collab/gitrepo\"\n-\t\"github.com/dustinheestand/godi/demo/collab/keystore\"\n-\t\"github.com/dustinheestand/godi/demo/collab/ledger\"\n-\t\"github.com/dustinheestand/godi/demo/collab/policyfile\"\n \t\"github.com/dustinheestand/godi/demo/domain\"\n )\n \n // Config holds collaborators and settings for constructing a Service.\n type Config struct {\n-\tArtifacts        *artifacts.Client\n-\tDirectory        *directory.Client\n-\tGitRepo          *gitrepo.Client\n-\tKeystore         *keystore.Store\n-\tPolicyFile       *policyfile.Store\n-\tLedger           *ledger.Ledger\n+\tArtifacts        ArtifactCatalog\n+\tDirectory        Directory\n+\tGitRepo          CommitLookup\n+\tKeystore         DigestVerifier\n+\tPolicyFile       FreezeWindowReader\n+\tLedger           PromotionLedger\n \tNow              clock.NowFunc\n \tMaxProdAge       time.Duration\n \tMaxBodyBytes     int64\n \tGatePolicies     []GatePolicy\n \tArtifactPolicies []ArtifactPolicy\n }\n \n-// Service implements the Release Gatekeeper using conventional Go wiring and\n-// explicit concurrent orchestration.\n+// PromoteResult holds the gate decision for a promotion request, along with the\n+// committed Receipt and post-write Audit when the promotion was allowed.\n+type PromoteResult struct {\n+\tDecision domain.GateDecision\n+\tReceipt  *domain.PromotionReceipt\n+\tAudit    *domain.PromotionAudit\n+}\n+\n+// Service coordinates author resolution, artifact loading, policy evaluation,\n+// and promotion recording across the Release Gatekeeper use cases.\n type Service struct {\n-\tartifacts        *artifacts.Client\n-\tdirectory        *directory.Client\n-\tgitRepo          *gitrepo.Client\n-\tkeystore         *keystore.Store\n-\tpolicyFile       *policyfile.Store\n-\tledger           *ledger.Ledger\n-\tnow              clock.NowFunc\n-\tmaxBodyBytes     int64\n-\tgatePolicies     []GatePolicy\n-\tartifactPolicies []ArtifactPolicy\n+\tauthors      *AuthorResolver\n+\tartifacts    *ArtifactLoader\n+\tevaluator    *PolicyEvaluator\n+\tpromoter     *Promoter\n+\tticketRouter TicketRouter\n+\tfreezeReader FreezeWindowReader\n+\tnow          clock.NowFunc\n+\tmaxBodyBytes int64\n }\n \n // NewService builds a Service with default policies when none are overridden.\n func NewService(cfg Config) *Service {\n-\tgatePolicies := cfg.GatePolicies\n-\tif gatePolicies == nil {\n-\t\tgatePolicies = DefaultGatePolicies()\n-\t}\n-\tartifactPolicies := cfg.ArtifactPolicies\n-\tif artifactPolicies == nil {\n-\t\tartifactPolicies = DefaultArtifactPolicies(cfg.MaxProdAge)\n-\t}\n \treturn \u0026Service{\n-\t\tartifacts:        cfg.Artifacts,\n-\t\tdirectory:        cfg.Directory,\n-\t\tgitRepo:          cfg.GitRepo,\n-\t\tkeystore:         cfg.Keystore,\n-\t\tpolicyFile:       cfg.PolicyFile,\n-\t\tledger:           cfg.Ledger,\n-\t\tnow:              cfg.Now,\n-\t\tmaxBodyBytes:     cfg.MaxBodyBytes,\n-\t\tgatePolicies:     gatePolicies,\n-\t\tartifactPolicies: artifactPolicies,\n+\t\tauthors:      NewAuthorResolver(cfg.Directory, cfg.Directory, cfg.GitRepo),\n+\t\tartifacts:    NewArtifactLoader(cfg.Artifacts, cfg.Keystore),\n+\t\tevaluator:    NewPolicyEvaluator(cfg.GatePolicies, cfg.ArtifactPolicies, cfg.MaxProdAge),\n+\t\tpromoter:     NewPromoter(cfg.Ledger, cfg.Now),\n+\t\tticketRouter: cfg.Directory,\n+\t\tfreezeReader: cfg.PolicyFile,\n+\t\tnow:          cfg.Now,\n+\t\tmaxBodyBytes: cfg.MaxBodyBytes,\n \t}\n }\n \n-// evaluateInput carries endpoint-specific inputs and lazy resolvers into the\n-// shared release-gate evaluator.\n-type evaluateInput struct {\n-\tartifacts     []domain.ArtifactID\n-\tresolveAuthor func(context.Context) (domain.AuthorHandle, error)\n-\tresolveEnv    func(context.Context) (domain.Environment, error)\n+// DryRun evaluates release policies without writing to the promotion ledger.\n+func (s *Service) DryRun(ctx context.Context, req DryRunRequest) (domain.GateDecision, error) {\n+\teval, err := s.evaluateGate(ctx, gateRequest{\n+\t\tartifacts: req.Artifacts,\n+\t\tresolveAuthor: func(ctx context.Context) (AuthorStanding, error) {\n+\t\t\treturn s.authors.ResolveByHandle(ctx, req.Author)\n+\t\t},\n+\t\tresolveEnv: func(context.Context) (domain.Environment, error) {\n+\t\t\treturn req.Env, nil\n+\t\t},\n+\t})\n+\tif err != nil {\n+\t\treturn domain.GateDecision{}, err\n+\t}\n+\treturn eval.decision, nil\n }\n \n-type fetchedArtifact struct {\n-\trecord   domain.ArtifactRecord\n-\tsigCheck domain.SignatureCheck\n-\tvulns    domain.VulnReport\n+// Promote evaluates release policies for a ticketed release, commits allowed\n+// promotions to the ledger, and returns the post-write audit summary.\n+func (s *Service) Promote(ctx context.Context, req PromoteRequest) (PromoteResult, error) {\n+\treturn s.evaluateAndCommit(ctx, gateRequest{\n+\t\tartifacts: req.Artifacts,\n+\t\tresolveAuthor: func(ctx context.Context) (AuthorStanding, error) {\n+\t\t\treturn s.authors.ResolveByHandle(ctx, req.Author)\n+\t\t},\n+\t\tresolveEnv: func(ctx context.Context) (domain.Environment, error) {\n+\t\t\tif req.ExplicitEnv != \"\" {\n+\t\t\t\treturn req.ExplicitEnv, nil\n+\t\t\t}\n+\t\t\treturn s.ticketRouter.LookupTicketEnv(ctx, req.TicketID)\n+\t\t},\n+\t}, func() (domain.TicketID, error) {\n+\t\treturn req.TicketID, nil\n+\t})\n }\n \n-type gateEvalResult struct {\n-\tdecision  domain.GateDecision\n-\trisk      domain.AuthorRiskScore\n-\tfreeze    domain.FreezeWindow\n-\tartifacts []domain.ArtifactRecord\n+// CommitPromote resolves the release author from a git commit, evaluates\n+// release policies, and commits allowed promotions under the webhook delivery ID.\n+func (s *Service) CommitPromote(ctx context.Context, req CommitPromoteRequest) (PromoteResult, error) {\n+\treturn s.evaluateAndCommit(ctx, gateRequest{\n+\t\tartifacts: req.Artifacts,\n+\t\tresolveAuthor: func(ctx context.Context) (AuthorStanding, error) {\n+\t\t\treturn s.authors.ResolveByCommit(ctx, req.CommitSHA)\n+\t\t},\n+\t\tresolveEnv: func(context.Context) (domain.Environment, error) {\n+\t\t\treturn req.Env, nil\n+\t\t},\n+\t}, func() (domain.TicketID, error) {\n+\t\treturn ParseWebhookDeliveryID(req.DeliveryID)\n+\t})\n }\n \n-func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (gateEvalResult, error) {\n-\tcaller, err := extractCaller(ctx)\n+// BatchCheck evaluates per-artifact policies across multiple deployment targets\n+// while sharing one author lookup and deduplicated artifact loading.\n+func (s *Service) BatchCheck(ctx context.Context, req BatchCheckRequest) (domain.BatchCheckResult, error) {\n+\tcaller, err := auth.CallerFromContext(ctx)\n \tif err != nil {\n-\t\treturn gateEvalResult{}, err\n+\t\treturn domain.BatchCheckResult{}, err\n \t}\n \tnow := s.now()\n \n \tvar (\n-\t\tauthor  domain.AuthorHandle\n-\t\trisk    domain.AuthorRiskScore\n-\t\ttrust   domain.TrustLevel\n-\t\tenv     domain.Environment\n-\t\tfreeze  domain.FreezeWindow\n-\t\tfetched = make([]fetchedArtifact, len(in.artifacts))\n+\t\tstanding  AuthorStanding\n+\t\tsnapshots map[domain.ArtifactID]ArtifactSnapshot\n \t)\n \n-\t// Coordinate all independent I/O branches manually so author/git/directory,\n-\t// ticket-routing, freeze.json, and the per-artifact fan-out run in parallel\n-\t// and execute each lookup at most once.\n \tg := newErrGroup(ctx)\n-\n \tg.Go(func(ctx context.Context) error {\n-\t\th, err := in.resolveAuthor(ctx)\n+\t\tst, err := s.authors.ResolveByHandle(ctx, req.Author)\n \t\tif err != nil {\n \t\t\treturn err\n \t\t}\n-\t\tprofile, err := s.directory.LookupAuthor(ctx, h)\n-\t\tif err != nil {\n-\t\t\treturn fmt.Errorf(\"looking up author %q: %w\", h, err)\n-\t\t}\n-\t\tauthor = h\n-\t\trisk = computeAuthorRiskScore(profile)\n-\t\ttrust = deriveTrustLevel(risk)\n+\t\tstanding = st\n \t\treturn nil\n \t})\n-\n \tg.Go(func(ctx context.Context) error {\n-\t\tresolved, err := in.resolveEnv(ctx)\n+\t\tloaded, err := s.artifacts.LoadMany(ctx, collectDeploymentArtifacts(req.Deployments))\n \t\tif err != nil {\n \t\t\treturn err\n \t\t}\n-\t\tenv = resolved\n+\t\tsnapshots = loaded\n \t\treturn nil\n \t})\n-\n-\tg.Go(func(ctx context.Context) error {\n-\t\tw, err := s.policyFile.ReadFreezeWindow(ctx)\n-\t\tif err != nil {\n-\t\t\treturn fmt.Errorf(\"reading freeze window: %w\", err)\n-\t\t}\n-\t\tfreeze = w\n-\t\treturn nil\n-\t})\n-\n-\tfor i, id := range in.artifacts {\n-\t\tg.Go(func(ctx context.Context) error {\n-\t\t\tfa, err := s.fetchArtifactData(ctx, id)\n-\t\t\tif err != nil {\n-\t\t\t\treturn err\n-\t\t\t}\n-\t\t\tfetched[i] = fa\n-\t\t\treturn nil\n-\t\t})\n-\t}\n-\n \tif err := g.Wait(); err != nil {\n-\t\treturn gateEvalResult{}, err\n+\t\treturn domain.BatchCheckResult{}, err\n \t}\n \n-\tgateIn := GateEvalInput{\n-\t\tAuthor: author,\n-\t\tRisk:   risk,\n-\t\tTrust:  trust,\n-\t\tEnv:    env,\n-\t\tFreeze: freeze,\n-\t\tCaller: caller,\n-\t\tNow:    now,\n-\t}\n-\tgateVerdicts := make([]domain.PolicyVerdict, len(s.gatePolicies))\n-\tfor i, p := range s.gatePolicies {\n-\t\tgateVerdicts[i] = p(gateIn)\n-\t}\n-\tslices.SortFunc(gateVerdicts, func(a, b domain.PolicyVerdict) int {\n-\t\treturn cmp.Compare(a.Policy, b.Policy)\n-\t})\n+\treturn s.evaluator.EvaluateBatch(BatchEvalInput{\n+\t\tAuthor:      standing.Handle,\n+\t\tTrust:       standing.Trust,\n+\t\tCaller:      caller,\n+\t\tNow:         now,\n+\t\tDeployments: req.Deployments,\n+\t\tSnapshots:   snapshots,\n+\t}), nil\n+}\n \n-\tassessments := make([]domain.ArtifactAssessment, len(fetched))\n-\tfor i, fa := range fetched {\n-\t\tassessments[i] = s.assessFetchedArtifact(fa, env, trust, now)\n-\t}\n+type gateRequest struct {\n+\tartifacts     []domain.ArtifactID\n+\tresolveAuthor func(context.Context) (AuthorStanding, error)\n+\tresolveEnv    func(context.Context) (domain.Environment, error)\n+}\n \n-\tdecision := domain.GateDecision{\n-\t\tAllowed:        true,\n-\t\tTargetEnv:      env,\n-\t\tInitiator:      author,\n-\t\tInitiatorTrust: trust,\n-\t\tRequestedBy:    caller,\n-\t\tGateVerdicts:   gateVerdicts,\n-\t\tAssessments:    assessments,\n-\t}\n-\tfor _, v := range gateVerdicts {\n-\t\tif !v.Passed {\n-\t\t\tdecision.Allowed = false\n-\t\t\tdecision.BlockingReasons = append(decision.BlockingReasons,\n-\t\t\t\tfmt.Sprintf(\"[%s]: %s\", v.Policy, v.Reason))\n-\t\t}\n-\t}\n-\tfor _, a := range assessments {\n-\t\tif !a.Allowed {\n-\t\t\tdecision.Allowed = false\n-\t\t\tfor _, v := range a.Verdicts {\n-\t\t\t\tif !v.Passed {\n-\t\t\t\t\tdecision.BlockingReasons = append(decision.BlockingReasons,\n-\t\t\t\t\t\tfmt.Sprintf(\"%s [%s]: %s\", a.ArtifactID, v.Policy, v.Reason))\n-\t\t\t\t}\n-\t\t\t}\n-\t\t}\n-\t}\n-\trecords := make([]domain.ArtifactRecord, len(fetched))\n-\tfor i, fa := range fetched {\n-\t\trecords[i] = fa.record\n-\t}\n-\treturn gateEvalResult{\n-\t\tdecision:  decision,\n-\t\trisk:      risk,\n-\t\tfreeze:    freeze,\n-\t\tartifacts: records,\n-\t}, nil\n+type gateEvalResult struct {\n+\tdecision  domain.GateDecision\n+\trisk      domain.AuthorRiskScore\n+\tfreeze    domain.FreezeWindow\n+\tartifacts []domain.ArtifactRecord\n }\n \n-func (s *Service) buildPromotionAudit(\n-\teval gateEvalResult,\n-\treceipt domain.PromotionReceipt,\n-) domain.PromotionAudit {\n-\tenvCount := 0\n-\tfor _, p := range s.ledger.ListPromotions() {\n-\t\tif p.Env == receipt.Env {\n-\t\t\tenvCount++\n-\t\t}\n+func (s *Service) evaluateAndCommit(\n+\tctx context.Context,\n+\treq gateRequest,\n+\tresolveTicket func() (domain.TicketID, error),\n+) (PromoteResult, error) {\n+\teval, err := s.evaluateGate(ctx, req)\n+\tif err != nil {\n+\t\treturn PromoteResult{}, err\n \t}\n-\temergencyOverride := receipt.Env == domain.EnvProd \u0026\u0026\n-\t\t!eval.freeze.Start.IsZero() \u0026\u0026\n-\t\t!receipt.RecordedAt.Before(eval.freeze.Start) \u0026\u0026\n-\t\treceipt.RecordedAt.Before(eval.freeze.End)\n-\n-\tartifacts := make([]domain.PromotedArtifactAudit, len(eval.artifacts))\n-\tfor i, r := range eval.artifacts {\n-\t\tartifacts[i] = domain.PromotedArtifactAudit{\n-\t\t\tArtifactID: r.ID,\n-\t\t\tDigest:     r.Digest,\n-\t\t\tCommitSHA:  r.CommitSHA,\n-\t\t\tBuiltBy:    r.BuiltBy,\n-\t\t}\n+\tif !eval.decision.Allowed {\n+\t\treturn PromoteResult{Decision: eval.decision}, nil\n \t}\n-\treturn domain.PromotionAudit{\n-\t\tPromotionID:       receipt.PromotionID,\n-\t\tLedgerVersion:     receipt.LedgerVersion,\n-\t\tTicketID:          receipt.TicketID,\n-\t\tTargetEnv:         receipt.Env,\n-\t\tInitiator:         receipt.PromotedBy,\n-\t\tInitiatorRisk:     eval.risk,\n-\t\tEmergencyOverride: emergencyOverride,\n-\t\tEnvPromotionCount: envCount,\n-\t\tArtifacts:         artifacts,\n+\tticketID, err := resolveTicket()\n+\tif err != nil {\n+\t\treturn PromoteResult{}, err\n+\t}\n+\treceipt, audit, err := s.promoter.Commit(ctx, PromotionCommitInput{\n+\t\tDecision:  eval.decision,\n+\t\tTicketID:  ticketID,\n+\t\tRisk:      eval.risk,\n+\t\tFreeze:    eval.freeze,\n+\t\tArtifacts: eval.artifacts,\n+\t})\n+\tif err != nil {\n+\t\treturn PromoteResult{}, err\n \t}\n+\treturn PromoteResult{\n+\t\tDecision: eval.decision,\n+\t\tReceipt:  \u0026receipt,\n+\t\tAudit:    \u0026audit,\n+\t}, nil\n }\n \n-type batchDeploymentInput struct {\n-\tenv       domain.Environment\n-\tartifacts []domain.ArtifactID\n-}\n-\n-// evaluateBatchCheck is a second imperative orchestrator coordinating 3\n-// lifetimes and cross-deployment artifact deduplication by hand: 1\n-// request-level LookupAuthor outside the loops, a manually deduplicated\n-// uniqueIDs map for shared artifacts across deployments, and per-deployment\n-// policy evaluation.\n-func (s *Service) evaluateBatchCheck(\n-\tctx context.Context,\n-\tauthor domain.AuthorHandle,\n-\tdeployments []batchDeploymentInput,\n-) (domain.BatchCheckResult, error) {\n-\tcaller, err := extractCaller(ctx)\n+func (s *Service) evaluateGate(ctx context.Context, req gateRequest) (gateEvalResult, error) {\n+\tcaller, err := auth.CallerFromContext(ctx)\n \tif err != nil {\n-\t\treturn domain.BatchCheckResult{}, err\n+\t\treturn gateEvalResult{}, err\n \t}\n \tnow := s.now()\n \n-\tvar uniqueIDs []domain.ArtifactID\n-\tindexByID := make(map[domain.ArtifactID]int)\n-\tfor _, dep := range deployments {\n-\t\tfor _, id := range dep.artifacts {\n-\t\t\tif _, seen := indexByID[id]; !seen {\n-\t\t\t\tindexByID[id] = len(uniqueIDs)\n-\t\t\t\tuniqueIDs = append(uniqueIDs, id)\n-\t\t\t}\n-\t\t}\n-\t}\n-\n \tvar (\n-\t\ttrust   domain.TrustLevel\n-\t\tfetched = make([]fetchedArtifact, len(uniqueIDs))\n+\t\tstanding  AuthorStanding\n+\t\tenv       domain.Environment\n+\t\tfreeze    domain.FreezeWindow\n+\t\tsnapshots map[domain.ArtifactID]ArtifactSnapshot\n \t)\n \n \tg := newErrGroup(ctx)\n \tg.Go(func(ctx context.Context) error {\n-\t\tprofile, err := s.directory.LookupAuthor(ctx, author)\n+\t\tst, err := req.resolveAuthor(ctx)\n \t\tif err != nil {\n-\t\t\treturn fmt.Errorf(\"looking up author %q: %w\", author, err)\n+\t\t\treturn err\n \t\t}\n-\t\ttrust = deriveTrustLevel(computeAuthorRiskScore(profile))\n+\t\tstanding = st\n \t\treturn nil\n \t})\n-\n-\tfor i, id := range uniqueIDs {\n-\t\tg.Go(func(ctx context.Context) error {\n-\t\t\tfa, err := s.fetchArtifactData(ctx, id)\n-\t\t\tif err != nil {\n-\t\t\t\treturn err\n-\t\t\t}\n-\t\t\tfetched[i] = fa\n-\t\t\treturn nil\n-\t\t})\n-\t}\n-\n-\tif err := g.Wait(); err != nil {\n-\t\treturn domain.BatchCheckResult{}, err\n-\t}\n-\n-\tresult := domain.BatchCheckResult{\n-\t\tAllowed:        true,\n-\t\tInitiator:      author,\n-\t\tInitiatorTrust: trust,\n-\t\tRequestedBy:    caller,\n-\t\tDeployments:    make([]domain.DeploymentCheck, len(deployments)),\n-\t}\n-\tfor i, dep := range deployments {\n-\t\tcheck := domain.DeploymentCheck{\n-\t\t\tTargetEnv:   dep.env,\n-\t\t\tAllowed:     true,\n-\t\t\tAssessments: make([]domain.ArtifactAssessment, len(dep.artifacts)),\n-\t\t}\n-\t\tfor j, id := range dep.artifacts {\n-\t\t\tfa := fetched[indexByID[id]]\n-\t\t\ta := s.assessFetchedArtifact(fa, dep.env, trust, now)\n-\t\t\tcheck.Assessments[j] = a\n-\t\t\tif !a.Allowed {\n-\t\t\t\tcheck.Allowed = false\n-\t\t\t\tresult.Allowed = false\n-\t\t\t\tfor _, v := range a.Verdicts {\n-\t\t\t\t\tif !v.Passed {\n-\t\t\t\t\t\tcheck.BlockingReasons = append(check.BlockingReasons,\n-\t\t\t\t\t\t\tfmt.Sprintf(\"%s [%s]: %s\", a.ArtifactID, v.Policy, v.Reason))\n-\t\t\t\t\t}\n-\t\t\t\t}\n-\t\t\t}\n+\tg.Go(func(ctx context.Context) error {\n+\t\tresolved, err := req.resolveEnv(ctx)\n+\t\tif err != nil {\n+\t\t\treturn err\n \t\t}\n-\t\tresult.Deployments[i] = check\n-\t}\n-\treturn result, nil\n-}\n-\n-func (s *Service) assessFetchedArtifact(\n-\tfa fetchedArtifact,\n-\tenv domain.Environment,\n-\ttrust domain.TrustLevel,\n-\tnow time.Time,\n-) domain.ArtifactAssessment {\n-\tartIn := ArtifactEvalInput{\n-\t\tArtifact: fa.record,\n-\t\tSigCheck: fa.sigCheck,\n-\t\tVulns:    fa.vulns,\n-\t\tEnv:      env,\n-\t\tTrust:    trust,\n-\t\tNow:      now,\n-\t}\n-\tverdicts := make([]domain.PolicyVerdict, len(s.artifactPolicies))\n-\tfor j, p := range s.artifactPolicies {\n-\t\tverdicts[j] = p(artIn)\n-\t}\n-\tslices.SortFunc(verdicts, func(a, b domain.PolicyVerdict) int {\n-\t\treturn cmp.Compare(a.Policy, b.Policy)\n-\t})\n-\tallowed := !slices.ContainsFunc(verdicts, func(v domain.PolicyVerdict) bool {\n-\t\treturn !v.Passed\n+\t\tenv = resolved\n+\t\treturn nil\n \t})\n-\treturn domain.ArtifactAssessment{\n-\t\tArtifactID: fa.record.ID,\n-\t\tDigest:     fa.record.Digest,\n-\t\tVerdicts:   verdicts,\n-\t\tAllowed:    allowed,\n-\t}\n-}\n-\n-func (s *Service) fetchArtifactData(ctx context.Context, id domain.ArtifactID) (fetchedArtifact, error) {\n-\tart, err := s.artifacts.LookupArtifact(ctx, id)\n-\tif err != nil {\n-\t\treturn fetchedArtifact{}, fmt.Errorf(\"looking up artifact %q: %w\", id, err)\n-\t}\n-\n-\tvar (\n-\t\tsig   domain.SignatureCheck\n-\t\tvulns domain.VulnReport\n-\t)\n-\tg := newErrGroup(ctx)\n \tg.Go(func(ctx context.Context) error {\n-\t\tsc, err := s.verifySignature(ctx, art)\n+\t\tw, err := s.freezeReader.ReadFreezeWindow(ctx)\n \t\tif err != nil {\n-\t\t\treturn err\n+\t\t\treturn fmt.Errorf(\"reading freeze window: %w\", err)\n \t\t}\n-\t\tsig = sc\n+\t\tfreeze = w\n \t\treturn nil\n \t})\n \tg.Go(func(ctx context.Context) error {\n-\t\trep, err := s.artifacts.LookupVulnReport(ctx, art.Digest)\n+\t\tloaded, err := s.artifacts.LoadMany(ctx, req.artifacts)\n \t\tif err != nil {\n-\t\t\treturn fmt.Errorf(\"looking up vuln report for %q: %w\", art.Digest, err)\n+\t\t\treturn err\n \t\t}\n-\t\tvulns = rep\n+\t\tsnapshots = loaded\n \t\treturn nil\n \t})\n \tif err := g.Wait(); err != nil {\n-\t\treturn fetchedArtifact{}, err\n-\t}\n-\treturn fetchedArtifact{record: art, sigCheck: sig, vulns: vulns}, nil\n-}\n-\n-func (s *Service) verifySignature(ctx context.Context, art domain.ArtifactRecord) (domain.SignatureCheck, error) {\n-\tif art.KeyID == \"\" || art.Signature == \"\" {\n-\t\treturn domain.SignatureCheck{State: domain.SignatureUnsigned}, nil\n-\t}\n-\tvalid, err := s.keystore.VerifyDigest(ctx, art.KeyID, art.Digest, art.Signature)\n-\tif err != nil {\n-\t\tif errors.Is(err, keystore.ErrUnknownKey) {\n-\t\t\treturn domain.SignatureCheck{KeyID: art.KeyID, State: domain.SignatureUntrustedKey}, nil\n-\t\t}\n-\t\treturn domain.SignatureCheck{}, fmt.Errorf(\"verifying signature for %q: %w\", art.ID, err)\n-\t}\n-\tif !valid {\n-\t\treturn domain.SignatureCheck{KeyID: art.KeyID, State: domain.SignatureInvalid}, nil\n-\t}\n-\treturn domain.SignatureCheck{KeyID: art.KeyID, State: domain.SignatureValid}, nil\n-}\n-\n-func computeAuthorRiskScore(p domain.AuthorProfile) domain.AuthorRiskScore {\n-\tscore := p.RecentIncidents * 45\n-\tif !p.SecurityTrained {\n-\t\tscore += 30\n-\t}\n-\tswitch {\n-\tcase p.TenureDays \u003c 90:\n-\t\tscore += 20\n-\tcase p.TenureDays \u003c 365:\n-\t\tscore += 10\n+\t\treturn gateEvalResult{}, err\n \t}\n-\treturn domain.AuthorRiskScore(min(score, 100))\n-}\n \n-func deriveTrustLevel(risk domain.AuthorRiskScore) domain.TrustLevel {\n-\tswitch {\n-\tcase risk \u003e= 80:\n-\t\treturn domain.TrustUntrusted\n-\tcase risk == 0:\n-\t\treturn domain.TrustMaintainer\n-\tcase risk \u003c= 15:\n-\t\treturn domain.TrustTrusted\n-\tdefault:\n-\t\treturn domain.TrustStandard\n+\tordered := make([]ArtifactSnapshot, len(req.artifacts))\n+\trecords := make([]domain.ArtifactRecord, len(req.artifacts))\n+\tfor i, id := range req.artifacts {\n+\t\tsnap := snapshots[id]\n+\t\tordered[i] = snap\n+\t\trecords[i] = snap.Record\n \t}\n-}\n-\n-func extractCaller(ctx context.Context) (domain.Caller, error) {\n-\treturn auth.CallerFromContext(ctx)\n-}\n-\n-// errGroup is a minimal cancel-on-first-error goroutine group (mirroring\n-// golang.org/x/sync/errgroup using only the Go standard library).\n-type errGroup struct {\n-\tctx     context.Context\n-\tcancel  context.CancelFunc\n-\twg      sync.WaitGroup\n-\terrOnce sync.Once\n-\terr     error\n-}\n \n-func newErrGroup(ctx context.Context) *errGroup {\n-\tgctx, cancel := context.WithCancel(ctx)\n-\treturn \u0026errGroup{ctx: gctx, cancel: cancel}\n-}\n+\tdecision := s.evaluator.EvaluateGate(GateEvalInput{\n+\t\tAuthor: standing.Handle,\n+\t\tRisk:   standing.Risk,\n+\t\tTrust:  standing.Trust,\n+\t\tEnv:    env,\n+\t\tFreeze: freeze,\n+\t\tCaller: caller,\n+\t\tNow:    now,\n+\t}, ordered)\n \n-func (g *errGroup) Go(fn func(context.Context) error) {\n-\tg.wg.Go(func() {\n-\t\tif err := fn(g.ctx); err != nil {\n-\t\t\tg.errOnce.Do(func() {\n-\t\t\t\tg.err = err\n-\t\t\t\tg.cancel()\n-\t\t\t})\n-\t\t}\n-\t})\n+\treturn gateEvalResult{\n+\t\tdecision:  decision,\n+\t\trisk:      standing.Risk,\n+\t\tfreeze:    freeze,\n+\t\tartifacts: records,\n+\t}, nil\n }\n \n-func (g *errGroup) Wait() error {\n-\tg.wg.Wait()\n-\tg.cancel()\n-\treturn g.err\n+func collectDeploymentArtifacts(deployments []DeploymentTarget) []domain.ArtifactID {\n+\tvar ids []domain.ArtifactID\n+\tfor _, dep := range deployments {\n+\t\tids = append(ids, dep.Artifacts...)\n+\t}\n+\treturn ids\n }\n"
+          },
+          {
+            "path": "demo/conventional/artifact_loader.go",
+            "name": "artifact_loader.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "added",
+            "added": 128,
+            "removed": 0,
+            "lines": 128,
+            "diff": "diff --git a/demo/conventional/artifact_loader.go b/demo/conventional/artifact_loader.go\nnew file mode 100644\nindex 0000000..bee25c3\n--- /dev/null\n+++ b/demo/conventional/artifact_loader.go\n@@ -0,0 +1,128 @@\n+package conventional\n+\n+import (\n+\t\"context\"\n+\t\"errors\"\n+\t\"fmt\"\n+\n+\t\"github.com/dustinheestand/godi/demo/collab/keystore\"\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+)\n+\n+// ArtifactSnapshot bundles an artifact's provenance record with its verified\n+// signature state and security vulnerability scan report.\n+type ArtifactSnapshot struct {\n+\tRecord   domain.ArtifactRecord\n+\tSigCheck domain.SignatureCheck\n+\tVulns    domain.VulnReport\n+}\n+\n+// ArtifactLoader fetches artifact records, verifies cryptographic signatures,\n+// and retrieves vulnerability scan reports concurrently with per-ID deduplication.\n+type ArtifactLoader struct {\n+\tcatalog  ArtifactCatalog\n+\tverifier DigestVerifier\n+}\n+\n+// NewArtifactLoader constructs an ArtifactLoader from narrow collaborator interfaces.\n+func NewArtifactLoader(catalog ArtifactCatalog, verifier DigestVerifier) *ArtifactLoader {\n+\treturn \u0026ArtifactLoader{\n+\t\tcatalog:  catalog,\n+\t\tverifier: verifier,\n+\t}\n+}\n+\n+// VerifySignature verifies an artifact's digest signature against the configured\n+// DigestVerifier, classifying missing, unknown-key, invalid, and valid states.\n+func (l *ArtifactLoader) VerifySignature(ctx context.Context, art domain.ArtifactRecord) (domain.SignatureCheck, error) {\n+\tif art.KeyID == \"\" || art.Signature == \"\" {\n+\t\treturn domain.SignatureCheck{State: domain.SignatureUnsigned}, nil\n+\t}\n+\tvalid, err := l.verifier.VerifyDigest(ctx, art.KeyID, art.Digest, art.Signature)\n+\tif err != nil {\n+\t\tif errors.Is(err, keystore.ErrUnknownKey) {\n+\t\t\treturn domain.SignatureCheck{KeyID: art.KeyID, State: domain.SignatureUntrustedKey}, nil\n+\t\t}\n+\t\treturn domain.SignatureCheck{}, fmt.Errorf(\"verifying signature for %q: %w\", art.ID, err)\n+\t}\n+\tif !valid {\n+\t\treturn domain.SignatureCheck{KeyID: art.KeyID, State: domain.SignatureInvalid}, nil\n+\t}\n+\treturn domain.SignatureCheck{KeyID: art.KeyID, State: domain.SignatureValid}, nil\n+}\n+\n+// Load fetches a single artifact record and then concurrently verifies its\n+// signature and fetches its vulnerability report.\n+func (l *ArtifactLoader) Load(ctx context.Context, id domain.ArtifactID) (ArtifactSnapshot, error) {\n+\tart, err := l.catalog.LookupArtifact(ctx, id)\n+\tif err != nil {\n+\t\treturn ArtifactSnapshot{}, fmt.Errorf(\"looking up artifact %q: %w\", id, err)\n+\t}\n+\n+\tvar (\n+\t\tsig   domain.SignatureCheck\n+\t\tvulns domain.VulnReport\n+\t)\n+\tg := newErrGroup(ctx)\n+\tg.Go(func(ctx context.Context) error {\n+\t\tsc, err := l.VerifySignature(ctx, art)\n+\t\tif err != nil {\n+\t\t\treturn err\n+\t\t}\n+\t\tsig = sc\n+\t\treturn nil\n+\t})\n+\tg.Go(func(ctx context.Context) error {\n+\t\trep, err := l.catalog.LookupVulnReport(ctx, art.Digest)\n+\t\tif err != nil {\n+\t\t\treturn fmt.Errorf(\"looking up vuln report for %q: %w\", art.Digest, err)\n+\t\t}\n+\t\tvulns = rep\n+\t\treturn nil\n+\t})\n+\tif err := g.Wait(); err != nil {\n+\t\treturn ArtifactSnapshot{}, err\n+\t}\n+\treturn ArtifactSnapshot{Record: art, SigCheck: sig, Vulns: vulns}, nil\n+}\n+\n+// LoadMany deduplicates ids and loads all unique artifacts concurrently,\n+// guaranteeing at most one lookup, scan, and signature verification per ID.\n+func (l *ArtifactLoader) LoadMany(ctx context.Context, ids []domain.ArtifactID) (map[domain.ArtifactID]ArtifactSnapshot, error) {\n+\tuniqueIDs := uniqueArtifactIDs(ids)\n+\tfetched := make([]ArtifactSnapshot, len(uniqueIDs))\n+\n+\tg := newErrGroup(ctx)\n+\tfor i, id := range uniqueIDs {\n+\t\tg.Go(func(ctx context.Context) error {\n+\t\t\tsnap, err := l.Load(ctx, id)\n+\t\t\tif err != nil {\n+\t\t\t\treturn err\n+\t\t\t}\n+\t\t\tfetched[i] = snap\n+\t\t\treturn nil\n+\t\t})\n+\t}\n+\tif err := g.Wait(); err != nil {\n+\t\treturn nil, err\n+\t}\n+\n+\tout := make(map[domain.ArtifactID]ArtifactSnapshot, len(uniqueIDs))\n+\tfor i, id := range uniqueIDs {\n+\t\tout[id] = fetched[i]\n+\t}\n+\treturn out, nil\n+}\n+\n+func uniqueArtifactIDs(ids []domain.ArtifactID) []domain.ArtifactID {\n+\tseen := make(map[domain.ArtifactID]struct{}, len(ids))\n+\tunique := make([]domain.ArtifactID, 0, len(ids))\n+\tfor _, id := range ids {\n+\t\tif _, ok := seen[id]; ok {\n+\t\t\tcontinue\n+\t\t}\n+\t\tseen[id] = struct{}{}\n+\t\tunique = append(unique, id)\n+\t}\n+\treturn unique\n+}\n"
+          },
+          {
+            "path": "demo/conventional/author.go",
+            "name": "author.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "added",
+            "added": 105,
+            "removed": 0,
+            "lines": 105,
+            "diff": "diff --git a/demo/conventional/author.go b/demo/conventional/author.go\nnew file mode 100644\nindex 0000000..73338a3\n--- /dev/null\n+++ b/demo/conventional/author.go\n@@ -0,0 +1,105 @@\n+package conventional\n+\n+import (\n+\t\"context\"\n+\t\"fmt\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+)\n+\n+// AuthorStanding holds a resolved author handle alongside their computed risk\n+// score and derived trust level.\n+type AuthorStanding struct {\n+\tHandle domain.AuthorHandle\n+\tRisk   domain.AuthorRiskScore\n+\tTrust  domain.TrustLevel\n+}\n+\n+// ComputeAuthorRiskScore derives a 0–100 risk score from an AuthorProfile.\n+func ComputeAuthorRiskScore(p domain.AuthorProfile) domain.AuthorRiskScore {\n+\tscore := p.RecentIncidents * 45\n+\tif !p.SecurityTrained {\n+\t\tscore += 30\n+\t}\n+\tswitch {\n+\tcase p.TenureDays \u003c 90:\n+\t\tscore += 20\n+\tcase p.TenureDays \u003c 365:\n+\t\tscore += 10\n+\t}\n+\treturn domain.AuthorRiskScore(min(score, 100))\n+}\n+\n+// DeriveTrustLevel maps an AuthorRiskScore to its TrustLevel tier.\n+func DeriveTrustLevel(risk domain.AuthorRiskScore) domain.TrustLevel {\n+\tswitch {\n+\tcase risk \u003e= 80:\n+\t\treturn domain.TrustUntrusted\n+\tcase risk == 0:\n+\t\treturn domain.TrustMaintainer\n+\tcase risk \u003c= 15:\n+\t\treturn domain.TrustTrusted\n+\tdefault:\n+\t\treturn domain.TrustStandard\n+\t}\n+}\n+\n+// AssessAuthor computes an AuthorStanding directly from an AuthorProfile.\n+func AssessAuthor(p domain.AuthorProfile) AuthorStanding {\n+\trisk := ComputeAuthorRiskScore(p)\n+\treturn AuthorStanding{\n+\t\tHandle: p.Handle,\n+\t\tRisk:   risk,\n+\t\tTrust:  DeriveTrustLevel(risk),\n+\t}\n+}\n+\n+func computeAuthorRiskScore(p domain.AuthorProfile) domain.AuthorRiskScore {\n+\treturn ComputeAuthorRiskScore(p)\n+}\n+\n+func deriveTrustLevel(risk domain.AuthorRiskScore) domain.TrustLevel {\n+\treturn DeriveTrustLevel(risk)\n+}\n+\n+// AuthorResolver resolves authors from handles or git commits and computes\n+// their risk score and trust level.\n+type AuthorResolver struct {\n+\tauthors AuthorLookup\n+\temails  EmailAuthorLookup\n+\tcommits CommitLookup\n+}\n+\n+// NewAuthorResolver constructs an AuthorResolver from narrow lookup interfaces.\n+func NewAuthorResolver(authors AuthorLookup, emails EmailAuthorLookup, commits CommitLookup) *AuthorResolver {\n+\treturn \u0026AuthorResolver{\n+\t\tauthors: authors,\n+\t\temails:  emails,\n+\t\tcommits: commits,\n+\t}\n+}\n+\n+// ResolveByHandle fetches the author's profile and computes their standing.\n+func (r *AuthorResolver) ResolveByHandle(ctx context.Context, handle domain.AuthorHandle) (AuthorStanding, error) {\n+\tprofile, err := r.authors.LookupAuthor(ctx, handle)\n+\tif err != nil {\n+\t\treturn AuthorStanding{}, fmt.Errorf(\"looking up author %q: %w\", handle, err)\n+\t}\n+\tstanding := AssessAuthor(profile)\n+\tstanding.Handle = handle\n+\treturn standing, nil\n+}\n+\n+// ResolveByCommit resolves a git commit SHA to its author email, maps that\n+// email to an author handle, and computes the author's standing.\n+func (r *AuthorResolver) ResolveByCommit(ctx context.Context, sha domain.CommitSHA) (AuthorStanding, error) {\n+\trec, err := r.commits.LookupCommit(ctx, sha)\n+\tif err != nil {\n+\t\treturn AuthorStanding{}, err\n+\t}\n+\thandle, err := r.emails.LookupAuthorByEmail(ctx, rec.AuthorEmail)\n+\tif err != nil {\n+\t\treturn AuthorStanding{}, err\n+\t}\n+\treturn r.ResolveByHandle(ctx, handle)\n+}\n"
+          },
+          {
+            "path": "demo/conventional/deps.go",
+            "name": "deps.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "added",
+            "added": 62,
+            "removed": 0,
+            "lines": 62,
+            "diff": "diff --git a/demo/conventional/deps.go b/demo/conventional/deps.go\nnew file mode 100644\nindex 0000000..4330cfa\n--- /dev/null\n+++ b/demo/conventional/deps.go\n@@ -0,0 +1,62 @@\n+package conventional\n+\n+import (\n+\t\"context\"\n+\n+\t\"github.com/dustinheestand/godi/demo/collab/ledger\"\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+)\n+\n+// ArtifactCatalog fetches artifact provenance records and vulnerability scan reports.\n+type ArtifactCatalog interface {\n+\tLookupArtifact(ctx context.Context, id domain.ArtifactID) (domain.ArtifactRecord, error)\n+\tLookupVulnReport(ctx context.Context, digest string) (domain.VulnReport, error)\n+}\n+\n+// AuthorLookup resolves an author handle to an AuthorProfile.\n+type AuthorLookup interface {\n+\tLookupAuthor(ctx context.Context, handle domain.AuthorHandle) (domain.AuthorProfile, error)\n+}\n+\n+// EmailAuthorLookup resolves a commit author email address to an AuthorHandle.\n+type EmailAuthorLookup interface {\n+\tLookupAuthorByEmail(ctx context.Context, email string) (domain.AuthorHandle, error)\n+}\n+\n+// TicketRouter resolves a release ticket ID to its target deployment environment.\n+type TicketRouter interface {\n+\tLookupTicketEnv(ctx context.Context, ticketID domain.TicketID) (domain.Environment, error)\n+}\n+\n+// Directory combines author profile, email, and ticket routing lookups.\n+// *directory.Client satisfies this interface.\n+type Directory interface {\n+\tAuthorLookup\n+\tEmailAuthorLookup\n+\tTicketRouter\n+}\n+\n+// CommitLookup resolves a git commit SHA to commit provenance metadata.\n+// *gitrepo.Client satisfies this interface.\n+type CommitLookup interface {\n+\tLookupCommit(ctx context.Context, sha domain.CommitSHA) (domain.CommitRecord, error)\n+}\n+\n+// DigestVerifier verifies cryptographic signatures over artifact digests.\n+// *keystore.Store satisfies this interface.\n+type DigestVerifier interface {\n+\tVerifyDigest(ctx context.Context, keyID, digest, signatureB64 string) (bool, error)\n+}\n+\n+// FreezeWindowReader loads the current deployment freeze window configuration.\n+// *policyfile.Store satisfies this interface.\n+type FreezeWindowReader interface {\n+\tReadFreezeWindow(ctx context.Context) (domain.FreezeWindow, error)\n+}\n+\n+// PromotionLedger records committed promotions and lists promotion history.\n+// *ledger.Ledger satisfies this interface.\n+type PromotionLedger interface {\n+\tRecordPromotion(ctx context.Context, in ledger.RecordInput) (domain.PromotionReceipt, error)\n+\tListPromotions() []domain.PromotionReceipt\n+}\n"
+          },
+          {
+            "path": "demo/conventional/errgroup.go",
+            "name": "errgroup.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "added",
+            "added": 38,
+            "removed": 0,
+            "lines": 38,
+            "diff": "diff --git a/demo/conventional/errgroup.go b/demo/conventional/errgroup.go\nnew file mode 100644\nindex 0000000..04e7271\n--- /dev/null\n+++ b/demo/conventional/errgroup.go\n@@ -0,0 +1,38 @@\n+package conventional\n+\n+import (\n+\t\"context\"\n+\t\"sync\"\n+)\n+\n+// errGroup is a minimal cancel-on-first-error goroutine group (mirroring\n+// golang.org/x/sync/errgroup using only the Go standard library).\n+type errGroup struct {\n+\tctx     context.Context\n+\tcancel  context.CancelFunc\n+\twg      sync.WaitGroup\n+\terrOnce sync.Once\n+\terr     error\n+}\n+\n+func newErrGroup(ctx context.Context) *errGroup {\n+\tgctx, cancel := context.WithCancel(ctx)\n+\treturn \u0026errGroup{ctx: gctx, cancel: cancel}\n+}\n+\n+func (g *errGroup) Go(fn func(context.Context) error) {\n+\tg.wg.Go(func() {\n+\t\tif err := fn(g.ctx); err != nil {\n+\t\t\tg.errOnce.Do(func() {\n+\t\t\t\tg.err = err\n+\t\t\t\tg.cancel()\n+\t\t\t})\n+\t\t}\n+\t})\n+}\n+\n+func (g *errGroup) Wait() error {\n+\tg.wg.Wait()\n+\tg.cancel()\n+\treturn g.err\n+}\n"
+          },
+          {
+            "path": "demo/conventional/evaluator.go",
+            "name": "evaluator.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "added",
+            "added": 163,
+            "removed": 0,
+            "lines": 163,
+            "diff": "diff --git a/demo/conventional/evaluator.go b/demo/conventional/evaluator.go\nnew file mode 100644\nindex 0000000..15f17c7\n--- /dev/null\n+++ b/demo/conventional/evaluator.go\n@@ -0,0 +1,163 @@\n+package conventional\n+\n+import (\n+\t\"cmp\"\n+\t\"fmt\"\n+\t\"slices\"\n+\t\"time\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+)\n+\n+// BatchEvalInput holds all pre-loaded inputs needed to evaluate a multi-target\n+// batch deployment check purely in memory.\n+type BatchEvalInput struct {\n+\tAuthor      domain.AuthorHandle\n+\tTrust       domain.TrustLevel\n+\tCaller      domain.Caller\n+\tNow         time.Time\n+\tDeployments []DeploymentTarget\n+\tSnapshots   map[domain.ArtifactID]ArtifactSnapshot\n+}\n+\n+// PolicyEvaluator executes gate and artifact policies purely in memory without\n+// performing any I/O.\n+type PolicyEvaluator struct {\n+\tgatePolicies     []GatePolicy\n+\tartifactPolicies []ArtifactPolicy\n+}\n+\n+// NewPolicyEvaluator constructs a PolicyEvaluator, applying DefaultGatePolicies\n+// and DefaultArtifactPolicies when the corresponding slices are nil.\n+func NewPolicyEvaluator(gatePolicies []GatePolicy, artifactPolicies []ArtifactPolicy, maxProdAge time.Duration) *PolicyEvaluator {\n+\tif gatePolicies == nil {\n+\t\tgatePolicies = DefaultGatePolicies()\n+\t}\n+\tif artifactPolicies == nil {\n+\t\tartifactPolicies = DefaultArtifactPolicies(maxProdAge)\n+\t}\n+\treturn \u0026PolicyEvaluator{\n+\t\tgatePolicies:     slices.Clone(gatePolicies),\n+\t\tartifactPolicies: slices.Clone(artifactPolicies),\n+\t}\n+}\n+\n+// AssessArtifact evaluates all configured artifact policies against one\n+// ArtifactSnapshot and returns a deterministically sorted ArtifactAssessment.\n+func (e *PolicyEvaluator) AssessArtifact(\n+\tsnap ArtifactSnapshot,\n+\tenv domain.Environment,\n+\ttrust domain.TrustLevel,\n+\tnow time.Time,\n+) domain.ArtifactAssessment {\n+\tartIn := ArtifactEvalInput{\n+\t\tArtifact: snap.Record,\n+\t\tSigCheck: snap.SigCheck,\n+\t\tVulns:    snap.Vulns,\n+\t\tEnv:      env,\n+\t\tTrust:    trust,\n+\t\tNow:      now,\n+\t}\n+\tverdicts := make([]domain.PolicyVerdict, len(e.artifactPolicies))\n+\tfor i, p := range e.artifactPolicies {\n+\t\tverdicts[i] = p(artIn)\n+\t}\n+\tsortVerdicts(verdicts)\n+\tallowed := !slices.ContainsFunc(verdicts, func(v domain.PolicyVerdict) bool {\n+\t\treturn !v.Passed\n+\t})\n+\treturn domain.ArtifactAssessment{\n+\t\tArtifactID: snap.Record.ID,\n+\t\tDigest:     snap.Record.Digest,\n+\t\tVerdicts:   verdicts,\n+\t\tAllowed:    allowed,\n+\t}\n+}\n+\n+// EvaluateGate evaluates request-level gate policies and per-artifact policies,\n+// aggregating verdicts and deterministic blocking reasons into a GateDecision.\n+func (e *PolicyEvaluator) EvaluateGate(in GateEvalInput, artifacts []ArtifactSnapshot) domain.GateDecision {\n+\tgateVerdicts := make([]domain.PolicyVerdict, len(e.gatePolicies))\n+\tfor i, p := range e.gatePolicies {\n+\t\tgateVerdicts[i] = p(in)\n+\t}\n+\tsortVerdicts(gateVerdicts)\n+\n+\tassessments := make([]domain.ArtifactAssessment, len(artifacts))\n+\tfor i, snap := range artifacts {\n+\t\tassessments[i] = e.AssessArtifact(snap, in.Env, in.Trust, in.Now)\n+\t}\n+\n+\tdecision := domain.GateDecision{\n+\t\tAllowed:        true,\n+\t\tTargetEnv:      in.Env,\n+\t\tInitiator:      in.Author,\n+\t\tInitiatorTrust: in.Trust,\n+\t\tRequestedBy:    in.Caller,\n+\t\tGateVerdicts:   gateVerdicts,\n+\t\tAssessments:    assessments,\n+\t}\n+\tfor _, v := range gateVerdicts {\n+\t\tif !v.Passed {\n+\t\t\tdecision.Allowed = false\n+\t\t\tdecision.BlockingReasons = append(decision.BlockingReasons,\n+\t\t\t\tfmt.Sprintf(\"[%s]: %s\", v.Policy, v.Reason))\n+\t\t}\n+\t}\n+\tif blockers := collectArtifactBlockingReasons(assessments); len(blockers) \u003e 0 {\n+\t\tdecision.Allowed = false\n+\t\tdecision.BlockingReasons = append(decision.BlockingReasons, blockers...)\n+\t}\n+\treturn decision\n+}\n+\n+// EvaluateBatch evaluates per-artifact policies across multiple deployment\n+// targets using shared pre-loaded snapshots.\n+func (e *PolicyEvaluator) EvaluateBatch(in BatchEvalInput) domain.BatchCheckResult {\n+\tresult := domain.BatchCheckResult{\n+\t\tAllowed:        true,\n+\t\tInitiator:      in.Author,\n+\t\tInitiatorTrust: in.Trust,\n+\t\tRequestedBy:    in.Caller,\n+\t\tDeployments:    make([]domain.DeploymentCheck, len(in.Deployments)),\n+\t}\n+\tfor i, dep := range in.Deployments {\n+\t\tassessments := make([]domain.ArtifactAssessment, len(dep.Artifacts))\n+\t\tfor j, id := range dep.Artifacts {\n+\t\t\tassessments[j] = e.AssessArtifact(in.Snapshots[id], dep.Env, in.Trust, in.Now)\n+\t\t}\n+\t\tblockers := collectArtifactBlockingReasons(assessments)\n+\t\tallowed := len(blockers) == 0\n+\t\tif !allowed {\n+\t\t\tresult.Allowed = false\n+\t\t}\n+\t\tresult.Deployments[i] = domain.DeploymentCheck{\n+\t\t\tTargetEnv:       dep.Env,\n+\t\t\tAllowed:         allowed,\n+\t\t\tAssessments:     assessments,\n+\t\t\tBlockingReasons: blockers,\n+\t\t}\n+\t}\n+\treturn result\n+}\n+\n+func sortVerdicts(verdicts []domain.PolicyVerdict) {\n+\tslices.SortFunc(verdicts, func(a, b domain.PolicyVerdict) int {\n+\t\treturn cmp.Compare(a.Policy, b.Policy)\n+\t})\n+}\n+\n+func collectArtifactBlockingReasons(assessments []domain.ArtifactAssessment) []string {\n+\tvar reasons []string\n+\tfor _, a := range assessments {\n+\t\tif a.Allowed {\n+\t\t\tcontinue\n+\t\t}\n+\t\tfor _, v := range a.Verdicts {\n+\t\t\tif !v.Passed {\n+\t\t\t\treasons = append(reasons, fmt.Sprintf(\"%s [%s]: %s\", a.ArtifactID, v.Policy, v.Reason))\n+\t\t\t}\n+\t\t}\n+\t}\n+\treturn reasons\n+}\n"
+          },
+          {
+            "path": "demo/conventional/promoter.go",
+            "name": "promoter.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "added",
+            "added": 104,
+            "removed": 0,
+            "lines": 104,
+            "diff": "diff --git a/demo/conventional/promoter.go b/demo/conventional/promoter.go\nnew file mode 100644\nindex 0000000..1638f8b\n--- /dev/null\n+++ b/demo/conventional/promoter.go\n@@ -0,0 +1,104 @@\n+package conventional\n+\n+import (\n+\t\"context\"\n+\n+\t\"github.com/dustinheestand/godi/demo/collab/clock\"\n+\t\"github.com/dustinheestand/godi/demo/collab/ledger\"\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+)\n+\n+// PromotionCommitInput specifies a vetted promotion ready to be persisted and\n+// audited.\n+type PromotionCommitInput struct {\n+\tDecision  domain.GateDecision\n+\tTicketID  domain.TicketID\n+\tRisk      domain.AuthorRiskScore\n+\tFreeze    domain.FreezeWindow\n+\tArtifacts []domain.ArtifactRecord\n+}\n+\n+// PromotionAuditInput holds the committed receipt, post-commit ledger history,\n+// and cached pre-write evaluation context used to construct a PromotionAudit.\n+type PromotionAuditInput struct {\n+\tReceipt       domain.PromotionReceipt\n+\tInitiatorRisk domain.AuthorRiskScore\n+\tFreeze        domain.FreezeWindow\n+\tArtifacts     []domain.ArtifactRecord\n+\tPromotions    []domain.PromotionReceipt\n+}\n+\n+// BuildPromotionAudit derives a PromotionAudit purely from the committed\n+// receipt, post-commit ledger snapshot, and cached pre-write data.\n+func BuildPromotionAudit(in PromotionAuditInput) domain.PromotionAudit {\n+\tenvCount := 0\n+\tfor _, p := range in.Promotions {\n+\t\tif p.Env == in.Receipt.Env {\n+\t\t\tenvCount++\n+\t\t}\n+\t}\n+\temergencyOverride := isProdFreezeActive(in.Receipt.Env, in.Freeze, in.Receipt.RecordedAt)\n+\n+\tartifacts := make([]domain.PromotedArtifactAudit, len(in.Artifacts))\n+\tfor i, r := range in.Artifacts {\n+\t\tartifacts[i] = domain.PromotedArtifactAudit{\n+\t\t\tArtifactID: r.ID,\n+\t\t\tDigest:     r.Digest,\n+\t\t\tCommitSHA:  r.CommitSHA,\n+\t\t\tBuiltBy:    r.BuiltBy,\n+\t\t}\n+\t}\n+\treturn domain.PromotionAudit{\n+\t\tPromotionID:       in.Receipt.PromotionID,\n+\t\tLedgerVersion:     in.Receipt.LedgerVersion,\n+\t\tTicketID:          in.Receipt.TicketID,\n+\t\tTargetEnv:         in.Receipt.Env,\n+\t\tInitiator:         in.Receipt.PromotedBy,\n+\t\tInitiatorRisk:     in.InitiatorRisk,\n+\t\tEmergencyOverride: emergencyOverride,\n+\t\tEnvPromotionCount: envCount,\n+\t\tArtifacts:         artifacts,\n+\t}\n+}\n+\n+// Promoter commits allowed promotions to the promotion ledger and constructs\n+// post-write audit summaries without re-querying upstream services.\n+type Promoter struct {\n+\tledger PromotionLedger\n+\tnow    clock.NowFunc\n+}\n+\n+// NewPromoter constructs a Promoter.\n+func NewPromoter(l PromotionLedger, now clock.NowFunc) *Promoter {\n+\treturn \u0026Promoter{\n+\t\tledger: l,\n+\t\tnow:    now,\n+\t}\n+}\n+\n+// Commit writes the promotion to the ledger and builds its post-write audit.\n+func (p *Promoter) Commit(ctx context.Context, in PromotionCommitInput) (domain.PromotionReceipt, domain.PromotionAudit, error) {\n+\tartifactIDs := make([]domain.ArtifactID, len(in.Artifacts))\n+\tfor i, a := range in.Artifacts {\n+\t\tartifactIDs[i] = a.ID\n+\t}\n+\treceipt, err := p.ledger.RecordPromotion(ctx, ledger.RecordInput{\n+\t\tEnv:         in.Decision.TargetEnv,\n+\t\tArtifactIDs: artifactIDs,\n+\t\tPromotedBy:  in.Decision.Initiator,\n+\t\tApprovedBy:  in.Decision.RequestedBy,\n+\t\tTicketID:    in.TicketID,\n+\t\tNow:         p.now(),\n+\t})\n+\tif err != nil {\n+\t\treturn domain.PromotionReceipt{}, domain.PromotionAudit{}, err\n+\t}\n+\taudit := BuildPromotionAudit(PromotionAuditInput{\n+\t\tReceipt:       receipt,\n+\t\tInitiatorRisk: in.Risk,\n+\t\tFreeze:        in.Freeze,\n+\t\tArtifacts:     in.Artifacts,\n+\t\tPromotions:    p.ledger.ListPromotions(),\n+\t})\n+\treturn receipt, audit, nil\n+}\n"
+          },
+          {
+            "path": "demo/conventional/requests.go",
+            "name": "requests.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "added",
+            "added": 259,
+            "removed": 0,
+            "lines": 259,
+            "diff": "diff --git a/demo/conventional/requests.go b/demo/conventional/requests.go\nnew file mode 100644\nindex 0000000..2dd8ba8\n--- /dev/null\n+++ b/demo/conventional/requests.go\n@@ -0,0 +1,259 @@\n+package conventional\n+\n+import (\n+\t\"fmt\"\n+\t\"strings\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+\t\"github.com/dustinheestand/godi/demo/wire\"\n+)\n+\n+const (\n+\tpathParamTicketID     = \"ticket_id\"\n+\theaderWebhookDelivery = \"X-Webhook-Delivery\"\n+)\n+\n+// DryRunRequest represents a validated policy evaluation request.\n+type DryRunRequest struct {\n+\tAuthor    domain.AuthorHandle\n+\tArtifacts []domain.ArtifactID\n+\tEnv       domain.Environment\n+}\n+\n+// PromoteRequest represents a validated ticket-based release promotion request.\n+// ExplicitEnv is empty when the target environment should be resolved via ticket routing.\n+type PromoteRequest struct {\n+\tAuthor      domain.AuthorHandle\n+\tArtifacts   []domain.ArtifactID\n+\tTicketID    domain.TicketID\n+\tExplicitEnv domain.Environment\n+}\n+\n+// CommitPromoteRequest represents a validated git-tag webhook promotion request.\n+// DeliveryID holds the raw X-Webhook-Delivery header and is validated only if\n+// the gate decision allows promotion.\n+type CommitPromoteRequest struct {\n+\tCommitSHA  domain.CommitSHA\n+\tArtifacts  []domain.ArtifactID\n+\tEnv        domain.Environment\n+\tDeliveryID string\n+}\n+\n+// DeploymentTarget pairs a target environment with the artifacts to evaluate for it.\n+type DeploymentTarget struct {\n+\tEnv       domain.Environment\n+\tArtifacts []domain.ArtifactID\n+}\n+\n+// BatchCheckRequest represents a validated multi-environment batch check request.\n+type BatchCheckRequest struct {\n+\tAuthor      domain.AuthorHandle\n+\tDeployments []DeploymentTarget\n+}\n+\n+type dryRunPayload struct {\n+\tChange *struct {\n+\t\tAuthor    string   `json:\"author\"`\n+\t\tArtifacts []string `json:\"artifacts\"`\n+\t} `json:\"change\"`\n+\tTargetTrack string `json:\"target_track\"`\n+}\n+\n+type promotePayload struct {\n+\tRelease *struct {\n+\t\tInitiator string `json:\"initiator\"`\n+\t\tBundle    *struct {\n+\t\t\tRefs []string `json:\"refs\"`\n+\t\t} `json:\"bundle\"`\n+\t} `json:\"release\"`\n+\tDestination *struct {\n+\t\tEnv string `json:\"env\"`\n+\t} `json:\"destination\"`\n+}\n+\n+type webhookPayload struct {\n+\tRef        string `json:\"ref\"`\n+\tHeadCommit *struct {\n+\t\tID string `json:\"id\"`\n+\t} `json:\"head_commit\"`\n+\tArtifacts []string `json:\"artifacts\"`\n+}\n+\n+type batchCheckPayload struct {\n+\tAuthor      string `json:\"author\"`\n+\tDeployments []struct {\n+\t\tEnv       string   `json:\"env\"`\n+\t\tArtifacts []string `json:\"artifacts\"`\n+\t} `json:\"deployments\"`\n+}\n+\n+// ParseDryRunRequest strictly decodes and validates a POST /v1/dry-run request.\n+func ParseDryRunRequest(raw wire.InboundRequest) (DryRunRequest, error) {\n+\tpayload, err := wire.DecodeJSONStrict[dryRunPayload](raw.Body)\n+\tif err != nil {\n+\t\treturn DryRunRequest{}, err\n+\t}\n+\tif payload.Change == nil {\n+\t\treturn DryRunRequest{}, fmt.Errorf(\"%w: missing required field change\", domain.ErrInvalidRequest)\n+\t}\n+\tauthor, err := requireField(\"change.author\", payload.Change.Author)\n+\tif err != nil {\n+\t\treturn DryRunRequest{}, err\n+\t}\n+\tartifacts, err := parseArtifacts(\"change.artifacts\", payload.Change.Artifacts)\n+\tif err != nil {\n+\t\treturn DryRunRequest{}, err\n+\t}\n+\tenv, err := domain.ParseEnvironment(payload.TargetTrack)\n+\tif err != nil {\n+\t\treturn DryRunRequest{}, err\n+\t}\n+\treturn DryRunRequest{\n+\t\tAuthor:    domain.AuthorHandle(author),\n+\t\tArtifacts: artifacts,\n+\t\tEnv:       env,\n+\t}, nil\n+}\n+\n+// ParsePromoteRequest strictly decodes and validates a POST /v1/releases/{ticket_id}/promote request.\n+func ParsePromoteRequest(raw wire.InboundRequest) (PromoteRequest, error) {\n+\tpayload, err := wire.DecodeJSONStrict[promotePayload](raw.Body)\n+\tif err != nil {\n+\t\treturn PromoteRequest{}, err\n+\t}\n+\tif payload.Release == nil || payload.Release.Bundle == nil {\n+\t\treturn PromoteRequest{}, fmt.Errorf(\"%w: missing required field release.bundle\", domain.ErrInvalidRequest)\n+\t}\n+\tauthor, err := requireField(\"release.initiator\", payload.Release.Initiator)\n+\tif err != nil {\n+\t\treturn PromoteRequest{}, err\n+\t}\n+\tartifacts, err := parseArtifacts(\"release.bundle.refs\", payload.Release.Bundle.Refs)\n+\tif err != nil {\n+\t\treturn PromoteRequest{}, err\n+\t}\n+\tticketStr, err := requireField(pathParamTicketID+\" path parameter\", raw.Path[pathParamTicketID])\n+\tif err != nil {\n+\t\treturn PromoteRequest{}, err\n+\t}\n+\n+\tvar explicitEnv domain.Environment\n+\tif payload.Destination != nil \u0026\u0026 strings.TrimSpace(payload.Destination.Env) != \"\" {\n+\t\texplicitEnv, err = domain.ParseEnvironment(payload.Destination.Env)\n+\t\tif err != nil {\n+\t\t\treturn PromoteRequest{}, err\n+\t\t}\n+\t}\n+\n+\treturn PromoteRequest{\n+\t\tAuthor:      domain.AuthorHandle(author),\n+\t\tArtifacts:   artifacts,\n+\t\tTicketID:    domain.TicketID(ticketStr),\n+\t\tExplicitEnv: explicitEnv,\n+\t}, nil\n+}\n+\n+// ParseCommitPromoteRequest permissively decodes and validates a POST /webhooks/git-tag request.\n+func ParseCommitPromoteRequest(raw wire.InboundRequest) (CommitPromoteRequest, error) {\n+\tpayload, err := wire.DecodeJSONPermissive[webhookPayload](raw.Body)\n+\tif err != nil {\n+\t\treturn CommitPromoteRequest{}, err\n+\t}\n+\tif payload.HeadCommit == nil {\n+\t\treturn CommitPromoteRequest{}, fmt.Errorf(\"%w: missing required field head_commit\", domain.ErrInvalidRequest)\n+\t}\n+\tshaStr, err := requireField(\"head_commit.id\", payload.HeadCommit.ID)\n+\tif err != nil {\n+\t\treturn CommitPromoteRequest{}, err\n+\t}\n+\tenv, err := parseWebhookTagEnv(payload.Ref)\n+\tif err != nil {\n+\t\treturn CommitPromoteRequest{}, err\n+\t}\n+\tartifacts, err := parseArtifacts(\"artifacts\", payload.Artifacts)\n+\tif err != nil {\n+\t\treturn CommitPromoteRequest{}, err\n+\t}\n+\treturn CommitPromoteRequest{\n+\t\tCommitSHA:  domain.CommitSHA(shaStr),\n+\t\tArtifacts:  artifacts,\n+\t\tEnv:        env,\n+\t\tDeliveryID: raw.Headers.Get(headerWebhookDelivery),\n+\t}, nil\n+}\n+\n+// ParseWebhookDeliveryID validates the X-Webhook-Delivery identifier into a TicketID.\n+func ParseWebhookDeliveryID(raw string) (domain.TicketID, error) {\n+\tid, err := requireField(headerWebhookDelivery+\" header\", raw)\n+\tif err != nil {\n+\t\treturn \"\", err\n+\t}\n+\treturn domain.TicketID(id), nil\n+}\n+\n+// ParseBatchCheckRequest strictly decodes and validates a POST /v1/deployments/batch-check request.\n+func ParseBatchCheckRequest(raw wire.InboundRequest) (BatchCheckRequest, error) {\n+\tpayload, err := wire.DecodeJSONStrict[batchCheckPayload](raw.Body)\n+\tif err != nil {\n+\t\treturn BatchCheckRequest{}, err\n+\t}\n+\tauthor, err := requireField(\"author\", payload.Author)\n+\tif err != nil {\n+\t\treturn BatchCheckRequest{}, err\n+\t}\n+\tif len(payload.Deployments) == 0 {\n+\t\treturn BatchCheckRequest{}, fmt.Errorf(\"%w: deployments must contain at least one target\", domain.ErrInvalidRequest)\n+\t}\n+\ttargets := make([]DeploymentTarget, len(payload.Deployments))\n+\tfor i, dep := range payload.Deployments {\n+\t\tenv, err := domain.ParseEnvironment(dep.Env)\n+\t\tif err != nil {\n+\t\t\treturn BatchCheckRequest{}, fmt.Errorf(\"deployments[%d].env: %w\", i, err)\n+\t\t}\n+\t\tartifacts, err := parseArtifacts(fmt.Sprintf(\"deployments[%d].artifacts\", i), dep.Artifacts)\n+\t\tif err != nil {\n+\t\t\treturn BatchCheckRequest{}, err\n+\t\t}\n+\t\ttargets[i] = DeploymentTarget{Env: env, Artifacts: artifacts}\n+\t}\n+\treturn BatchCheckRequest{\n+\t\tAuthor:      domain.AuthorHandle(author),\n+\t\tDeployments: targets,\n+\t}, nil\n+}\n+\n+func parseWebhookTagEnv(rawRef string) (domain.Environment, error) {\n+\tref := strings.TrimSpace(rawRef)\n+\trest, ok := strings.CutPrefix(ref, \"refs/tags/\")\n+\tif !ok {\n+\t\treturn \"\", fmt.Errorf(\"%w: webhook ref %q must start with refs/tags/\", domain.ErrInvalidRequest, rawRef)\n+\t}\n+\tenvRaw, tag, ok := strings.Cut(rest, \"/\")\n+\tif !ok || strings.TrimSpace(tag) == \"\" {\n+\t\treturn \"\", fmt.Errorf(\"%w: webhook ref %q must match refs/tags/\u003cenv\u003e/\u003ctag\u003e\", domain.ErrInvalidRequest, rawRef)\n+\t}\n+\treturn domain.ParseEnvironment(envRaw)\n+}\n+\n+func requireField(field, raw string) (string, error) {\n+\ttrimmed := strings.TrimSpace(raw)\n+\tif trimmed == \"\" {\n+\t\treturn \"\", fmt.Errorf(\"%w: missing required field %s\", domain.ErrInvalidRequest, field)\n+\t}\n+\treturn trimmed, nil\n+}\n+\n+func parseArtifacts(field string, raw []string) ([]domain.ArtifactID, error) {\n+\tif len(raw) == 0 {\n+\t\treturn nil, fmt.Errorf(\"%w: %s must contain at least one artifact\", domain.ErrInvalidRequest, field)\n+\t}\n+\tout := make([]domain.ArtifactID, len(raw))\n+\tfor i, item := range raw {\n+\t\ttrimmed := strings.TrimSpace(item)\n+\t\tif trimmed == \"\" {\n+\t\t\treturn nil, fmt.Errorf(\"%w: %s[%d] must be non-empty\", domain.ErrInvalidRequest, field, i)\n+\t\t}\n+\t\tout[i] = domain.ArtifactID(trimmed)\n+\t}\n+\treturn out, nil\n+}\n"
+          },
+          {
+            "path": "demo/conventional/artifact_loader_test.go",
+            "name": "artifact_loader_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "added",
+            "added": 332,
+            "removed": 0,
+            "lines": 332,
+            "diff": "diff --git a/demo/conventional/artifact_loader_test.go b/demo/conventional/artifact_loader_test.go\nnew file mode 100644\nindex 0000000..fde0174\n--- /dev/null\n+++ b/demo/conventional/artifact_loader_test.go\n@@ -0,0 +1,332 @@\n+package conventional\n+\n+import (\n+\t\"context\"\n+\t\"errors\"\n+\t\"sync\"\n+\t\"testing\"\n+\t\"time\"\n+\n+\t\"github.com/google/go-cmp/cmp\"\n+\n+\t\"github.com/dustinheestand/godi/demo/collab/keystore\"\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+)\n+\n+type fakeArtifactCatalog struct {\n+\tmu           sync.Mutex\n+\tartifacts    map[domain.ArtifactID]domain.ArtifactRecord\n+\tvulns        map[string]domain.VulnReport\n+\tartCalls     map[domain.ArtifactID]int\n+\tvulnCalls    map[string]int\n+\tartErr       error\n+\tvulnErr      error\n+\tonLookupArt  func(ctx context.Context, id domain.ArtifactID)\n+\tonLookupVuln func(ctx context.Context, digest string)\n+}\n+\n+func newFakeArtifactCatalog() *fakeArtifactCatalog {\n+\treturn \u0026fakeArtifactCatalog{\n+\t\tartifacts: make(map[domain.ArtifactID]domain.ArtifactRecord),\n+\t\tvulns:     make(map[string]domain.VulnReport),\n+\t\tartCalls:  make(map[domain.ArtifactID]int),\n+\t\tvulnCalls: make(map[string]int),\n+\t}\n+}\n+\n+func (f *fakeArtifactCatalog) LookupArtifact(ctx context.Context, id domain.ArtifactID) (domain.ArtifactRecord, error) {\n+\tf.mu.Lock()\n+\tf.artCalls[id]++\n+\tart, ok := f.artifacts[id]\n+\terr := f.artErr\n+\thook := f.onLookupArt\n+\tf.mu.Unlock()\n+\n+\tif hook != nil {\n+\t\thook(ctx, id)\n+\t}\n+\tif err != nil {\n+\t\treturn domain.ArtifactRecord{}, err\n+\t}\n+\tif !ok {\n+\t\treturn domain.ArtifactRecord{}, domain.ErrNotFound\n+\t}\n+\treturn art, nil\n+}\n+\n+func (f *fakeArtifactCatalog) LookupVulnReport(ctx context.Context, digest string) (domain.VulnReport, error) {\n+\tf.mu.Lock()\n+\tf.vulnCalls[digest]++\n+\trep, ok := f.vulns[digest]\n+\terr := f.vulnErr\n+\thook := f.onLookupVuln\n+\tf.mu.Unlock()\n+\n+\tif hook != nil {\n+\t\thook(ctx, digest)\n+\t}\n+\tif err != nil {\n+\t\treturn domain.VulnReport{}, err\n+\t}\n+\tif !ok {\n+\t\treturn domain.VulnReport{}, domain.ErrNotFound\n+\t}\n+\treturn rep, nil\n+}\n+\n+type fakeDigestVerifier struct {\n+\tmu       sync.Mutex\n+\tcalls    int\n+\tvalid    map[string]bool // key: keyID + \":\" + digest + \":\" + sig\n+\tkeys     map[string]bool\n+\terr      error\n+\tonVerify func(ctx context.Context, keyID string)\n+}\n+\n+func newFakeDigestVerifier() *fakeDigestVerifier {\n+\treturn \u0026fakeDigestVerifier{\n+\t\tvalid: make(map[string]bool),\n+\t\tkeys:  make(map[string]bool),\n+\t}\n+}\n+\n+func (f *fakeDigestVerifier) VerifyDigest(ctx context.Context, keyID, digest, sig string) (bool, error) {\n+\tf.mu.Lock()\n+\tf.calls++\n+\terr := f.err\n+\tknown := f.keys[keyID]\n+\tok := f.valid[keyID+\":\"+digest+\":\"+sig]\n+\thook := f.onVerify\n+\tf.mu.Unlock()\n+\n+\tif hook != nil {\n+\t\thook(ctx, keyID)\n+\t}\n+\tif err != nil {\n+\t\treturn false, err\n+\t}\n+\tif !known {\n+\t\treturn false, keystore.ErrUnknownKey\n+\t}\n+\treturn ok, nil\n+}\n+\n+func TestArtifactLoader_VerifySignature(t *testing.T) {\n+\tt.Run(\"unsigned artifact skips verifier\", func(t *testing.T) {\n+\t\tv := newFakeDigestVerifier()\n+\t\tloader := NewArtifactLoader(nil, v)\n+\n+\t\tfor _, art := range []domain.ArtifactRecord{\n+\t\t\t{ID: \"a@v1\", Digest: \"sha256:a\"},\n+\t\t\t{ID: \"b@v1\", Digest: \"sha256:b\", KeyID: \"k1\"},\n+\t\t\t{ID: \"c@v1\", Digest: \"sha256:c\", Signature: \"sig\"},\n+\t\t} {\n+\t\t\tgot, err := loader.VerifySignature(context.Background(), art)\n+\t\t\tif err != nil {\n+\t\t\t\tt.Fatalf(\"VerifySignature(%s): %v\", art.ID, err)\n+\t\t\t}\n+\t\t\twant := domain.SignatureCheck{State: domain.SignatureUnsigned}\n+\t\t\tif diff := cmp.Diff(want, got); diff != \"\" {\n+\t\t\t\tt.Fatalf(\"mismatch (-want +got):\\n%s\", diff)\n+\t\t\t}\n+\t\t}\n+\t\tif v.calls != 0 {\n+\t\t\tt.Fatalf(\"expected 0 verifier calls for unsigned artifacts, got %d\", v.calls)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"classifies valid, invalid, untrusted key, and backend errors\", func(t *testing.T) {\n+\t\tv := newFakeDigestVerifier()\n+\t\tv.keys[\"releng\"] = true\n+\t\tv.valid[\"releng:sha256:ok:goodsig\"] = true\n+\t\tloader := NewArtifactLoader(nil, v)\n+\n+\t\tgotValid, err := loader.VerifySignature(context.Background(), domain.ArtifactRecord{\n+\t\t\tID: \"ok@v1\", Digest: \"sha256:ok\", KeyID: \"releng\", Signature: \"goodsig\",\n+\t\t})\n+\t\tif err != nil {\n+\t\t\tt.Fatalf(\"valid: %v\", err)\n+\t\t}\n+\t\tif diff := cmp.Diff(domain.SignatureCheck{KeyID: \"releng\", State: domain.SignatureValid}, gotValid); diff != \"\" {\n+\t\t\tt.Fatalf(\"valid mismatch (-want +got):\\n%s\", diff)\n+\t\t}\n+\n+\t\tgotInvalid, err := loader.VerifySignature(context.Background(), domain.ArtifactRecord{\n+\t\t\tID: \"bad@v1\", Digest: \"sha256:ok\", KeyID: \"releng\", Signature: \"badsig\",\n+\t\t})\n+\t\tif err != nil {\n+\t\t\tt.Fatalf(\"invalid: %v\", err)\n+\t\t}\n+\t\tif diff := cmp.Diff(domain.SignatureCheck{KeyID: \"releng\", State: domain.SignatureInvalid}, gotInvalid); diff != \"\" {\n+\t\t\tt.Fatalf(\"invalid mismatch (-want +got):\\n%s\", diff)\n+\t\t}\n+\n+\t\tgotUntrusted, err := loader.VerifySignature(context.Background(), domain.ArtifactRecord{\n+\t\t\tID: \"rogue@v1\", Digest: \"sha256:ok\", KeyID: \"rogue\", Signature: \"sig\",\n+\t\t})\n+\t\tif err != nil {\n+\t\t\tt.Fatalf(\"untrusted: %v\", err)\n+\t\t}\n+\t\tif diff := cmp.Diff(domain.SignatureCheck{KeyID: \"rogue\", State: domain.SignatureUntrustedKey}, gotUntrusted); diff != \"\" {\n+\t\t\tt.Fatalf(\"untrusted mismatch (-want +got):\\n%s\", diff)\n+\t\t}\n+\n+\t\tboom := errors.New(\"corrupt pem\")\n+\t\tv.err = boom\n+\t\tif _, err := loader.VerifySignature(context.Background(), domain.ArtifactRecord{\n+\t\t\tID: \"err@v1\", Digest: \"sha256:ok\", KeyID: \"releng\", Signature: \"sig\",\n+\t\t}); !errors.Is(err, boom) {\n+\t\t\tt.Fatalf(\"err = %v, want %v\", err, boom)\n+\t\t}\n+\t})\n+}\n+\n+func TestArtifactLoader_Load_runsVerifyAndVulnInParallel(t *testing.T) {\n+\tcat := newFakeArtifactCatalog()\n+\tv := newFakeDigestVerifier()\n+\tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n+\n+\trec := domain.ArtifactRecord{\n+\t\tID: \"api@v1\", Digest: \"sha256:api\", CommitSHA: \"abc\", KeyID: \"releng\", Signature: \"sig\", CreatedAt: now,\n+\t}\n+\trep := domain.VulnReport{ArtifactID: \"api@v1\", High: 1}\n+\tcat.artifacts[\"api@v1\"] = rec\n+\tcat.vulns[\"sha256:api\"] = rep\n+\tv.keys[\"releng\"] = true\n+\tv.valid[\"releng:sha256:api:sig\"] = true\n+\n+\t// Rendezvous barrier proves VerifyDigest and LookupVulnReport overlap concurrently.\n+\tverifyEntered := make(chan struct{})\n+\tvulnEntered := make(chan struct{})\n+\tv.onVerify = func(ctx context.Context, _ string) {\n+\t\tclose(verifyEntered)\n+\t\tselect {\n+\t\tcase \u003c-vulnEntered:\n+\t\tcase \u003c-ctx.Done():\n+\t\t}\n+\t}\n+\tcat.onLookupVuln = func(ctx context.Context, _ string) {\n+\t\tclose(vulnEntered)\n+\t\tselect {\n+\t\tcase \u003c-verifyEntered:\n+\t\tcase \u003c-ctx.Done():\n+\t\t}\n+\t}\n+\n+\tloader := NewArtifactLoader(cat, v)\n+\tctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)\n+\tdefer cancel()\n+\n+\tgot, err := loader.Load(ctx, \"api@v1\")\n+\tif err != nil {\n+\t\tt.Fatalf(\"Load: %v\", err)\n+\t}\n+\twant := ArtifactSnapshot{\n+\t\tRecord:   rec,\n+\t\tSigCheck: domain.SignatureCheck{KeyID: \"releng\", State: domain.SignatureValid},\n+\t\tVulns:    rep,\n+\t}\n+\tif diff := cmp.Diff(want, got); diff != \"\" {\n+\t\tt.Fatalf(\"snapshot mismatch (-want +got):\\n%s\", diff)\n+\t}\n+}\n+\n+func TestArtifactLoader_Load_errorHandling(t *testing.T) {\n+\tt.Run(\"missing artifact skips verify and vuln lookup\", func(t *testing.T) {\n+\t\tcat := newFakeArtifactCatalog()\n+\t\tv := newFakeDigestVerifier()\n+\t\tloader := NewArtifactLoader(cat, v)\n+\n+\t\tif _, err := loader.Load(context.Background(), \"missing@v1\"); !errors.Is(err, domain.ErrNotFound) {\n+\t\t\tt.Fatalf(\"err = %v, want ErrNotFound\", err)\n+\t\t}\n+\t\tif v.calls != 0 || len(cat.vulnCalls) != 0 {\n+\t\t\tt.Fatalf(\"expected 0 downstream calls, got verify=%d vulns=%v\", v.calls, cat.vulnCalls)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"propagates vuln lookup error\", func(t *testing.T) {\n+\t\tboom := errors.New(\"scanner down\")\n+\t\tcat := newFakeArtifactCatalog()\n+\t\tcat.artifacts[\"api@v1\"] = domain.ArtifactRecord{ID: \"api@v1\", Digest: \"sha256:api\"}\n+\t\tcat.vulnErr = boom\n+\t\tloader := NewArtifactLoader(cat, newFakeDigestVerifier())\n+\n+\t\tif _, err := loader.Load(context.Background(), \"api@v1\"); !errors.Is(err, boom) {\n+\t\t\tt.Fatalf(\"err = %v, want %v\", err, boom)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"propagates verifier error\", func(t *testing.T) {\n+\t\tboom := errors.New(\"keystore IO error\")\n+\t\tcat := newFakeArtifactCatalog()\n+\t\tcat.artifacts[\"api@v1\"] = domain.ArtifactRecord{\n+\t\t\tID: \"api@v1\", Digest: \"sha256:api\", KeyID: \"releng\", Signature: \"sig\",\n+\t\t}\n+\t\tcat.vulns[\"sha256:api\"] = domain.VulnReport{ArtifactID: \"api@v1\"}\n+\t\tv := newFakeDigestVerifier()\n+\t\tv.err = boom\n+\t\tloader := NewArtifactLoader(cat, v)\n+\n+\t\tif _, err := loader.Load(context.Background(), \"api@v1\"); !errors.Is(err, boom) {\n+\t\t\tt.Fatalf(\"err = %v, want %v\", err, boom)\n+\t\t}\n+\t})\n+}\n+\n+func TestArtifactLoader_LoadMany_deduplicatesAndRunsConcurrently(t *testing.T) {\n+\tcat := newFakeArtifactCatalog()\n+\tv := newFakeDigestVerifier()\n+\tv.keys[\"releng\"] = true\n+\tfor _, id := range []domain.ArtifactID{\"api@v1\", \"worker@v1\"} {\n+\t\td := \"sha256:\" + string(id)\n+\t\tcat.artifacts[id] = domain.ArtifactRecord{\n+\t\t\tID: id, Digest: d, KeyID: \"releng\", Signature: \"sig-\" + string(id),\n+\t\t}\n+\t\tcat.vulns[d] = domain.VulnReport{ArtifactID: id}\n+\t\tv.valid[\"releng:\"+d+\":sig-\"+string(id)] = true\n+\t}\n+\n+\t// Barrier proves the two unique artifacts are fetched concurrently.\n+\tvar entered sync.WaitGroup\n+\tentered.Add(2)\n+\tcat.onLookupArt = func(ctx context.Context, _ domain.ArtifactID) {\n+\t\tentered.Done()\n+\t\tdone := make(chan struct{})\n+\t\tgo func() {\n+\t\t\tentered.Wait()\n+\t\t\tclose(done)\n+\t\t}()\n+\t\tselect {\n+\t\tcase \u003c-done:\n+\t\tcase \u003c-ctx.Done():\n+\t\t}\n+\t}\n+\n+\tloader := NewArtifactLoader(cat, v)\n+\tctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)\n+\tdefer cancel()\n+\n+\tgot, err := loader.LoadMany(ctx, []domain.ArtifactID{\"api@v1\", \"worker@v1\", \"api@v1\", \"worker@v1\"})\n+\tif err != nil {\n+\t\tt.Fatalf(\"LoadMany: %v\", err)\n+\t}\n+\tif len(got) != 2 {\n+\t\tt.Fatalf(\"len(got) = %d, want 2\", len(got))\n+\t}\n+\tif cat.artCalls[\"api@v1\"] != 1 || cat.artCalls[\"worker@v1\"] != 1 {\n+\t\tt.Fatalf(\"expected 1 artifact lookup each, got %v\", cat.artCalls)\n+\t}\n+\tif cat.vulnCalls[\"sha256:api@v1\"] != 1 || cat.vulnCalls[\"sha256:worker@v1\"] != 1 {\n+\t\tt.Fatalf(\"expected 1 vuln lookup each, got %v\", cat.vulnCalls)\n+\t}\n+\tif v.calls != 2 {\n+\t\tt.Fatalf(\"expected 2 signature verifications total, got %d\", v.calls)\n+\t}\n+\n+\t// Propagates errors from any unique artifact.\n+\tcat.onLookupArt = nil\n+\tif _, err := loader.LoadMany(context.Background(), []domain.ArtifactID{\"api@v1\", \"missing@v1\"}); !errors.Is(err, domain.ErrNotFound) {\n+\t\tt.Fatalf(\"LoadMany missing err = %v, want ErrNotFound\", err)\n+\t}\n+}\n"
+          },
+          {
+            "path": "demo/conventional/author_test.go",
+            "name": "author_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "added",
+            "added": 236,
+            "removed": 0,
+            "lines": 236,
+            "diff": "diff --git a/demo/conventional/author_test.go b/demo/conventional/author_test.go\nnew file mode 100644\nindex 0000000..eea01fe\n--- /dev/null\n+++ b/demo/conventional/author_test.go\n@@ -0,0 +1,236 @@\n+package conventional\n+\n+import (\n+\t\"context\"\n+\t\"errors\"\n+\t\"testing\"\n+\n+\t\"github.com/google/go-cmp/cmp\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+)\n+\n+type stubAuthorLookup struct {\n+\tprofiles map[domain.AuthorHandle]domain.AuthorProfile\n+\terr      error\n+\tcalls    int\n+}\n+\n+func (s *stubAuthorLookup) LookupAuthor(_ context.Context, handle domain.AuthorHandle) (domain.AuthorProfile, error) {\n+\ts.calls++\n+\tif s.err != nil {\n+\t\treturn domain.AuthorProfile{}, s.err\n+\t}\n+\tp, ok := s.profiles[handle]\n+\tif !ok {\n+\t\treturn domain.AuthorProfile{}, domain.ErrNotFound\n+\t}\n+\treturn p, nil\n+}\n+\n+type stubEmailLookup struct {\n+\temails map[string]domain.AuthorHandle\n+\terr    error\n+\tcalls  int\n+}\n+\n+func (s *stubEmailLookup) LookupAuthorByEmail(_ context.Context, email string) (domain.AuthorHandle, error) {\n+\ts.calls++\n+\tif s.err != nil {\n+\t\treturn \"\", s.err\n+\t}\n+\th, ok := s.emails[email]\n+\tif !ok {\n+\t\treturn \"\", domain.ErrNotFound\n+\t}\n+\treturn h, nil\n+}\n+\n+type stubCommitLookup struct {\n+\tcommits map[domain.CommitSHA]domain.CommitRecord\n+\terr     error\n+\tcalls   int\n+}\n+\n+func (s *stubCommitLookup) LookupCommit(_ context.Context, sha domain.CommitSHA) (domain.CommitRecord, error) {\n+\ts.calls++\n+\tif s.err != nil {\n+\t\treturn domain.CommitRecord{}, s.err\n+\t}\n+\trec, ok := s.commits[sha]\n+\tif !ok {\n+\t\treturn domain.CommitRecord{}, domain.ErrNotFound\n+\t}\n+\treturn rec, nil\n+}\n+\n+func TestComputeAuthorRiskScore_boundaries(t *testing.T) {\n+\tcases := []struct {\n+\t\tname    string\n+\t\tprofile domain.AuthorProfile\n+\t\twant    domain.AuthorRiskScore\n+\t}{\n+\t\t{\n+\t\t\tname:    \"veteran trained no incidents\",\n+\t\t\tprofile: domain.AuthorProfile{TenureDays: 365, SecurityTrained: true},\n+\t\t\twant:    0,\n+\t\t},\n+\t\t{\n+\t\t\tname:    \"mid tenure just under 1 year\",\n+\t\t\tprofile: domain.AuthorProfile{TenureDays: 364, SecurityTrained: true},\n+\t\t\twant:    10,\n+\t\t},\n+\t\t{\n+\t\t\tname:    \"mid tenure lower bound 90 days\",\n+\t\t\tprofile: domain.AuthorProfile{TenureDays: 90, SecurityTrained: true},\n+\t\t\twant:    10,\n+\t\t},\n+\t\t{\n+\t\t\tname:    \"new hire under 90 days\",\n+\t\t\tprofile: domain.AuthorProfile{TenureDays: 89, SecurityTrained: true},\n+\t\t\twant:    20,\n+\t\t},\n+\t\t{\n+\t\t\tname:    \"untrained veteran\",\n+\t\t\tprofile: domain.AuthorProfile{TenureDays: 400, SecurityTrained: false},\n+\t\t\twant:    30,\n+\t\t},\n+\t\t{\n+\t\t\tname:    \"untrained veteran with one incident\",\n+\t\t\tprofile: domain.AuthorProfile{TenureDays: 400, SecurityTrained: false, RecentIncidents: 1},\n+\t\t\twant:    75,\n+\t\t},\n+\t\t{\n+\t\t\tname:    \"capped at 100\",\n+\t\t\tprofile: domain.AuthorProfile{TenureDays: 10, SecurityTrained: false, RecentIncidents: 3},\n+\t\t\twant:    100,\n+\t\t},\n+\t}\n+\n+\tfor _, tc := range cases {\n+\t\tt.Run(tc.name, func(t *testing.T) {\n+\t\t\tif got := ComputeAuthorRiskScore(tc.profile); got != tc.want {\n+\t\t\t\tt.Fatalf(\"ComputeAuthorRiskScore(%+v) = %d, want %d\", tc.profile, got, tc.want)\n+\t\t\t}\n+\t\t})\n+\t}\n+}\n+\n+func TestDeriveTrustLevel_boundaries(t *testing.T) {\n+\tcases := []struct {\n+\t\trisk domain.AuthorRiskScore\n+\t\twant domain.TrustLevel\n+\t}{\n+\t\t{0, domain.TrustMaintainer},\n+\t\t{1, domain.TrustTrusted},\n+\t\t{15, domain.TrustTrusted},\n+\t\t{16, domain.TrustStandard},\n+\t\t{50, domain.TrustStandard},\n+\t\t{79, domain.TrustStandard},\n+\t\t{80, domain.TrustUntrusted},\n+\t\t{100, domain.TrustUntrusted},\n+\t}\n+\n+\tfor _, tc := range cases {\n+\t\tif got := DeriveTrustLevel(tc.risk); got != tc.want {\n+\t\t\tt.Fatalf(\"DeriveTrustLevel(%d) = %s, want %s\", tc.risk, got, tc.want)\n+\t\t}\n+\t}\n+}\n+\n+func TestAuthorResolver_ResolveByHandle(t *testing.T) {\n+\tauthors := \u0026stubAuthorLookup{\n+\t\tprofiles: map[domain.AuthorHandle]domain.AuthorProfile{\n+\t\t\t\"alice\": {Handle: \"alice\", TenureDays: 500, SecurityTrained: true},\n+\t\t\t\"bob\":   {TenureDays: 200, SecurityTrained: true}, // empty Handle in profile should still resolve to requested handle\n+\t\t},\n+\t}\n+\tresolver := NewAuthorResolver(authors, nil, nil)\n+\n+\tgot, err := resolver.ResolveByHandle(context.Background(), \"bob\")\n+\tif err != nil {\n+\t\tt.Fatalf(\"ResolveByHandle: %v\", err)\n+\t}\n+\twant := AuthorStanding{Handle: \"bob\", Risk: 10, Trust: domain.TrustTrusted}\n+\tif diff := cmp.Diff(want, got); diff != \"\" {\n+\t\tt.Fatalf(\"standing mismatch (-want +got):\\n%s\", diff)\n+\t}\n+\n+\tif _, err := resolver.ResolveByHandle(context.Background(), \"missing\"); !errors.Is(err, domain.ErrNotFound) {\n+\t\tt.Fatalf(\"missing handle err = %v, want ErrNotFound\", err)\n+\t}\n+}\n+\n+func TestAuthorResolver_ResolveByCommit(t *testing.T) {\n+\tt.Run(\"resolves commit to email to author standing\", func(t *testing.T) {\n+\t\tauthors := \u0026stubAuthorLookup{\n+\t\t\tprofiles: map[domain.AuthorHandle]domain.AuthorProfile{\n+\t\t\t\t\"alice\": {Handle: \"alice\", TenureDays: 500, SecurityTrained: true},\n+\t\t\t},\n+\t\t}\n+\t\temails := \u0026stubEmailLookup{emails: map[string]domain.AuthorHandle{\"alice@example.com\": \"alice\"}}\n+\t\tcommits := \u0026stubCommitLookup{\n+\t\t\tcommits: map[domain.CommitSHA]domain.CommitRecord{\n+\t\t\t\t\"abc123\": {SHA: \"abc123\", AuthorEmail: \"alice@example.com\"},\n+\t\t\t},\n+\t\t}\n+\t\tresolver := NewAuthorResolver(authors, emails, commits)\n+\n+\t\tgot, err := resolver.ResolveByCommit(context.Background(), \"abc123\")\n+\t\tif err != nil {\n+\t\t\tt.Fatalf(\"ResolveByCommit: %v\", err)\n+\t\t}\n+\t\twant := AuthorStanding{Handle: \"alice\", Risk: 0, Trust: domain.TrustMaintainer}\n+\t\tif diff := cmp.Diff(want, got); diff != \"\" {\n+\t\t\tt.Fatalf(\"standing mismatch (-want +got):\\n%s\", diff)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"missing commit short-circuits before email and author lookup\", func(t *testing.T) {\n+\t\tauthors := \u0026stubAuthorLookup{}\n+\t\temails := \u0026stubEmailLookup{}\n+\t\tcommits := \u0026stubCommitLookup{}\n+\t\tresolver := NewAuthorResolver(authors, emails, commits)\n+\n+\t\tif _, err := resolver.ResolveByCommit(context.Background(), \"000000\"); !errors.Is(err, domain.ErrNotFound) {\n+\t\t\tt.Fatalf(\"err = %v, want ErrNotFound\", err)\n+\t\t}\n+\t\tif emails.calls != 0 || authors.calls != 0 {\n+\t\t\tt.Fatalf(\"expected 0 downstream lookups, got emails=%d authors=%d\", emails.calls, authors.calls)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"missing email short-circuits before author lookup\", func(t *testing.T) {\n+\t\tauthors := \u0026stubAuthorLookup{}\n+\t\temails := \u0026stubEmailLookup{}\n+\t\tcommits := \u0026stubCommitLookup{\n+\t\t\tcommits: map[domain.CommitSHA]domain.CommitRecord{\n+\t\t\t\t\"abc123\": {SHA: \"abc123\", AuthorEmail: \"ghost@example.com\"},\n+\t\t\t},\n+\t\t}\n+\t\tresolver := NewAuthorResolver(authors, emails, commits)\n+\n+\t\tif _, err := resolver.ResolveByCommit(context.Background(), \"abc123\"); !errors.Is(err, domain.ErrNotFound) {\n+\t\t\tt.Fatalf(\"err = %v, want ErrNotFound\", err)\n+\t\t}\n+\t\tif authors.calls != 0 {\n+\t\t\tt.Fatalf(\"expected 0 author lookups, got %d\", authors.calls)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"propagates author lookup failure after commit and email resolve\", func(t *testing.T) {\n+\t\tboom := errors.New(\"directory unavailable\")\n+\t\tauthors := \u0026stubAuthorLookup{err: boom}\n+\t\temails := \u0026stubEmailLookup{emails: map[string]domain.AuthorHandle{\"alice@example.com\": \"alice\"}}\n+\t\tcommits := \u0026stubCommitLookup{\n+\t\t\tcommits: map[domain.CommitSHA]domain.CommitRecord{\n+\t\t\t\t\"abc123\": {SHA: \"abc123\", AuthorEmail: \"alice@example.com\"},\n+\t\t\t},\n+\t\t}\n+\t\tresolver := NewAuthorResolver(authors, emails, commits)\n+\n+\t\tif _, err := resolver.ResolveByCommit(context.Background(), \"abc123\"); !errors.Is(err, boom) {\n+\t\t\tt.Fatalf(\"err = %v, want %v\", err, boom)\n+\t\t}\n+\t})\n+}\n"
+          },
+          {
+            "path": "demo/conventional/errgroup_test.go",
+            "name": "errgroup_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "added",
+            "added": 66,
+            "removed": 0,
+            "lines": 66,
+            "diff": "diff --git a/demo/conventional/errgroup_test.go b/demo/conventional/errgroup_test.go\nnew file mode 100644\nindex 0000000..a55064e\n--- /dev/null\n+++ b/demo/conventional/errgroup_test.go\n@@ -0,0 +1,66 @@\n+package conventional\n+\n+import (\n+\t\"context\"\n+\t\"errors\"\n+\t\"sync/atomic\"\n+\t\"testing\"\n+)\n+\n+func TestErrGroup_runsAllTasksToCompletion(t *testing.T) {\n+\tvar completed atomic.Int32\n+\tg := newErrGroup(context.Background())\n+\tfor range 5 {\n+\t\tg.Go(func(context.Context) error {\n+\t\t\tcompleted.Add(1)\n+\t\t\treturn nil\n+\t\t})\n+\t}\n+\tif err := g.Wait(); err != nil {\n+\t\tt.Fatalf(\"Wait() = %v, want nil\", err)\n+\t}\n+\tif got := completed.Load(); got != 5 {\n+\t\tt.Fatalf(\"completed = %d, want 5\", got)\n+\t}\n+}\n+\n+func TestErrGroup_cancelsSiblingsOnFirstError(t *testing.T) {\n+\tboom := errors.New(\"boom\")\n+\tstarted := make(chan struct{})\n+\tsiblingCanceled := make(chan struct{})\n+\n+\tg := newErrGroup(context.Background())\n+\tg.Go(func(ctx context.Context) error {\n+\t\tclose(started)\n+\t\t\u003c-ctx.Done()\n+\t\tclose(siblingCanceled)\n+\t\treturn ctx.Err()\n+\t})\n+\tg.Go(func(context.Context) error {\n+\t\t\u003c-started\n+\t\treturn boom\n+\t})\n+\n+\terr := g.Wait()\n+\tif !errors.Is(err, boom) {\n+\t\tt.Fatalf(\"Wait() = %v, want %v\", err, boom)\n+\t}\n+\tselect {\n+\tcase \u003c-siblingCanceled:\n+\tdefault:\n+\t\tt.Fatal(\"expected sibling goroutine context to be canceled\")\n+\t}\n+}\n+\n+func TestErrGroup_propagatesParentCancellation(t *testing.T) {\n+\tctx, cancel := context.WithCancel(context.Background())\n+\tcancel()\n+\n+\tg := newErrGroup(ctx)\n+\tg.Go(func(ctx context.Context) error {\n+\t\treturn ctx.Err()\n+\t})\n+\tif err := g.Wait(); !errors.Is(err, context.Canceled) {\n+\t\tt.Fatalf(\"Wait() = %v, want context.Canceled\", err)\n+\t}\n+}\n"
+          },
+          {
+            "path": "demo/conventional/evaluator_test.go",
+            "name": "evaluator_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "added",
+            "added": 149,
+            "removed": 0,
+            "lines": 149,
+            "diff": "diff --git a/demo/conventional/evaluator_test.go b/demo/conventional/evaluator_test.go\nnew file mode 100644\nindex 0000000..2156aca\n--- /dev/null\n+++ b/demo/conventional/evaluator_test.go\n@@ -0,0 +1,149 @@\n+package conventional\n+\n+import (\n+\t\"testing\"\n+\t\"time\"\n+\n+\t\"github.com/google/go-cmp/cmp\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+)\n+\n+func TestPolicyEvaluator_defaultsAndExplicitEmptySlices(t *testing.T) {\n+\tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n+\n+\tt.Run(\"nil slices apply default policies\", func(t *testing.T) {\n+\t\teval := NewPolicyEvaluator(nil, nil, 24*time.Hour)\n+\t\tdecision := eval.EvaluateGate(GateEvalInput{\n+\t\t\tAuthor: \"alice\",\n+\t\t\tTrust:  domain.TrustMaintainer,\n+\t\t\tEnv:    domain.EnvDev,\n+\t\t\tCaller: domain.Caller{Subject: \"ci\"},\n+\t\t\tNow:    now,\n+\t\t}, []ArtifactSnapshot{\n+\t\t\t{Record: domain.ArtifactRecord{ID: \"api@v1\", Digest: \"sha256:api\", CommitSHA: \"abc\", CreatedAt: now}},\n+\t\t})\n+\t\tif len(decision.GateVerdicts) != 3 {\n+\t\t\tt.Fatalf(\"got %d gate verdicts, want 3\", len(decision.GateVerdicts))\n+\t\t}\n+\t\tif len(decision.Assessments[0].Verdicts) != 5 {\n+\t\t\tt.Fatalf(\"got %d artifact verdicts, want 5\", len(decision.Assessments[0].Verdicts))\n+\t\t}\n+\t})\n+\n+\tt.Run(\"explicit empty slices evaluate zero policies and clone inputs\", func(t *testing.T) {\n+\t\tgatePolicies := []GatePolicy{}\n+\t\tartPolicies := []ArtifactPolicy{}\n+\t\teval := NewPolicyEvaluator(gatePolicies, artPolicies, 24*time.Hour)\n+\n+\t\tdecision := eval.EvaluateGate(GateEvalInput{\n+\t\t\tAuthor: \"eve\",\n+\t\t\tRisk:   100,\n+\t\t\tTrust:  domain.TrustUntrusted,\n+\t\t\tEnv:    domain.EnvProd,\n+\t\t\tNow:    now,\n+\t\t}, []ArtifactSnapshot{\n+\t\t\t{Record: domain.ArtifactRecord{ID: \"bad@v1-dev\", Digest: \"sha256:bad\"}},\n+\t\t})\n+\t\tif !decision.Allowed {\n+\t\t\tt.Fatalf(\"expected decision Allowed=true with empty policy slices: %+v\", decision)\n+\t\t}\n+\t\tif len(decision.GateVerdicts) != 0 || len(decision.Assessments[0].Verdicts) != 0 {\n+\t\t\tt.Fatalf(\"expected 0 verdicts, got gate=%d art=%d\", len(decision.GateVerdicts), len(decision.Assessments[0].Verdicts))\n+\t\t}\n+\t})\n+}\n+\n+func TestPolicyEvaluator_EvaluateGate_sortsVerdictsAndOrdersBlockers(t *testing.T) {\n+\teval := NewPolicyEvaluator(\n+\t\t[]GatePolicy{\n+\t\t\tfunc(GateEvalInput) domain.PolicyVerdict {\n+\t\t\t\treturn domain.PolicyVerdict{Policy: \"z-gate\", Passed: false, Reason: \"z fail\"}\n+\t\t\t},\n+\t\t\tfunc(GateEvalInput) domain.PolicyVerdict {\n+\t\t\t\treturn domain.PolicyVerdict{Policy: \"a-gate\", Passed: false, Reason: \"a fail\"}\n+\t\t\t},\n+\t\t\tfunc(GateEvalInput) domain.PolicyVerdict {\n+\t\t\t\treturn domain.PolicyVerdict{Policy: \"m-gate\", Passed: true, Reason: \"ok\"}\n+\t\t\t},\n+\t\t},\n+\t\t[]ArtifactPolicy{\n+\t\t\tfunc(in ArtifactEvalInput) domain.PolicyVerdict {\n+\t\t\t\treturn domain.PolicyVerdict{Policy: \"z-art\", Passed: in.Artifact.ID == \"good@v1\", Reason: \"z art fail\"}\n+\t\t\t},\n+\t\t\tfunc(in ArtifactEvalInput) domain.PolicyVerdict {\n+\t\t\t\treturn domain.PolicyVerdict{Policy: \"a-art\", Passed: in.Artifact.ID == \"good@v1\", Reason: \"a art fail\"}\n+\t\t\t},\n+\t\t},\n+\t\t0,\n+\t)\n+\n+\tdecision := eval.EvaluateGate(GateEvalInput{\n+\t\tAuthor: \"alice\",\n+\t\tTrust:  domain.TrustMaintainer,\n+\t\tEnv:    domain.EnvProd,\n+\t\tCaller: domain.Caller{Subject: \"ci\"},\n+\t}, []ArtifactSnapshot{\n+\t\t{Record: domain.ArtifactRecord{ID: \"good@v1\", Digest: \"sha256:good\"}},\n+\t\t{Record: domain.ArtifactRecord{ID: \"bad@v1\", Digest: \"sha256:bad\"}},\n+\t})\n+\n+\tif decision.Allowed {\n+\t\tt.Fatal(\"expected decision to be blocked\")\n+\t}\n+\tif !decision.Assessments[0].Allowed || decision.Assessments[1].Allowed {\n+\t\tt.Fatalf(\"unexpected assessment allowed flags: good=%v bad=%v\",\n+\t\t\tdecision.Assessments[0].Allowed, decision.Assessments[1].Allowed)\n+\t}\n+\twantReasons := []string{\n+\t\t\"[a-gate]: a fail\",\n+\t\t\"[z-gate]: z fail\",\n+\t\t\"bad@v1 [a-art]: a art fail\",\n+\t\t\"bad@v1 [z-art]: z art fail\",\n+\t}\n+\tif diff := cmp.Diff(wantReasons, decision.BlockingReasons); diff != \"\" {\n+\t\tt.Fatalf(\"BlockingReasons mismatch (-want +got):\\n%s\", diff)\n+\t}\n+}\n+\n+func TestPolicyEvaluator_EvaluateBatch_reusesSnapshotsPerTargetEnv(t *testing.T) {\n+\tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n+\teval := NewPolicyEvaluator(nil, nil, 24*time.Hour)\n+\n+\tsnapshots := map[domain.ArtifactID]ArtifactSnapshot{\n+\t\t\"signed@v1\": {\n+\t\t\tRecord:   domain.ArtifactRecord{ID: \"signed@v1\", Digest: \"sha256:signed\", CommitSHA: \"abc\", CreatedAt: now.Add(-time.Hour)},\n+\t\t\tSigCheck: domain.SignatureCheck{KeyID: \"releng\", State: domain.SignatureValid},\n+\t\t},\n+\t\t\"unsigned@v1\": {\n+\t\t\tRecord:   domain.ArtifactRecord{ID: \"unsigned@v1\", Digest: \"sha256:unsigned\", CommitSHA: \"def\", CreatedAt: now.Add(-time.Hour)},\n+\t\t\tSigCheck: domain.SignatureCheck{State: domain.SignatureUnsigned},\n+\t\t},\n+\t}\n+\n+\tgot := eval.EvaluateBatch(BatchEvalInput{\n+\t\tAuthor: \"alice\",\n+\t\tTrust:  domain.TrustMaintainer,\n+\t\tCaller: domain.Caller{Subject: \"dashboard\", Team: \"platform\"},\n+\t\tNow:    now,\n+\t\tDeployments: []DeploymentTarget{\n+\t\t\t{Env: domain.EnvStaging, Artifacts: []domain.ArtifactID{\"signed@v1\", \"unsigned@v1\"}},\n+\t\t\t{Env: domain.EnvProd, Artifacts: []domain.ArtifactID{\"signed@v1\", \"unsigned@v1\"}},\n+\t\t},\n+\t\tSnapshots: snapshots,\n+\t})\n+\n+\tif got.Allowed {\n+\t\tt.Fatal(\"expected overall batch to be blocked because prod requires signed artifacts\")\n+\t}\n+\tif !got.Deployments[0].Allowed || got.Deployments[0].BlockingReasons != nil {\n+\t\tt.Fatalf(\"expected staging deployment allowed without blockers, got %+v\", got.Deployments[0])\n+\t}\n+\tif got.Deployments[1].Allowed {\n+\t\tt.Fatalf(\"expected prod deployment blocked, got %+v\", got.Deployments[1])\n+\t}\n+\twantBlockers := []string{\"unsigned@v1 [signature]: prod requires signed artifacts\"}\n+\tif diff := cmp.Diff(wantBlockers, got.Deployments[1].BlockingReasons); diff != \"\" {\n+\t\tt.Fatalf(\"prod blockers mismatch (-want +got):\\n%s\", diff)\n+\t}\n+}\n"
+          },
+          {
+            "path": "demo/conventional/handlers_test.go",
+            "name": "handlers_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "added",
+            "added": 290,
+            "removed": 0,
+            "lines": 290,
+            "diff": "diff --git a/demo/conventional/handlers_test.go b/demo/conventional/handlers_test.go\nnew file mode 100644\nindex 0000000..aadf353\n--- /dev/null\n+++ b/demo/conventional/handlers_test.go\n@@ -0,0 +1,290 @@\n+package conventional\n+\n+import (\n+\t\"context\"\n+\t\"encoding/json\"\n+\t\"errors\"\n+\t\"fmt\"\n+\t\"net/http\"\n+\t\"net/http/httptest\"\n+\t\"strings\"\n+\t\"testing\"\n+\n+\t\"github.com/google/go-cmp/cmp\"\n+\n+\t\"github.com/dustinheestand/godi/demo/collab/auth\"\n+\t\"github.com/dustinheestand/godi/demo/collab/ledger\"\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+\t\"github.com/dustinheestand/godi/demo/wire\"\n+)\n+\n+type stubGatekeeperService struct {\n+\tlastCaller        domain.Caller\n+\tlastDryRun        DryRunRequest\n+\tlastPromote       PromoteRequest\n+\tlastCommitPromote CommitPromoteRequest\n+\tlastBatch         BatchCheckRequest\n+\tcalls             int\n+\n+\tdryRunRes  domain.GateDecision\n+\tpromoteRes PromoteResult\n+\tcommitRes  PromoteResult\n+\tbatchRes   domain.BatchCheckResult\n+\terr        error\n+}\n+\n+func (s *stubGatekeeperService) captureCaller(ctx context.Context) {\n+\tif c, err := auth.CallerFromContext(ctx); err == nil {\n+\t\ts.lastCaller = c\n+\t}\n+}\n+\n+func (s *stubGatekeeperService) DryRun(ctx context.Context, req DryRunRequest) (domain.GateDecision, error) {\n+\ts.calls++\n+\ts.captureCaller(ctx)\n+\ts.lastDryRun = req\n+\treturn s.dryRunRes, s.err\n+}\n+\n+func (s *stubGatekeeperService) Promote(ctx context.Context, req PromoteRequest) (PromoteResult, error) {\n+\ts.calls++\n+\ts.captureCaller(ctx)\n+\ts.lastPromote = req\n+\treturn s.promoteRes, s.err\n+}\n+\n+func (s *stubGatekeeperService) CommitPromote(ctx context.Context, req CommitPromoteRequest) (PromoteResult, error) {\n+\ts.calls++\n+\ts.captureCaller(ctx)\n+\ts.lastCommitPromote = req\n+\treturn s.commitRes, s.err\n+}\n+\n+func (s *stubGatekeeperService) BatchCheck(ctx context.Context, req BatchCheckRequest) (domain.BatchCheckResult, error) {\n+\ts.calls++\n+\ts.captureCaller(ctx)\n+\ts.lastBatch = req\n+\treturn s.batchRes, s.err\n+}\n+\n+func TestHTTPHandler_routesDecodeAndEncodeInIsolation(t *testing.T) {\n+\tt.Run(\"POST /v1/dry-run\", func(t *testing.T) {\n+\t\tsvc := \u0026stubGatekeeperService{\n+\t\t\tdryRunRes: domain.GateDecision{Allowed: true, TargetEnv: domain.EnvProd, Initiator: \"alice\"},\n+\t\t}\n+\t\th := newHTTPHandler(svc, wire.DefaultMaxBodyBytes)\n+\t\treq := httptest.NewRequest(http.MethodPost, \"/v1/dry-run\",\n+\t\t\tstrings.NewReader(`{\"change\":{\"author\":\"alice\",\"artifacts\":[\"api@v1\"]},\"target_track\":\"prod\"}`))\n+\t\treq.Header.Set(auth.HeaderCallerSubject, \"ci-bot\")\n+\t\treq.Header.Set(auth.HeaderCallerTeam, \"platform\")\n+\t\treq.Header.Set(auth.HeaderCallerBot, \"true\")\n+\n+\t\trec := httptest.NewRecorder()\n+\t\th.ServeHTTP(rec, req)\n+\n+\t\tif rec.Code != http.StatusOK {\n+\t\t\tt.Fatalf(\"status = %d, body = %s\", rec.Code, rec.Body.String())\n+\t\t}\n+\t\twantCaller := domain.Caller{Subject: \"ci-bot\", Team: \"platform\", IsBot: true}\n+\t\tif diff := cmp.Diff(wantCaller, svc.lastCaller); diff != \"\" {\n+\t\t\tt.Fatalf(\"caller mismatch (-want +got):\\n%s\", diff)\n+\t\t}\n+\t\twantReq := DryRunRequest{Author: \"alice\", Artifacts: []domain.ArtifactID{\"api@v1\"}, Env: domain.EnvProd}\n+\t\tif diff := cmp.Diff(wantReq, svc.lastDryRun); diff != \"\" {\n+\t\t\tt.Fatalf(\"request mismatch (-want +got):\\n%s\", diff)\n+\t\t}\n+\t\tvar got wire.DryRunResponse\n+\t\tif err := json.Unmarshal(rec.Body.Bytes(), \u0026got); err != nil {\n+\t\t\tt.Fatalf(\"unmarshal: %v\", err)\n+\t\t}\n+\t\tif !got.Decision.Allowed || got.Decision.Initiator != \"alice\" {\n+\t\t\tt.Fatalf(\"unexpected response: %+v\", got)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"POST /v1/releases/{ticket_id}/promote\", func(t *testing.T) {\n+\t\tsvc := \u0026stubGatekeeperService{\n+\t\t\tpromoteRes: PromoteResult{\n+\t\t\t\tDecision: domain.GateDecision{Allowed: true, TargetEnv: domain.EnvStaging},\n+\t\t\t\tReceipt:  \u0026domain.PromotionReceipt{PromotionID: \"promo-0001\", TicketID: \"REL-7\"},\n+\t\t\t\tAudit:    \u0026domain.PromotionAudit{PromotionID: \"promo-0001\", EnvPromotionCount: 1},\n+\t\t\t},\n+\t\t}\n+\t\th := newHTTPHandler(svc, wire.DefaultMaxBodyBytes)\n+\t\treq := httptest.NewRequest(http.MethodPost, \"/v1/releases/REL-7/promote\",\n+\t\t\tstrings.NewReader(`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\"]}}}`))\n+\t\trec := httptest.NewRecorder()\n+\t\th.ServeHTTP(rec, req)\n+\n+\t\tif rec.Code != http.StatusOK {\n+\t\t\tt.Fatalf(\"status = %d, body = %s\", rec.Code, rec.Body.String())\n+\t\t}\n+\t\twantReq := PromoteRequest{Author: \"alice\", Artifacts: []domain.ArtifactID{\"api@v1\"}, TicketID: \"REL-7\"}\n+\t\tif diff := cmp.Diff(wantReq, svc.lastPromote); diff != \"\" {\n+\t\t\tt.Fatalf(\"request mismatch (-want +got):\\n%s\", diff)\n+\t\t}\n+\t\tvar got wire.PromoteResponse\n+\t\tif err := json.Unmarshal(rec.Body.Bytes(), \u0026got); err != nil {\n+\t\t\tt.Fatalf(\"unmarshal: %v\", err)\n+\t\t}\n+\t\tif got.Receipt == nil || got.Receipt.TicketID != \"REL-7\" || got.Audit == nil || got.Audit.EnvPromotionCount != 1 {\n+\t\t\tt.Fatalf(\"unexpected response: %+v\", got)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"POST /webhooks/git-tag\", func(t *testing.T) {\n+\t\tsvc := \u0026stubGatekeeperService{\n+\t\t\tcommitRes: PromoteResult{\n+\t\t\t\tDecision: domain.GateDecision{Allowed: true, TargetEnv: domain.EnvProd},\n+\t\t\t\tReceipt:  \u0026domain.PromotionReceipt{PromotionID: \"promo-0002\", TicketID: \"CI-55\"},\n+\t\t\t},\n+\t\t}\n+\t\th := newHTTPHandler(svc, wire.DefaultMaxBodyBytes)\n+\t\treq := httptest.NewRequest(http.MethodPost, \"/webhooks/git-tag\",\n+\t\t\tstrings.NewReader(`{\"ref\":\"refs/tags/prod/v1\",\"head_commit\":{\"id\":\"deadbeef\"},\"artifacts\":[\"api@v1\"],\"extra\":\"ignored\"}`))\n+\t\treq.Header.Set(headerWebhookDelivery, \"CI-55\")\n+\t\trec := httptest.NewRecorder()\n+\t\th.ServeHTTP(rec, req)\n+\n+\t\tif rec.Code != http.StatusOK {\n+\t\t\tt.Fatalf(\"status = %d, body = %s\", rec.Code, rec.Body.String())\n+\t\t}\n+\t\twantReq := CommitPromoteRequest{\n+\t\t\tCommitSHA:  \"deadbeef\",\n+\t\t\tArtifacts:  []domain.ArtifactID{\"api@v1\"},\n+\t\t\tEnv:        domain.EnvProd,\n+\t\t\tDeliveryID: \"CI-55\",\n+\t\t}\n+\t\tif diff := cmp.Diff(wantReq, svc.lastCommitPromote); diff != \"\" {\n+\t\t\tt.Fatalf(\"request mismatch (-want +got):\\n%s\", diff)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"POST /v1/deployments/batch-check\", func(t *testing.T) {\n+\t\tsvc := \u0026stubGatekeeperService{\n+\t\t\tbatchRes: domain.BatchCheckResult{Allowed: true, Initiator: \"alice\"},\n+\t\t}\n+\t\th := newHTTPHandler(svc, wire.DefaultMaxBodyBytes)\n+\t\treq := httptest.NewRequest(http.MethodPost, \"/v1/deployments/batch-check\",\n+\t\t\tstrings.NewReader(`{\"author\":\"alice\",\"deployments\":[{\"env\":\"prod\",\"artifacts\":[\"api@v1\"]}]}`))\n+\t\trec := httptest.NewRecorder()\n+\t\th.ServeHTTP(rec, req)\n+\n+\t\tif rec.Code != http.StatusOK {\n+\t\t\tt.Fatalf(\"status = %d, body = %s\", rec.Code, rec.Body.String())\n+\t\t}\n+\t\twantReq := BatchCheckRequest{\n+\t\t\tAuthor:      \"alice\",\n+\t\t\tDeployments: []DeploymentTarget{{Env: domain.EnvProd, Artifacts: []domain.ArtifactID{\"api@v1\"}}},\n+\t\t}\n+\t\tif diff := cmp.Diff(wantReq, svc.lastBatch); diff != \"\" {\n+\t\t\tt.Fatalf(\"request mismatch (-want +got):\\n%s\", diff)\n+\t\t}\n+\t\tvar got wire.BatchCheckResponse\n+\t\tif err := json.Unmarshal(rec.Body.Bytes(), \u0026got); err != nil {\n+\t\t\tt.Fatalf(\"unmarshal: %v\", err)\n+\t\t}\n+\t\tif !got.Result.Allowed || got.Result.Initiator != \"alice\" {\n+\t\t\tt.Fatalf(\"unexpected response: %+v\", got)\n+\t\t}\n+\t})\n+}\n+\n+func TestHTTPHandler_rejectsInvalidOrOversizedBeforeCallingService(t *testing.T) {\n+\tsvc := \u0026stubGatekeeperService{}\n+\th := newHTTPHandler(svc, 4)\n+\n+\tfor _, path := range []string{\"/v1/dry-run\", \"/v1/releases/REL-1/promote\", \"/webhooks/git-tag\", \"/v1/deployments/batch-check\"} {\n+\t\trec := httptest.NewRecorder()\n+\t\th.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(\"12345\")))\n+\t\tif rec.Code != http.StatusRequestEntityTooLarge {\n+\t\t\tt.Fatalf(\"%s oversized = %d, want 413\", path, rec.Code)\n+\t\t}\n+\t}\n+\n+\thNormal := newHTTPHandler(svc, wire.DefaultMaxBodyBytes)\n+\tfor _, path := range []string{\"/v1/dry-run\", \"/v1/releases/REL-1/promote\", \"/webhooks/git-tag\", \"/v1/deployments/batch-check\"} {\n+\t\trec := httptest.NewRecorder()\n+\t\thNormal.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(\"{\")))\n+\t\tif rec.Code != http.StatusBadRequest {\n+\t\t\tt.Fatalf(\"%s malformed = %d, want 400\", path, rec.Code)\n+\t\t}\n+\t}\n+\tif svc.calls != 0 {\n+\t\tt.Fatalf(\"expected 0 service calls for invalid/oversized requests, got %d\", svc.calls)\n+\t}\n+}\n+\n+func TestHTTPHandler_propagatesServiceErrorsAcrossAllEndpoints(t *testing.T) {\n+\tcases := []struct {\n+\t\tname       string\n+\t\tpath       string\n+\t\tbody       string\n+\t\terr        error\n+\t\twantStatus int\n+\t}{\n+\t\t{\n+\t\t\tname:       \"dry-run unauthenticated\",\n+\t\t\tpath:       \"/v1/dry-run\",\n+\t\t\tbody:       `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"api@v1\"]},\"target_track\":\"prod\"}`,\n+\t\t\terr:        auth.ErrUnauthenticated,\n+\t\t\twantStatus: http.StatusUnauthorized,\n+\t\t},\n+\t\t{\n+\t\t\tname:       \"promote conflict\",\n+\t\t\tpath:       \"/v1/releases/REL-1/promote\",\n+\t\t\tbody:       `{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\"]}},\"destination\":{\"env\":\"prod\"}}`,\n+\t\t\terr:        ledger.ErrAlreadyPromoted,\n+\t\t\twantStatus: http.StatusConflict,\n+\t\t},\n+\t\t{\n+\t\t\tname:       \"webhook not found\",\n+\t\t\tpath:       \"/webhooks/git-tag\",\n+\t\t\tbody:       `{\"ref\":\"refs/tags/prod/v1\",\"head_commit\":{\"id\":\"abc\"},\"artifacts\":[\"api@v1\"]}`,\n+\t\t\terr:        domain.ErrNotFound,\n+\t\t\twantStatus: http.StatusNotFound,\n+\t\t},\n+\t\t{\n+\t\t\tname:       \"batch-check internal error\",\n+\t\t\tpath:       \"/v1/deployments/batch-check\",\n+\t\t\tbody:       `{\"author\":\"alice\",\"deployments\":[{\"env\":\"prod\",\"artifacts\":[\"api@v1\"]}]}`,\n+\t\t\terr:        errors.New(\"boom\"),\n+\t\t\twantStatus: http.StatusInternalServerError,\n+\t\t},\n+\t}\n+\n+\tfor _, tc := range cases {\n+\t\tt.Run(tc.name, func(t *testing.T) {\n+\t\t\tsvc := \u0026stubGatekeeperService{err: tc.err}\n+\t\t\th := newHTTPHandler(svc, wire.DefaultMaxBodyBytes)\n+\t\t\trec := httptest.NewRecorder()\n+\t\t\th.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body)))\n+\t\t\tif rec.Code != tc.wantStatus {\n+\t\t\t\tt.Fatalf(\"status = %d, want %d (body=%s)\", rec.Code, tc.wantStatus, rec.Body.String())\n+\t\t\t}\n+\t\t})\n+\t}\n+}\n+\n+func TestHTTPStatusForError_mapsAllSentinels(t *testing.T) {\n+\tcases := []struct {\n+\t\tname string\n+\t\terr  error\n+\t\twant int\n+\t}{\n+\t\t{\"body too large\", fmt.Errorf(\"wrap: %w\", wire.ErrBodyTooLarge), http.StatusRequestEntityTooLarge},\n+\t\t{\"invalid request\", fmt.Errorf(\"wrap: %w\", domain.ErrInvalidRequest), http.StatusBadRequest},\n+\t\t{\"unauthenticated\", fmt.Errorf(\"wrap: %w\", auth.ErrUnauthenticated), http.StatusUnauthorized},\n+\t\t{\"not found\", fmt.Errorf(\"wrap: %w\", domain.ErrNotFound), http.StatusNotFound},\n+\t\t{\"already promoted\", fmt.Errorf(\"wrap: %w\", ledger.ErrAlreadyPromoted), http.StatusConflict},\n+\t\t{\"unknown error\", errors.New(\"unexpected\"), http.StatusInternalServerError},\n+\t}\n+\n+\tfor _, tc := range cases {\n+\t\tt.Run(tc.name, func(t *testing.T) {\n+\t\t\tif got := httpStatusForError(tc.err); got != tc.want {\n+\t\t\t\tt.Fatalf(\"httpStatusForError(%v) = %d, want %d\", tc.err, got, tc.want)\n+\t\t\t}\n+\t\t})\n+\t}\n+}\n"
+          },
+          {
+            "path": "demo/conventional/policies_test.go",
+            "name": "policies_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "added",
+            "added": 218,
+            "removed": 0,
+            "lines": 218,
+            "diff": "diff --git a/demo/conventional/policies_test.go b/demo/conventional/policies_test.go\nnew file mode 100644\nindex 0000000..6bd6cf3\n--- /dev/null\n+++ b/demo/conventional/policies_test.go\n@@ -0,0 +1,218 @@\n+package conventional\n+\n+import (\n+\t\"regexp\"\n+\t\"testing\"\n+\t\"time\"\n+\n+\t\"github.com/google/go-cmp/cmp\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+)\n+\n+func TestFreezeWindowPolicy_cases(t *testing.T) {\n+\tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n+\tactiveWindow := domain.FreezeWindow{\n+\t\tStart:  now.Add(-time.Hour),\n+\t\tEnd:    now.Add(time.Hour),\n+\t\tReason: \"holiday freeze\",\n+\t}\n+\n+\tcases := []struct {\n+\t\tname string\n+\t\tin   GateEvalInput\n+\t\twant domain.PolicyVerdict\n+\t}{\n+\t\t{\n+\t\t\tname: \"non-prod ignores active freeze\",\n+\t\t\tin:   GateEvalInput{Env: domain.EnvStaging, Freeze: activeWindow, Now: now},\n+\t\t\twant: domain.PolicyVerdict{Policy: \"freeze-window\", Passed: true, Reason: \"no active prod freeze\"},\n+\t\t},\n+\t\t{\n+\t\t\tname: \"zero freeze window passes\",\n+\t\t\tin:   GateEvalInput{Env: domain.EnvProd, Now: now},\n+\t\t\twant: domain.PolicyVerdict{Policy: \"freeze-window\", Passed: true, Reason: \"no active prod freeze\"},\n+\t\t},\n+\t\t{\n+\t\t\tname: \"before start passes\",\n+\t\t\tin:   GateEvalInput{Env: domain.EnvProd, Freeze: activeWindow, Now: activeWindow.Start.Add(-time.Second)},\n+\t\t\twant: domain.PolicyVerdict{Policy: \"freeze-window\", Passed: true, Reason: \"no active prod freeze\"},\n+\t\t},\n+\t\t{\n+\t\t\tname: \"exactly at end passes\",\n+\t\t\tin:   GateEvalInput{Env: domain.EnvProd, Freeze: activeWindow, Now: activeWindow.End},\n+\t\t\twant: domain.PolicyVerdict{Policy: \"freeze-window\", Passed: true, Reason: \"no active prod freeze\"},\n+\t\t},\n+\t\t{\n+\t\t\tname: \"exactly at start blocks\",\n+\t\t\tin: GateEvalInput{\n+\t\t\t\tEnv: domain.EnvProd, Freeze: activeWindow, Now: activeWindow.Start,\n+\t\t\t\tTrust: domain.TrustMaintainer, Caller: domain.Caller{Team: \"platform\"},\n+\t\t\t},\n+\t\t\twant: domain.PolicyVerdict{\n+\t\t\t\tPolicy: \"freeze-window\",\n+\t\t\t\tPassed: false,\n+\t\t\t\tReason: \"holiday freeze (requires maintainer trust and oncall caller, got maintainer/platform)\",\n+\t\t\t},\n+\t\t},\n+\t\t{\n+\t\t\tname: \"oncall non-maintainer is blocked\",\n+\t\t\tin: GateEvalInput{\n+\t\t\t\tEnv: domain.EnvProd, Freeze: activeWindow, Now: now,\n+\t\t\t\tTrust: domain.TrustTrusted, Caller: domain.Caller{Team: \"oncall\"},\n+\t\t\t},\n+\t\t\twant: domain.PolicyVerdict{\n+\t\t\t\tPolicy: \"freeze-window\",\n+\t\t\t\tPassed: false,\n+\t\t\t\tReason: \"holiday freeze (requires maintainer trust and oncall caller, got trusted/oncall)\",\n+\t\t\t},\n+\t\t},\n+\t\t{\n+\t\t\tname: \"oncall maintainer overrides active freeze\",\n+\t\t\tin: GateEvalInput{\n+\t\t\t\tEnv: domain.EnvProd, Freeze: activeWindow, Now: now,\n+\t\t\t\tTrust: domain.TrustMaintainer, Caller: domain.Caller{Team: \"oncall\"},\n+\t\t\t},\n+\t\t\twant: domain.PolicyVerdict{\n+\t\t\t\tPolicy: \"freeze-window\",\n+\t\t\t\tPassed: true,\n+\t\t\t\tReason: \"emergency freeze override granted for oncall maintainer\",\n+\t\t\t},\n+\t\t},\n+\t\t{\n+\t\t\tname: \"empty reason uses default message\",\n+\t\t\tin: GateEvalInput{\n+\t\t\t\tEnv:    domain.EnvProd,\n+\t\t\t\tFreeze: domain.FreezeWindow{Start: now.Add(-time.Hour), End: now.Add(time.Hour)},\n+\t\t\t\tNow:    now,\n+\t\t\t\tTrust:  domain.TrustStandard,\n+\t\t\t\tCaller: domain.Caller{Team: \"eng\"},\n+\t\t\t},\n+\t\t\twant: domain.PolicyVerdict{\n+\t\t\t\tPolicy: \"freeze-window\",\n+\t\t\t\tPassed: false,\n+\t\t\t\tReason: \"production freeze active (requires maintainer trust and oncall caller, got standard/eng)\",\n+\t\t\t},\n+\t\t},\n+\t}\n+\n+\tfor _, tc := range cases {\n+\t\tt.Run(tc.name, func(t *testing.T) {\n+\t\t\tif diff := cmp.Diff(tc.want, FreezeWindowPolicy(tc.in)); diff != \"\" {\n+\t\t\t\tt.Fatalf(\"verdict mismatch (-want +got):\\n%s\", diff)\n+\t\t\t}\n+\t\t})\n+\t}\n+}\n+\n+func TestAuthorPolicies_cases(t *testing.T) {\n+\tt.Run(\"AuthorRiskPolicy\", func(t *testing.T) {\n+\t\tif v := AuthorRiskPolicy(GateEvalInput{Env: domain.EnvDev, Risk: 100}); !v.Passed {\n+\t\t\tt.Fatalf(\"dev should pass: %+v\", v)\n+\t\t}\n+\t\tif v := AuthorRiskPolicy(GateEvalInput{Env: domain.EnvProd, Risk: 49}); !v.Passed {\n+\t\t\tt.Fatalf(\"prod risk 49 should pass: %+v\", v)\n+\t\t}\n+\t\tif v := AuthorRiskPolicy(GateEvalInput{Env: domain.EnvProd, Risk: 50}); v.Passed {\n+\t\t\tt.Fatalf(\"prod risk 50 should fail: %+v\", v)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"AuthorTrustPolicy\", func(t *testing.T) {\n+\t\tif v := AuthorTrustPolicy(GateEvalInput{Env: domain.EnvStaging, Author: \"eve\", Trust: domain.TrustUntrusted}); !v.Passed {\n+\t\t\tt.Fatalf(\"staging untrusted should pass: %+v\", v)\n+\t\t}\n+\t\tif v := AuthorTrustPolicy(GateEvalInput{Env: domain.EnvProd, Author: \"bob\", Trust: domain.TrustStandard}); !v.Passed {\n+\t\t\tt.Fatalf(\"prod standard should pass: %+v\", v)\n+\t\t}\n+\t\tgot := AuthorTrustPolicy(GateEvalInput{Env: domain.EnvProd, Author: \"eve\", Trust: domain.TrustUntrusted})\n+\t\twant := domain.PolicyVerdict{\n+\t\t\tPolicy: \"author-trust\",\n+\t\t\tPassed: false,\n+\t\t\tReason: `author \"eve\" has untrusted standing for prod`,\n+\t\t}\n+\t\tif diff := cmp.Diff(want, got); diff != \"\" {\n+\t\t\tt.Fatalf(\"mismatch (-want +got):\\n%s\", diff)\n+\t\t}\n+\t})\n+}\n+\n+func TestArtifactPolicies_cases(t *testing.T) {\n+\tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n+\n+\tt.Run(\"SignaturePolicy\", func(t *testing.T) {\n+\t\tcases := []struct {\n+\t\t\tname   string\n+\t\t\tin     ArtifactEvalInput\n+\t\t\tpassed bool\n+\t\t}{\n+\t\t\t{\"valid\", ArtifactEvalInput{Env: domain.EnvProd, SigCheck: domain.SignatureCheck{KeyID: \"k\", State: domain.SignatureValid}}, true},\n+\t\t\t{\"untrusted in dev\", ArtifactEvalInput{Env: domain.EnvDev, SigCheck: domain.SignatureCheck{KeyID: \"k\", State: domain.SignatureUntrustedKey}}, false},\n+\t\t\t{\"invalid in dev\", ArtifactEvalInput{Env: domain.EnvDev, SigCheck: domain.SignatureCheck{KeyID: \"k\", State: domain.SignatureInvalid}}, false},\n+\t\t\t{\"unsigned prod\", ArtifactEvalInput{Env: domain.EnvProd, Trust: domain.TrustMaintainer}, false},\n+\t\t\t{\"unsigned staging trusted\", ArtifactEvalInput{Env: domain.EnvStaging, Trust: domain.TrustTrusted}, false},\n+\t\t\t{\"unsigned staging maintainer\", ArtifactEvalInput{Env: domain.EnvStaging, Trust: domain.TrustMaintainer}, true},\n+\t\t\t{\"unsigned dev untrusted\", ArtifactEvalInput{Env: domain.EnvDev, Trust: domain.TrustUntrusted}, true},\n+\t\t}\n+\t\tfor _, tc := range cases {\n+\t\t\tt.Run(tc.name, func(t *testing.T) {\n+\t\t\t\tif got := SignaturePolicy(tc.in); got.Passed != tc.passed {\n+\t\t\t\t\tt.Fatalf(\"Passed = %v, want %v (%+v)\", got.Passed, tc.passed, got)\n+\t\t\t\t}\n+\t\t\t})\n+\t\t}\n+\t})\n+\n+\tt.Run(\"VulnPolicy\", func(t *testing.T) {\n+\t\tcases := []struct {\n+\t\t\tname   string\n+\t\t\tin     ArtifactEvalInput\n+\t\t\tpassed bool\n+\t\t}{\n+\t\t\t{\"critical in dev blocked\", ArtifactEvalInput{Env: domain.EnvDev, Vulns: domain.VulnReport{Critical: 1}}, false},\n+\t\t\t{\"high in staging allowed\", ArtifactEvalInput{Env: domain.EnvStaging, Vulns: domain.VulnReport{High: 5}}, true},\n+\t\t\t{\"prod maintainer allows 1 high\", ArtifactEvalInput{Env: domain.EnvProd, Trust: domain.TrustMaintainer, Vulns: domain.VulnReport{High: 1}}, true},\n+\t\t\t{\"prod maintainer blocks 2 high\", ArtifactEvalInput{Env: domain.EnvProd, Trust: domain.TrustMaintainer, Vulns: domain.VulnReport{High: 2}}, false},\n+\t\t\t{\"prod trusted allows 0 high\", ArtifactEvalInput{Env: domain.EnvProd, Trust: domain.TrustTrusted, Vulns: domain.VulnReport{High: 0}}, true},\n+\t\t\t{\"prod trusted blocks 1 high\", ArtifactEvalInput{Env: domain.EnvProd, Trust: domain.TrustTrusted, Vulns: domain.VulnReport{High: 1}}, false},\n+\t\t}\n+\t\tfor _, tc := range cases {\n+\t\t\tt.Run(tc.name, func(t *testing.T) {\n+\t\t\t\tif got := VulnPolicy(tc.in); got.Passed != tc.passed {\n+\t\t\t\t\tt.Fatalf(\"Passed = %v, want %v (%+v)\", got.Passed, tc.passed, got)\n+\t\t\t\t}\n+\t\t\t})\n+\t\t}\n+\t})\n+\n+\tt.Run(\"FreshnessPolicy\", func(t *testing.T) {\n+\t\tp := FreshnessPolicy(24 * time.Hour)\n+\t\tif v := p(ArtifactEvalInput{Env: domain.EnvStaging, Now: now, Artifact: domain.ArtifactRecord{CreatedAt: now.Add(-72 * time.Hour)}}); !v.Passed {\n+\t\t\tt.Fatalf(\"staging should ignore age: %+v\", v)\n+\t\t}\n+\t\tif v := p(ArtifactEvalInput{Env: domain.EnvProd, Now: now, Artifact: domain.ArtifactRecord{CreatedAt: now.Add(-24 * time.Hour)}}); !v.Passed {\n+\t\t\tt.Fatalf(\"exact boundary age should pass: %+v\", v)\n+\t\t}\n+\t\tgot := p(ArtifactEvalInput{Env: domain.EnvProd, Now: now, Artifact: domain.ArtifactRecord{CreatedAt: now.Add(-25 * time.Hour)}})\n+\t\twant := domain.PolicyVerdict{\n+\t\t\tPolicy: \"freshness\",\n+\t\t\tPassed: false,\n+\t\t\tReason: \"artifact age 25h0m0s exceeds max 24h0m0s\",\n+\t\t}\n+\t\tif diff := cmp.Diff(want, got); diff != \"\" {\n+\t\t\tt.Fatalf(\"mismatch (-want +got):\\n%s\", diff)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"RegexPolicy\", func(t *testing.T) {\n+\t\tp := RegexPolicy(\"no-wip\", func(a domain.ArtifactRecord) string { return string(a.CommitSHA) }, regexp.MustCompile(`^wip-`), \"wip disallowed\")\n+\t\tif v := p(ArtifactEvalInput{Artifact: domain.ArtifactRecord{CommitSHA: \"abc123\"}}); !v.Passed {\n+\t\t\tt.Fatalf(\"expected clean commit to pass: %+v\", v)\n+\t\t}\n+\t\tgot := p(ArtifactEvalInput{Artifact: domain.ArtifactRecord{CommitSHA: \"wip-123\"}})\n+\t\twant := domain.PolicyVerdict{Policy: \"no-wip\", Passed: false, Reason: \"wip disallowed\"}\n+\t\tif diff := cmp.Diff(want, got); diff != \"\" {\n+\t\t\tt.Fatalf(\"mismatch (-want +got):\\n%s\", diff)\n+\t\t}\n+\t})\n+}\n"
+          },
+          {
+            "path": "demo/conventional/promoter_test.go",
+            "name": "promoter_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "added",
+            "added": 186,
+            "removed": 0,
+            "lines": 186,
+            "diff": "diff --git a/demo/conventional/promoter_test.go b/demo/conventional/promoter_test.go\nnew file mode 100644\nindex 0000000..6c5e97e\n--- /dev/null\n+++ b/demo/conventional/promoter_test.go\n@@ -0,0 +1,186 @@\n+package conventional\n+\n+import (\n+\t\"context\"\n+\t\"errors\"\n+\t\"testing\"\n+\t\"time\"\n+\n+\t\"github.com/google/go-cmp/cmp\"\n+\n+\t\"github.com/dustinheestand/godi/demo/collab/ledger\"\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+)\n+\n+type fakePromotionLedger struct {\n+\trecorded []ledger.RecordInput\n+\thistory  []domain.PromotionReceipt\n+\terr      error\n+\tlistCall int\n+}\n+\n+func (f *fakePromotionLedger) RecordPromotion(_ context.Context, in ledger.RecordInput) (domain.PromotionReceipt, error) {\n+\tf.recorded = append(f.recorded, in)\n+\tif f.err != nil {\n+\t\treturn domain.PromotionReceipt{}, f.err\n+\t}\n+\tv := int64(len(f.history) + 1)\n+\treceipt := domain.PromotionReceipt{\n+\t\tPromotionID:   \"promo-test\",\n+\t\tEnv:           in.Env,\n+\t\tArtifactIDs:   in.ArtifactIDs,\n+\t\tPromotedBy:    in.PromotedBy,\n+\t\tApprovedBy:    in.ApprovedBy,\n+\t\tTicketID:      in.TicketID,\n+\t\tRecordedAt:    in.Now,\n+\t\tLedgerVersion: v,\n+\t}\n+\tf.history = append(f.history, receipt)\n+\treturn receipt, nil\n+}\n+\n+func (f *fakePromotionLedger) ListPromotions() []domain.PromotionReceipt {\n+\tf.listCall++\n+\treturn f.history\n+}\n+\n+func TestBuildPromotionAudit_pureBehavior(t *testing.T) {\n+\tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n+\tfreeze := domain.FreezeWindow{\n+\t\tStart:  now.Add(-time.Hour),\n+\t\tEnd:    now.Add(time.Hour),\n+\t\tReason: \"holiday freeze\",\n+\t}\n+\n+\tt.Run(\"counts matching env promotions and maps artifact provenance\", func(t *testing.T) {\n+\t\treceipt := domain.PromotionReceipt{\n+\t\t\tPromotionID:   \"promo-0003\",\n+\t\t\tEnv:           domain.EnvProd,\n+\t\t\tArtifactIDs:   []domain.ArtifactID{\"api@v1\", \"worker@v1\"},\n+\t\t\tPromotedBy:    \"alice\",\n+\t\t\tTicketID:      \"REL-42\",\n+\t\t\tRecordedAt:    now,\n+\t\t\tLedgerVersion: 3,\n+\t\t}\n+\t\tgot := BuildPromotionAudit(PromotionAuditInput{\n+\t\t\tReceipt:       receipt,\n+\t\t\tInitiatorRisk: 10,\n+\t\t\tFreeze:        freeze,\n+\t\t\tArtifacts: []domain.ArtifactRecord{\n+\t\t\t\t{ID: \"api@v1\", Digest: \"sha256:api\", CommitSHA: \"aaa\", BuiltBy: \"alice\"},\n+\t\t\t\t{ID: \"worker@v1\", Digest: \"sha256:worker\", CommitSHA: \"bbb\", BuiltBy: \"bob\"},\n+\t\t\t},\n+\t\t\tPromotions: []domain.PromotionReceipt{\n+\t\t\t\t{Env: domain.EnvStaging},\n+\t\t\t\t{Env: domain.EnvProd},\n+\t\t\t\t{Env: domain.EnvProd},\n+\t\t\t},\n+\t\t})\n+\t\twant := domain.PromotionAudit{\n+\t\t\tPromotionID:       \"promo-0003\",\n+\t\t\tLedgerVersion:     3,\n+\t\t\tTicketID:          \"REL-42\",\n+\t\t\tTargetEnv:         domain.EnvProd,\n+\t\t\tInitiator:         \"alice\",\n+\t\t\tInitiatorRisk:     10,\n+\t\t\tEmergencyOverride: true,\n+\t\t\tEnvPromotionCount: 2,\n+\t\t\tArtifacts: []domain.PromotedArtifactAudit{\n+\t\t\t\t{ArtifactID: \"api@v1\", Digest: \"sha256:api\", CommitSHA: \"aaa\", BuiltBy: \"alice\"},\n+\t\t\t\t{ArtifactID: \"worker@v1\", Digest: \"sha256:worker\", CommitSHA: \"bbb\", BuiltBy: \"bob\"},\n+\t\t\t},\n+\t\t}\n+\t\tif diff := cmp.Diff(want, got); diff != \"\" {\n+\t\t\tt.Fatalf(\"audit mismatch (-want +got):\\n%s\", diff)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"emergency override boundaries\", func(t *testing.T) {\n+\t\tcases := []struct {\n+\t\t\tname   string\n+\t\t\tenv    domain.Environment\n+\t\t\tfreeze domain.FreezeWindow\n+\t\t\tat     time.Time\n+\t\t\twant   bool\n+\t\t}{\n+\t\t\t{\"prod at freeze start\", domain.EnvProd, freeze, freeze.Start, true},\n+\t\t\t{\"prod inside freeze\", domain.EnvProd, freeze, now, true},\n+\t\t\t{\"prod at freeze end\", domain.EnvProd, freeze, freeze.End, false},\n+\t\t\t{\"prod before freeze\", domain.EnvProd, freeze, freeze.Start.Add(-time.Second), false},\n+\t\t\t{\"prod with zero freeze\", domain.EnvProd, domain.FreezeWindow{}, now, false},\n+\t\t\t{\"staging during freeze\", domain.EnvStaging, freeze, now, false},\n+\t\t}\n+\t\tfor _, tc := range cases {\n+\t\t\tt.Run(tc.name, func(t *testing.T) {\n+\t\t\t\tgot := BuildPromotionAudit(PromotionAuditInput{\n+\t\t\t\t\tReceipt: domain.PromotionReceipt{Env: tc.env, RecordedAt: tc.at},\n+\t\t\t\t\tFreeze:  tc.freeze,\n+\t\t\t\t})\n+\t\t\t\tif got.EmergencyOverride != tc.want {\n+\t\t\t\t\tt.Fatalf(\"EmergencyOverride = %v, want %v\", got.EmergencyOverride, tc.want)\n+\t\t\t\t}\n+\t\t\t})\n+\t\t}\n+\t})\n+}\n+\n+func TestPromoter_Commit(t *testing.T) {\n+\tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n+\n+\tt.Run(\"records promotion and computes post-write audit\", func(t *testing.T) {\n+\t\tled := \u0026fakePromotionLedger{\n+\t\t\thistory: []domain.PromotionReceipt{{Env: domain.EnvProd}},\n+\t\t}\n+\t\tpromoter := NewPromoter(led, func() time.Time { return now })\n+\n+\t\treceipt, audit, err := promoter.Commit(context.Background(), PromotionCommitInput{\n+\t\t\tDecision: domain.GateDecision{\n+\t\t\t\tAllowed:     true,\n+\t\t\t\tTargetEnv:   domain.EnvProd,\n+\t\t\t\tInitiator:   \"alice\",\n+\t\t\t\tRequestedBy: domain.Caller{Subject: \"sre\", Team: \"oncall\"},\n+\t\t\t},\n+\t\t\tTicketID: \"REL-9\",\n+\t\t\tRisk:     0,\n+\t\t\tFreeze:   domain.FreezeWindow{Start: now.Add(-time.Hour), End: now.Add(time.Hour)},\n+\t\t\tArtifacts: []domain.ArtifactRecord{\n+\t\t\t\t{ID: \"api@v1\", Digest: \"sha256:api\", CommitSHA: \"abc\", BuiltBy: \"alice\"},\n+\t\t\t},\n+\t\t})\n+\t\tif err != nil {\n+\t\t\tt.Fatalf(\"Commit: %v\", err)\n+\t\t}\n+\t\tif len(led.recorded) != 1 {\n+\t\t\tt.Fatalf(\"expected 1 ledger write, got %d\", len(led.recorded))\n+\t\t}\n+\t\twantInput := ledger.RecordInput{\n+\t\t\tEnv:         domain.EnvProd,\n+\t\t\tArtifactIDs: []domain.ArtifactID{\"api@v1\"},\n+\t\t\tPromotedBy:  \"alice\",\n+\t\t\tApprovedBy:  domain.Caller{Subject: \"sre\", Team: \"oncall\"},\n+\t\t\tTicketID:    \"REL-9\",\n+\t\t\tNow:         now,\n+\t\t}\n+\t\tif diff := cmp.Diff(wantInput, led.recorded[0]); diff != \"\" {\n+\t\t\tt.Fatalf(\"RecordInput mismatch (-want +got):\\n%s\", diff)\n+\t\t}\n+\t\tif receipt.LedgerVersion != 2 || audit.EnvPromotionCount != 2 || !audit.EmergencyOverride {\n+\t\t\tt.Fatalf(\"unexpected receipt=%+v audit=%+v\", receipt, audit)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"propagates ledger error without listing promotions\", func(t *testing.T) {\n+\t\tled := \u0026fakePromotionLedger{err: ledger.ErrAlreadyPromoted}\n+\t\tpromoter := NewPromoter(led, func() time.Time { return now })\n+\n+\t\tif _, _, err := promoter.Commit(context.Background(), PromotionCommitInput{\n+\t\t\tDecision:  domain.GateDecision{TargetEnv: domain.EnvProd},\n+\t\t\tArtifacts: []domain.ArtifactRecord{{ID: \"api@v1\"}},\n+\t\t}); !errors.Is(err, ledger.ErrAlreadyPromoted) {\n+\t\t\tt.Fatalf(\"err = %v, want ErrAlreadyPromoted\", err)\n+\t\t}\n+\t\tif led.listCall != 0 {\n+\t\t\tt.Fatalf(\"expected 0 ListPromotions calls on error, got %d\", led.listCall)\n+\t\t}\n+\t})\n+}\n"
+          },
+          {
+            "path": "demo/conventional/requests_test.go",
+            "name": "requests_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "added",
+            "added": 206,
+            "removed": 0,
+            "lines": 206,
+            "diff": "diff --git a/demo/conventional/requests_test.go b/demo/conventional/requests_test.go\nnew file mode 100644\nindex 0000000..5ae9248\n--- /dev/null\n+++ b/demo/conventional/requests_test.go\n@@ -0,0 +1,206 @@\n+package conventional\n+\n+import (\n+\t\"errors\"\n+\t\"net/http\"\n+\t\"testing\"\n+\n+\t\"github.com/google/go-cmp/cmp\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+\t\"github.com/dustinheestand/godi/demo/wire\"\n+)\n+\n+func TestParseDryRunRequest(t *testing.T) {\n+\tgot, err := ParseDryRunRequest(wire.InboundRequest{\n+\t\tBody: []byte(`{\"change\":{\"author\":\" alice \",\"artifacts\":[\" api@v1 \",\"worker@v1\"]},\"target_track\":\" prod \"}`),\n+\t})\n+\tif err != nil {\n+\t\tt.Fatalf(\"ParseDryRunRequest: %v\", err)\n+\t}\n+\twant := DryRunRequest{\n+\t\tAuthor:    \"alice\",\n+\t\tArtifacts: []domain.ArtifactID{\"api@v1\", \"worker@v1\"},\n+\t\tEnv:       domain.EnvProd,\n+\t}\n+\tif diff := cmp.Diff(want, got); diff != \"\" {\n+\t\tt.Fatalf(\"DryRunRequest mismatch (-want +got):\\n%s\", diff)\n+\t}\n+\n+\tinvalidBodies := []struct {\n+\t\tname string\n+\t\tbody string\n+\t}{\n+\t\t{\"malformed JSON\", `{`},\n+\t\t{\"unknown field\", `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"a\"]},\"target_track\":\"prod\",\"extra\":true}`},\n+\t\t{\"missing change\", `{\"target_track\":\"prod\"}`},\n+\t\t{\"blank author\", `{\"change\":{\"author\":\" \",\"artifacts\":[\"a\"]},\"target_track\":\"prod\"}`},\n+\t\t{\"empty artifacts\", `{\"change\":{\"author\":\"alice\",\"artifacts\":[]},\"target_track\":\"prod\"}`},\n+\t\t{\"blank artifact entry\", `{\"change\":{\"author\":\"alice\",\"artifacts\":[\" \"]},\"target_track\":\"prod\"}`},\n+\t\t{\"invalid env\", `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"a\"]},\"target_track\":\"qa\"}`},\n+\t}\n+\tfor _, tc := range invalidBodies {\n+\t\tt.Run(tc.name, func(t *testing.T) {\n+\t\t\tif _, err := ParseDryRunRequest(wire.InboundRequest{Body: []byte(tc.body)}); !errors.Is(err, domain.ErrInvalidRequest) {\n+\t\t\t\tt.Fatalf(\"err = %v, want ErrInvalidRequest\", err)\n+\t\t\t}\n+\t\t})\n+\t}\n+}\n+\n+func TestParsePromoteRequest(t *testing.T) {\n+\tt.Run(\"with explicit destination env\", func(t *testing.T) {\n+\t\tgot, err := ParsePromoteRequest(wire.InboundRequest{\n+\t\t\tBody: []byte(`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\"]}},\"destination\":{\"env\":\"staging\"}}`),\n+\t\t\tPath: map[string]string{pathParamTicketID: \" REL-1 \"},\n+\t\t})\n+\t\tif err != nil {\n+\t\t\tt.Fatalf(\"ParsePromoteRequest: %v\", err)\n+\t\t}\n+\t\twant := PromoteRequest{\n+\t\t\tAuthor:      \"alice\",\n+\t\t\tArtifacts:   []domain.ArtifactID{\"api@v1\"},\n+\t\t\tTicketID:    \"REL-1\",\n+\t\t\tExplicitEnv: domain.EnvStaging,\n+\t\t}\n+\t\tif diff := cmp.Diff(want, got); diff != \"\" {\n+\t\t\tt.Fatalf(\"PromoteRequest mismatch (-want +got):\\n%s\", diff)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"with omitted destination env\", func(t *testing.T) {\n+\t\tgot, err := ParsePromoteRequest(wire.InboundRequest{\n+\t\t\tBody: []byte(`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\"]}}}`),\n+\t\t\tPath: map[string]string{pathParamTicketID: \"REL-2\"},\n+\t\t})\n+\t\tif err != nil {\n+\t\t\tt.Fatalf(\"ParsePromoteRequest: %v\", err)\n+\t\t}\n+\t\tif got.ExplicitEnv != \"\" {\n+\t\t\tt.Fatalf(\"ExplicitEnv = %q, want empty\", got.ExplicitEnv)\n+\t\t}\n+\t})\n+\n+\tinvalidCases := []struct {\n+\t\tname string\n+\t\traw  wire.InboundRequest\n+\t}{\n+\t\t{\"malformed JSON\", wire.InboundRequest{Body: []byte(`{`), Path: map[string]string{pathParamTicketID: \"REL-1\"}}},\n+\t\t{\"unknown field\", wire.InboundRequest{Body: []byte(`{\"release\":{\"initiator\":\"a\",\"bundle\":{\"refs\":[\"x\"]}},\"extra\":1}`), Path: map[string]string{pathParamTicketID: \"REL-1\"}}},\n+\t\t{\"missing release\", wire.InboundRequest{Body: []byte(`{}`), Path: map[string]string{pathParamTicketID: \"REL-1\"}}},\n+\t\t{\"missing bundle\", wire.InboundRequest{Body: []byte(`{\"release\":{\"initiator\":\"a\"}}`), Path: map[string]string{pathParamTicketID: \"REL-1\"}}},\n+\t\t{\"blank initiator\", wire.InboundRequest{Body: []byte(`{\"release\":{\"initiator\":\" \",\"bundle\":{\"refs\":[\"x\"]}}}`), Path: map[string]string{pathParamTicketID: \"REL-1\"}}},\n+\t\t{\"empty refs\", wire.InboundRequest{Body: []byte(`{\"release\":{\"initiator\":\"a\",\"bundle\":{\"refs\":[]}}}`), Path: map[string]string{pathParamTicketID: \"REL-1\"}}},\n+\t\t{\"blank ticket_id\", wire.InboundRequest{Body: []byte(`{\"release\":{\"initiator\":\"a\",\"bundle\":{\"refs\":[\"x\"]}}}`), Path: map[string]string{pathParamTicketID: \" \"}}},\n+\t\t{\"invalid explicit env\", wire.InboundRequest{Body: []byte(`{\"release\":{\"initiator\":\"a\",\"bundle\":{\"refs\":[\"x\"]}},\"destination\":{\"env\":\"mars\"}}`), Path: map[string]string{pathParamTicketID: \"REL-1\"}}},\n+\t}\n+\tfor _, tc := range invalidCases {\n+\t\tt.Run(tc.name, func(t *testing.T) {\n+\t\t\tif _, err := ParsePromoteRequest(tc.raw); !errors.Is(err, domain.ErrInvalidRequest) {\n+\t\t\t\tt.Fatalf(\"err = %v, want ErrInvalidRequest\", err)\n+\t\t\t}\n+\t\t})\n+\t}\n+}\n+\n+func TestParseCommitPromoteRequest_andDeliveryID(t *testing.T) {\n+\tt.Run(\"ignores unknown third-party fields and captures delivery header\", func(t *testing.T) {\n+\t\tgot, err := ParseCommitPromoteRequest(wire.InboundRequest{\n+\t\t\tBody:    []byte(`{\"ref\":\"refs/tags/prod/v1.0.0\",\"head_commit\":{\"id\":\"abc123\"},\"artifacts\":[\"api@v1\"],\"repository\":\"acme/payments\",\"pusher\":{\"name\":\"ci\"}}`),\n+\t\t\tHeaders: http.Header{headerWebhookDelivery: []string{\"CI-99\"}},\n+\t\t})\n+\t\tif err != nil {\n+\t\t\tt.Fatalf(\"ParseCommitPromoteRequest: %v\", err)\n+\t\t}\n+\t\twant := CommitPromoteRequest{\n+\t\t\tCommitSHA:  \"abc123\",\n+\t\t\tArtifacts:  []domain.ArtifactID{\"api@v1\"},\n+\t\t\tEnv:        domain.EnvProd,\n+\t\t\tDeliveryID: \"CI-99\",\n+\t\t}\n+\t\tif diff := cmp.Diff(want, got); diff != \"\" {\n+\t\t\tt.Fatalf(\"CommitPromoteRequest mismatch (-want +got):\\n%s\", diff)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"allows missing delivery header at parse time for lazy post-gate validation\", func(t *testing.T) {\n+\t\tgot, err := ParseCommitPromoteRequest(wire.InboundRequest{\n+\t\t\tBody: []byte(`{\"ref\":\"refs/tags/staging/v2\",\"head_commit\":{\"id\":\"abc\"},\"artifacts\":[\"api@v1\"]}`),\n+\t\t})\n+\t\tif err != nil {\n+\t\t\tt.Fatalf(\"ParseCommitPromoteRequest: %v\", err)\n+\t\t}\n+\t\tif got.DeliveryID != \"\" {\n+\t\t\tt.Fatalf(\"DeliveryID = %q, want empty\", got.DeliveryID)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"ParseWebhookDeliveryID validates lazily\", func(t *testing.T) {\n+\t\tid, err := ParseWebhookDeliveryID(\" CI-42 \")\n+\t\tif err != nil || id != \"CI-42\" {\n+\t\t\tt.Fatalf(\"got (%q, %v), want (CI-42, nil)\", id, err)\n+\t\t}\n+\t\tif _, err := ParseWebhookDeliveryID(\"   \"); !errors.Is(err, domain.ErrInvalidRequest) {\n+\t\t\tt.Fatalf(\"blank delivery ID err = %v, want ErrInvalidRequest\", err)\n+\t\t}\n+\t})\n+\n+\tinvalidBodies := []struct {\n+\t\tname string\n+\t\tbody string\n+\t}{\n+\t\t{\"malformed JSON\", `{`},\n+\t\t{\"missing head_commit\", `{\"ref\":\"refs/tags/prod/v1\",\"artifacts\":[\"a\"]}`},\n+\t\t{\"blank head_commit.id\", `{\"ref\":\"refs/tags/prod/v1\",\"head_commit\":{\"id\":\" \"},\"artifacts\":[\"a\"]}`},\n+\t\t{\"bad ref prefix\", `{\"ref\":\"refs/heads/main\",\"head_commit\":{\"id\":\"abc\"},\"artifacts\":[\"a\"]}`},\n+\t\t{\"missing tag segment\", `{\"ref\":\"refs/tags/prod\",\"head_commit\":{\"id\":\"abc\"},\"artifacts\":[\"a\"]}`},\n+\t\t{\"blank tag segment\", `{\"ref\":\"refs/tags/prod/  \",\"head_commit\":{\"id\":\"abc\"},\"artifacts\":[\"a\"]}`},\n+\t\t{\"invalid env in ref\", `{\"ref\":\"refs/tags/qa/v1\",\"head_commit\":{\"id\":\"abc\"},\"artifacts\":[\"a\"]}`},\n+\t\t{\"empty artifacts\", `{\"ref\":\"refs/tags/prod/v1\",\"head_commit\":{\"id\":\"abc\"},\"artifacts\":[]}`},\n+\t}\n+\tfor _, tc := range invalidBodies {\n+\t\tt.Run(tc.name, func(t *testing.T) {\n+\t\t\tif _, err := ParseCommitPromoteRequest(wire.InboundRequest{Body: []byte(tc.body)}); !errors.Is(err, domain.ErrInvalidRequest) {\n+\t\t\t\tt.Fatalf(\"err = %v, want ErrInvalidRequest\", err)\n+\t\t\t}\n+\t\t})\n+\t}\n+}\n+\n+func TestParseBatchCheckRequest(t *testing.T) {\n+\tgot, err := ParseBatchCheckRequest(wire.InboundRequest{\n+\t\tBody: []byte(`{\"author\":\" alice \",\"deployments\":[{\"env\":\"staging\",\"artifacts\":[\"api@v1\"]},{\"env\":\"prod\",\"artifacts\":[\"api@v1\",\"web@v1\"]}]}`),\n+\t})\n+\tif err != nil {\n+\t\tt.Fatalf(\"ParseBatchCheckRequest: %v\", err)\n+\t}\n+\twant := BatchCheckRequest{\n+\t\tAuthor: \"alice\",\n+\t\tDeployments: []DeploymentTarget{\n+\t\t\t{Env: domain.EnvStaging, Artifacts: []domain.ArtifactID{\"api@v1\"}},\n+\t\t\t{Env: domain.EnvProd, Artifacts: []domain.ArtifactID{\"api@v1\", \"web@v1\"}},\n+\t\t},\n+\t}\n+\tif diff := cmp.Diff(want, got); diff != \"\" {\n+\t\tt.Fatalf(\"BatchCheckRequest mismatch (-want +got):\\n%s\", diff)\n+\t}\n+\n+\tinvalidBodies := []struct {\n+\t\tname string\n+\t\tbody string\n+\t}{\n+\t\t{\"malformed JSON\", `{`},\n+\t\t{\"unknown field\", `{\"author\":\"alice\",\"deployments\":[{\"env\":\"prod\",\"artifacts\":[\"a\"]}],\"extra\":1}`},\n+\t\t{\"blank author\", `{\"author\":\" \",\"deployments\":[{\"env\":\"prod\",\"artifacts\":[\"a\"]}]}`},\n+\t\t{\"empty deployments\", `{\"author\":\"alice\",\"deployments\":[]}`},\n+\t\t{\"invalid deployment env\", `{\"author\":\"alice\",\"deployments\":[{\"env\":\"mars\",\"artifacts\":[\"a\"]}]}`},\n+\t\t{\"empty deployment artifacts\", `{\"author\":\"alice\",\"deployments\":[{\"env\":\"prod\",\"artifacts\":[]}]}`},\n+\t}\n+\tfor _, tc := range invalidBodies {\n+\t\tt.Run(tc.name, func(t *testing.T) {\n+\t\t\tif _, err := ParseBatchCheckRequest(wire.InboundRequest{Body: []byte(tc.body)}); !errors.Is(err, domain.ErrInvalidRequest) {\n+\t\t\t\tt.Fatalf(\"err = %v, want ErrInvalidRequest\", err)\n+\t\t\t}\n+\t\t})\n+\t}\n+}\n"
+          },
+          {
+            "path": "demo/conventional/service_unit_test.go",
+            "name": "service_unit_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "added",
+            "added": 457,
+            "removed": 0,
+            "lines": 457,
+            "diff": "diff --git a/demo/conventional/service_unit_test.go b/demo/conventional/service_unit_test.go\nnew file mode 100644\nindex 0000000..db2e9ed\n--- /dev/null\n+++ b/demo/conventional/service_unit_test.go\n@@ -0,0 +1,457 @@\n+package conventional\n+\n+import (\n+\t\"context\"\n+\t\"errors\"\n+\t\"sync\"\n+\t\"testing\"\n+\t\"time\"\n+\n+\t\"github.com/google/go-cmp/cmp\"\n+\n+\t\"github.com/dustinheestand/godi/demo/collab/artifacts\"\n+\t\"github.com/dustinheestand/godi/demo/collab/auth\"\n+\t\"github.com/dustinheestand/godi/demo/collab/directory\"\n+\t\"github.com/dustinheestand/godi/demo/collab/gitrepo\"\n+\t\"github.com/dustinheestand/godi/demo/collab/keystore\"\n+\t\"github.com/dustinheestand/godi/demo/collab/ledger\"\n+\t\"github.com/dustinheestand/godi/demo/collab/policyfile\"\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+\t\"github.com/dustinheestand/godi/demo/wire\"\n+)\n+\n+// Compile-time assertions that every production collaborator satisfies its\n+// narrow gatekeeper interface.\n+var (\n+\t_ ArtifactCatalog    = (*artifacts.Client)(nil)\n+\t_ Directory          = (*directory.Client)(nil)\n+\t_ CommitLookup       = (*gitrepo.Client)(nil)\n+\t_ DigestVerifier     = (*keystore.Store)(nil)\n+\t_ FreezeWindowReader = (*policyfile.Store)(nil)\n+\t_ PromotionLedger    = (*ledger.Ledger)(nil)\n+)\n+\n+type fakeDirectory struct {\n+\tmu           sync.Mutex\n+\tauthors      map[domain.AuthorHandle]domain.AuthorProfile\n+\temails       map[string]domain.AuthorHandle\n+\tticketRoutes map[domain.TicketID]domain.Environment\n+\tauthorCalls  map[domain.AuthorHandle]int\n+\temailCalls   map[string]int\n+\tticketCalls  map[domain.TicketID]int\n+\tauthorErr    error\n+\tonAuthor     func(ctx context.Context, handle domain.AuthorHandle)\n+}\n+\n+func newFakeDirectory() *fakeDirectory {\n+\treturn \u0026fakeDirectory{\n+\t\tauthors:      make(map[domain.AuthorHandle]domain.AuthorProfile),\n+\t\temails:       make(map[string]domain.AuthorHandle),\n+\t\tticketRoutes: make(map[domain.TicketID]domain.Environment),\n+\t\tauthorCalls:  make(map[domain.AuthorHandle]int),\n+\t\temailCalls:   make(map[string]int),\n+\t\tticketCalls:  make(map[domain.TicketID]int),\n+\t}\n+}\n+\n+func (f *fakeDirectory) LookupAuthor(ctx context.Context, handle domain.AuthorHandle) (domain.AuthorProfile, error) {\n+\tf.mu.Lock()\n+\tf.authorCalls[handle]++\n+\tp, ok := f.authors[handle]\n+\terr := f.authorErr\n+\thook := f.onAuthor\n+\tf.mu.Unlock()\n+\tif hook != nil {\n+\t\thook(ctx, handle)\n+\t}\n+\tif err != nil {\n+\t\treturn domain.AuthorProfile{}, err\n+\t}\n+\tif !ok {\n+\t\treturn domain.AuthorProfile{}, domain.ErrNotFound\n+\t}\n+\treturn p, nil\n+}\n+\n+func (f *fakeDirectory) LookupAuthorByEmail(_ context.Context, email string) (domain.AuthorHandle, error) {\n+\tf.mu.Lock()\n+\tdefer f.mu.Unlock()\n+\tf.emailCalls[email]++\n+\th, ok := f.emails[email]\n+\tif !ok {\n+\t\treturn \"\", domain.ErrNotFound\n+\t}\n+\treturn h, nil\n+}\n+\n+func (f *fakeDirectory) LookupTicketEnv(_ context.Context, ticketID domain.TicketID) (domain.Environment, error) {\n+\tf.mu.Lock()\n+\tdefer f.mu.Unlock()\n+\tf.ticketCalls[ticketID]++\n+\tenv, ok := f.ticketRoutes[ticketID]\n+\tif !ok {\n+\t\treturn \"\", domain.ErrNotFound\n+\t}\n+\treturn env, nil\n+}\n+\n+type fakeFreezeReader struct {\n+\tmu     sync.Mutex\n+\twindow domain.FreezeWindow\n+\terr    error\n+\tcalls  int\n+}\n+\n+func (f *fakeFreezeReader) ReadFreezeWindow(_ context.Context) (domain.FreezeWindow, error) {\n+\tf.mu.Lock()\n+\tdefer f.mu.Unlock()\n+\tf.calls++\n+\tif f.err != nil {\n+\t\treturn domain.FreezeWindow{}, f.err\n+\t}\n+\treturn f.window, nil\n+}\n+\n+type unitFixture struct {\n+\tnow      time.Time\n+\tcatalog  *fakeArtifactCatalog\n+\tdir      *fakeDirectory\n+\tcommits  *stubCommitLookup\n+\tverifier *fakeDigestVerifier\n+\tfreeze   *fakeFreezeReader\n+\tledger   *fakePromotionLedger\n+\tsvc      *Service\n+}\n+\n+func newUnitFixture() *unitFixture {\n+\tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n+\tf := \u0026unitFixture{\n+\t\tnow:      now,\n+\t\tcatalog:  newFakeArtifactCatalog(),\n+\t\tdir:      newFakeDirectory(),\n+\t\tcommits:  \u0026stubCommitLookup{commits: make(map[domain.CommitSHA]domain.CommitRecord)},\n+\t\tverifier: newFakeDigestVerifier(),\n+\t\tfreeze:   \u0026fakeFreezeReader{},\n+\t\tledger:   \u0026fakePromotionLedger{},\n+\t}\n+\tf.verifier.keys[\"releng\"] = true\n+\tf.dir.authors[\"alice\"] = domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true}\n+\tf.svc = NewService(Config{\n+\t\tArtifacts:    f.catalog,\n+\t\tDirectory:    f.dir,\n+\t\tGitRepo:      f.commits,\n+\t\tKeystore:     f.verifier,\n+\t\tPolicyFile:   f.freeze,\n+\t\tLedger:       f.ledger,\n+\t\tNow:          func() time.Time { return f.now },\n+\t\tMaxProdAge:   24 * time.Hour,\n+\t\tMaxBodyBytes: wire.DefaultMaxBodyBytes,\n+\t})\n+\treturn f\n+}\n+\n+func (f *unitFixture) seedSigned(ids ...domain.ArtifactID) {\n+\tfor _, id := range ids {\n+\t\td := \"sha256:\" + string(id)\n+\t\tsig := \"sig-\" + string(id)\n+\t\tf.catalog.artifacts[id] = domain.ArtifactRecord{\n+\t\t\tID:        id,\n+\t\t\tDigest:    d,\n+\t\t\tCommitSHA: \"abc123\",\n+\t\t\tBuiltBy:   \"alice\",\n+\t\t\tKeyID:     \"releng\",\n+\t\t\tSignature: sig,\n+\t\t\tCreatedAt: f.now.Add(-time.Hour),\n+\t\t}\n+\t\tf.catalog.vulns[d] = domain.VulnReport{ArtifactID: id}\n+\t\tf.verifier.valid[\"releng:\"+d+\":\"+sig] = true\n+\t}\n+}\n+\n+func TestService_DryRun_inMemoryIsolation(t *testing.T) {\n+\tf := newUnitFixture()\n+\tf.seedSigned(\"api@v1\", \"web@v1\")\n+\tctx := auth.WithCaller(context.Background(), domain.Caller{Subject: \"ci\", Team: \"platform\", IsBot: true})\n+\n+\t// Repeated artifact IDs are deduplicated at fetch time while preserving output order/length.\n+\tdecision, err := f.svc.DryRun(ctx, DryRunRequest{\n+\t\tAuthor:    \"alice\",\n+\t\tArtifacts: []domain.ArtifactID{\"api@v1\", \"web@v1\", \"api@v1\"},\n+\t\tEnv:       domain.EnvProd,\n+\t})\n+\tif err != nil {\n+\t\tt.Fatalf(\"DryRun: %v\", err)\n+\t}\n+\tif !decision.Allowed || len(decision.Assessments) != 3 {\n+\t\tt.Fatalf(\"unexpected decision: %+v\", decision)\n+\t}\n+\tif f.dir.authorCalls[\"alice\"] != 1 || f.freeze.calls != 1 {\n+\t\tt.Fatalf(\"expected 1 author \u0026 1 freeze lookup, got author=%d freeze=%d\", f.dir.authorCalls[\"alice\"], f.freeze.calls)\n+\t}\n+\tif f.catalog.artCalls[\"api@v1\"] != 1 || f.catalog.artCalls[\"web@v1\"] != 1 {\n+\t\tt.Fatalf(\"expected deduplicated artifact lookups, got %v\", f.catalog.artCalls)\n+\t}\n+\tif len(f.ledger.recorded) != 0 {\n+\t\tt.Fatalf(\"expected 0 ledger writes on DryRun, got %d\", len(f.ledger.recorded))\n+\t}\n+\n+\t// Unauthenticated context returns ErrUnauthenticated before any collaborator call.\n+\tif _, err := f.svc.DryRun(context.Background(), DryRunRequest{\n+\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"api@v1\"}, Env: domain.EnvProd,\n+\t}); !errors.Is(err, auth.ErrUnauthenticated) {\n+\t\tt.Fatalf(\"unauthenticated err = %v, want ErrUnauthenticated\", err)\n+\t}\n+\n+\t// Collaborator error propagation across author, freeze, and artifact branches.\n+\tf.freeze.err = errors.New(\"freeze read failed\")\n+\tif _, err := f.svc.DryRun(ctx, DryRunRequest{\n+\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"api@v1\"}, Env: domain.EnvProd,\n+\t}); err == nil {\n+\t\tt.Fatal(\"expected freeze read error\")\n+\t}\n+\tf.freeze.err = nil\n+\n+\tf.dir.authorErr = errors.New(\"directory failed\")\n+\tif _, err := f.svc.DryRun(ctx, DryRunRequest{\n+\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"api@v1\"}, Env: domain.EnvProd,\n+\t}); err == nil {\n+\t\tt.Fatal(\"expected author lookup error\")\n+\t}\n+\tf.dir.authorErr = nil\n+\n+\tif _, err := f.svc.DryRun(ctx, DryRunRequest{\n+\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"missing@v1\"}, Env: domain.EnvProd,\n+\t}); !errors.Is(err, domain.ErrNotFound) {\n+\t\tt.Fatalf(\"missing artifact err = %v, want ErrNotFound\", err)\n+\t}\n+}\n+\n+func TestService_Promote_errorPropagation(t *testing.T) {\n+\tctx := auth.WithCaller(context.Background(), domain.Caller{Subject: \"ci\", Team: \"platform\"})\n+\n+\tt.Run(\"missing ticket route propagates ErrNotFound\", func(t *testing.T) {\n+\t\tf := newUnitFixture()\n+\t\tf.seedSigned(\"api@v1\")\n+\t\tif _, err := f.svc.Promote(ctx, PromoteRequest{\n+\t\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"api@v1\"}, TicketID: \"REL-MISSING\",\n+\t\t}); !errors.Is(err, domain.ErrNotFound) {\n+\t\t\tt.Fatalf(\"err = %v, want ErrNotFound\", err)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"ledger error propagates from Promote\", func(t *testing.T) {\n+\t\tf := newUnitFixture()\n+\t\tf.seedSigned(\"api@v1\")\n+\t\tf.ledger.err = ledger.ErrAlreadyPromoted\n+\t\tif _, err := f.svc.Promote(ctx, PromoteRequest{\n+\t\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"api@v1\"}, TicketID: \"REL-DUP\", ExplicitEnv: domain.EnvProd,\n+\t\t}); !errors.Is(err, ledger.ErrAlreadyPromoted) {\n+\t\t\tt.Fatalf(\"err = %v, want ErrAlreadyPromoted\", err)\n+\t\t}\n+\t})\n+}\n+\n+func TestService_Promote_explicitAndRoutedEnvAndAuditReuse(t *testing.T) {\n+\tf := newUnitFixture()\n+\tf.seedSigned(\"api@v1\")\n+\tf.dir.ticketRoutes[\"REL-ROUTE\"] = domain.EnvProd\n+\tctx := auth.WithCaller(context.Background(), domain.Caller{Subject: \"releng\", Team: \"oncall\"})\n+\n+\t// Explicit env skips ticket routing.\n+\tres1, err := f.svc.Promote(ctx, PromoteRequest{\n+\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"api@v1\"}, TicketID: \"REL-EXP\", ExplicitEnv: domain.EnvStaging,\n+\t})\n+\tif err != nil {\n+\t\tt.Fatalf(\"explicit Promote: %v\", err)\n+\t}\n+\tif !res1.Decision.Allowed || res1.Receipt == nil || res1.Audit == nil {\n+\t\tt.Fatalf(\"expected committed promotion: %+v\", res1)\n+\t}\n+\tif f.dir.ticketCalls[\"REL-EXP\"] != 0 {\n+\t\tt.Fatalf(\"expected 0 ticket lookups for explicit env, got %d\", f.dir.ticketCalls[\"REL-EXP\"])\n+\t}\n+\n+\t// Omitted env routes lazily once, commits during freeze override, and builds audit without extra upstream calls.\n+\tf.freeze.window = domain.FreezeWindow{Start: f.now.Add(-time.Hour), End: f.now.Add(time.Hour), Reason: \"freeze\"}\n+\tres2, err := f.svc.Promote(ctx, PromoteRequest{\n+\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"api@v1\"}, TicketID: \"REL-ROUTE\",\n+\t})\n+\tif err != nil {\n+\t\tt.Fatalf(\"routed Promote: %v\", err)\n+\t}\n+\tif f.dir.ticketCalls[\"REL-ROUTE\"] != 1 {\n+\t\tt.Fatalf(\"expected 1 ticket lookup, got %d\", f.dir.ticketCalls[\"REL-ROUTE\"])\n+\t}\n+\tif !res2.Audit.EmergencyOverride || res2.Audit.EnvPromotionCount != 1 {\n+\t\tt.Fatalf(\"unexpected audit: %+v\", res2.Audit)\n+\t}\n+\tif f.dir.authorCalls[\"alice\"] != 2 || f.freeze.calls != 2 || f.catalog.artCalls[\"api@v1\"] != 2 {\n+\t\tt.Fatalf(\"expected no extra post-write lookups: author=%d freeze=%d art=%d\",\n+\t\t\tf.dir.authorCalls[\"alice\"], f.freeze.calls, f.catalog.artCalls[\"api@v1\"])\n+\t}\n+\n+\t// Blocked promotion skips ledger commit completely.\n+\tnonOncall := auth.WithCaller(context.Background(), domain.Caller{Subject: \"ci\", Team: \"platform\"})\n+\tblocked, err := f.svc.Promote(nonOncall, PromoteRequest{\n+\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"api@v1\"}, TicketID: \"REL-BLK\", ExplicitEnv: domain.EnvProd,\n+\t})\n+\tif err != nil {\n+\t\tt.Fatalf(\"blocked Promote: %v\", err)\n+\t}\n+\tif blocked.Decision.Allowed || blocked.Receipt != nil || blocked.Audit != nil {\n+\t\tt.Fatalf(\"expected blocked result with nil Receipt/Audit: %+v\", blocked)\n+\t}\n+\tif len(f.ledger.recorded) != 2 {\n+\t\tt.Fatalf(\"expected no ledger write when blocked, got %d total writes\", len(f.ledger.recorded))\n+\t}\n+}\n+\n+func TestService_CommitPromote_parallelBranchesAndLazyDeliveryID(t *testing.T) {\n+\tf := newUnitFixture()\n+\tf.commits.commits[\"sha-1\"] = domain.CommitRecord{SHA: \"sha-1\", AuthorEmail: \"alice@example.com\"}\n+\tf.dir.emails[\"alice@example.com\"] = \"alice\"\n+\tf.seedSigned(\"api@v1\")\n+\n+\t// Rendezvous proves author resolution and artifact loading execute concurrently.\n+\tauthorEntered := make(chan struct{})\n+\tartifactEntered := make(chan struct{})\n+\tf.dir.onAuthor = func(ctx context.Context, _ domain.AuthorHandle) {\n+\t\tclose(authorEntered)\n+\t\tselect {\n+\t\tcase \u003c-artifactEntered:\n+\t\tcase \u003c-ctx.Done():\n+\t\t}\n+\t}\n+\tf.catalog.onLookupArt = func(ctx context.Context, _ domain.ArtifactID) {\n+\t\tclose(artifactEntered)\n+\t\tselect {\n+\t\tcase \u003c-authorEntered:\n+\t\tcase \u003c-ctx.Done():\n+\t\t}\n+\t}\n+\n+\tctx, cancel := context.WithTimeout(auth.WithCaller(context.Background(), domain.Caller{Subject: \"webhook\", Team: \"ci\"}), 2*time.Second)\n+\tdefer cancel()\n+\n+\tres, err := f.svc.CommitPromote(ctx, CommitPromoteRequest{\n+\t\tCommitSHA:  \"sha-1\",\n+\t\tArtifacts:  []domain.ArtifactID{\"api@v1\"},\n+\t\tEnv:        domain.EnvProd,\n+\t\tDeliveryID: \"CI-77\",\n+\t})\n+\tif err != nil {\n+\t\tt.Fatalf(\"CommitPromote: %v\", err)\n+\t}\n+\tif !res.Decision.Allowed || res.Receipt == nil || res.Receipt.TicketID != \"CI-77\" {\n+\t\tt.Fatalf(\"unexpected result: %+v\", res)\n+\t}\n+\n+\t// Clear hooks for subsequent deterministic checks.\n+\tf.dir.onAuthor = nil\n+\tf.catalog.onLookupArt = nil\n+\n+\t// Allowed webhook with missing DeliveryID fails with ErrInvalidRequest and skips ledger commit.\n+\tif _, err := f.svc.CommitPromote(ctx, CommitPromoteRequest{\n+\t\tCommitSHA: \"sha-1\",\n+\t\tArtifacts: []domain.ArtifactID{\"api@v1\"},\n+\t\tEnv:       domain.EnvProd,\n+\t}); !errors.Is(err, domain.ErrInvalidRequest) {\n+\t\tt.Fatalf(\"missing delivery ID err = %v, want ErrInvalidRequest\", err)\n+\t}\n+\tif len(f.ledger.recorded) != 1 {\n+\t\tt.Fatalf(\"expected no ledger write when delivery ID missing, got %d\", len(f.ledger.recorded))\n+\t}\n+\n+\t// Blocked webhook succeeds with Allowed=false even when DeliveryID is empty.\n+\tf.freeze.window = domain.FreezeWindow{Start: f.now.Add(-time.Hour), End: f.now.Add(time.Hour)}\n+\tblocked, err := f.svc.CommitPromote(ctx, CommitPromoteRequest{\n+\t\tCommitSHA: \"sha-1\",\n+\t\tArtifacts: []domain.ArtifactID{\"api@v1\"},\n+\t\tEnv:       domain.EnvProd,\n+\t})\n+\tif err != nil {\n+\t\tt.Fatalf(\"blocked CommitPromote: %v\", err)\n+\t}\n+\tif blocked.Decision.Allowed || blocked.Receipt != nil {\n+\t\tt.Fatalf(\"expected blocked webhook result: %+v\", blocked)\n+\t}\n+}\n+\n+func TestService_BatchCheck_skipsFreezeAndDeduplicatesAcrossDeployments(t *testing.T) {\n+\tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n+\tcat := newFakeArtifactCatalog()\n+\tdir := newFakeDirectory()\n+\tver := newFakeDigestVerifier()\n+\tdir.authors[\"alice\"] = domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true}\n+\tver.keys[\"releng\"] = true\n+\tcat.artifacts[\"api@v1\"] = domain.ArtifactRecord{\n+\t\tID: \"api@v1\", Digest: \"sha256:api\", CommitSHA: \"abc\", KeyID: \"releng\", Signature: \"sig\", CreatedAt: now.Add(-time.Hour),\n+\t}\n+\tcat.vulns[\"sha256:api\"] = domain.VulnReport{ArtifactID: \"api@v1\"}\n+\tver.valid[\"releng:sha256:api:sig\"] = true\n+\tcat.artifacts[\"canary@v1\"] = domain.ArtifactRecord{\n+\t\tID: \"canary@v1\", Digest: \"sha256:canary\", CommitSHA: \"def\", CreatedAt: now.Add(-time.Hour),\n+\t}\n+\tcat.vulns[\"sha256:canary\"] = domain.VulnReport{ArtifactID: \"canary@v1\"}\n+\n+\t// Notice PolicyFile, GitRepo, and Ledger are intentionally nil to prove BatchCheck does not depend on them.\n+\tsvc := NewService(Config{\n+\t\tArtifacts:  cat,\n+\t\tDirectory:  dir,\n+\t\tKeystore:   ver,\n+\t\tNow:        func() time.Time { return now },\n+\t\tMaxProdAge: 24 * time.Hour,\n+\t})\n+\n+\tctx := auth.WithCaller(context.Background(), domain.Caller{Subject: \"dashboard\", Team: \"platform\"})\n+\tgot, err := svc.BatchCheck(ctx, BatchCheckRequest{\n+\t\tAuthor: \"alice\",\n+\t\tDeployments: []DeploymentTarget{\n+\t\t\t{Env: domain.EnvStaging, Artifacts: []domain.ArtifactID{\"api@v1\", \"canary@v1\"}},\n+\t\t\t{Env: domain.EnvProd, Artifacts: []domain.ArtifactID{\"api@v1\", \"canary@v1\"}},\n+\t\t},\n+\t})\n+\tif err != nil {\n+\t\tt.Fatalf(\"BatchCheck: %v\", err)\n+\t}\n+\tif got.Allowed || !got.Deployments[0].Allowed || got.Deployments[1].Allowed {\n+\t\tt.Fatalf(\"unexpected batch result: %+v\", got)\n+\t}\n+\tif diff := cmp.Diff([]string{\"canary@v1 [signature]: prod requires signed artifacts\"}, got.Deployments[1].BlockingReasons); diff != \"\" {\n+\t\tt.Fatalf(\"prod blockers mismatch (-want +got):\\n%s\", diff)\n+\t}\n+\tif dir.authorCalls[\"alice\"] != 1 {\n+\t\tt.Fatalf(\"expected 1 author lookup, got %d\", dir.authorCalls[\"alice\"])\n+\t}\n+\tif cat.artCalls[\"api@v1\"] != 1 || cat.artCalls[\"canary@v1\"] != 1 {\n+\t\tt.Fatalf(\"expected 1 lookup per unique artifact, got %v\", cat.artCalls)\n+\t}\n+\tif cat.vulnCalls[\"sha256:api\"] != 1 || cat.vulnCalls[\"sha256:canary\"] != 1 {\n+\t\tt.Fatalf(\"expected 1 vuln lookup per unique digest, got %v\", cat.vulnCalls)\n+\t}\n+\tif ver.calls != 1 {\n+\t\tt.Fatalf(\"expected 1 signature verify total, got %d\", ver.calls)\n+\t}\n+\n+\t// Unauthenticated, author error, and artifact error propagation.\n+\tif _, err := svc.BatchCheck(context.Background(), BatchCheckRequest{\n+\t\tAuthor:      \"alice\",\n+\t\tDeployments: []DeploymentTarget{{Env: domain.EnvDev, Artifacts: []domain.ArtifactID{\"api@v1\"}}},\n+\t}); !errors.Is(err, auth.ErrUnauthenticated) {\n+\t\tt.Fatalf(\"unauthenticated err = %v, want ErrUnauthenticated\", err)\n+\t}\n+\tdir.authorErr = errors.New(\"dir down\")\n+\tif _, err := svc.BatchCheck(ctx, BatchCheckRequest{\n+\t\tAuthor:      \"alice\",\n+\t\tDeployments: []DeploymentTarget{{Env: domain.EnvDev, Artifacts: []domain.ArtifactID{\"api@v1\"}}},\n+\t}); err == nil {\n+\t\tt.Fatal(\"expected author lookup error\")\n+\t}\n+\tdir.authorErr = nil\n+\tif _, err := svc.BatchCheck(ctx, BatchCheckRequest{\n+\t\tAuthor:      \"alice\",\n+\t\tDeployments: []DeploymentTarget{{Env: domain.EnvDev, Artifacts: []domain.ArtifactID{\"missing@v1\"}}},\n+\t}); !errors.Is(err, domain.ErrNotFound) {\n+\t\tt.Fatalf(\"missing artifact err = %v, want ErrNotFound\", err)\n+\t}\n+}\n"
+          },
+          {
+            "path": "demo/conventional/integration_test.go",
+            "name": "integration_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": true,
+            "status": "modified",
+            "added": 1,
+            "removed": 1,
+            "lines": 651,
+            "diff": "diff --git a/demo/conventional/integration_test.go b/demo/conventional/integration_test.go\nindex f8deae7..eccaff7 100644\n--- a/demo/conventional/integration_test.go\n+++ b/demo/conventional/integration_test.go\n@@ -1,651 +1,651 @@\n package conventional\n \n import (\n \t\"crypto/ed25519\"\n \t\"crypto/rand\"\n \t\"encoding/base64\"\n \t\"encoding/json\"\n \t\"net/http\"\n \t\"net/http/httptest\"\n \t\"os\"\n \t\"os/exec\"\n \t\"path/filepath\"\n \t\"strings\"\n \t\"sync\"\n \t\"testing\"\n \t\"time\"\n \n \t\"github.com/dustinheestand/godi/demo/collab/artifacts\"\n \t\"github.com/dustinheestand/godi/demo/collab/auth\"\n \t\"github.com/dustinheestand/godi/demo/collab/clock\"\n \t\"github.com/dustinheestand/godi/demo/collab/directory\"\n \t\"github.com/dustinheestand/godi/demo/collab/gitrepo\"\n \t\"github.com/dustinheestand/godi/demo/collab/keystore\"\n \t\"github.com/dustinheestand/godi/demo/collab/ledger\"\n \t\"github.com/dustinheestand/godi/demo/collab/policyfile\"\n \t\"github.com/dustinheestand/godi/demo/domain\"\n \t\"github.com/dustinheestand/godi/demo/wire\"\n )\n \n-// integrationEnv wires a conventional Go integration harness directly around\n+// integrationEnv wires an end-to-end test harness directly around\n // real production clients: inline httptest.Server HTTP servers for Artifacts\n // and Directory, real on-disk Ed25519 PEM keys and freeze.json in t.TempDir(),\n // a real git init/commit repo for gitrepo.Client, and a real JSONL Ledger.\n type integrationEnv struct {\n \tt         *testing.T\n \tnow       time.Time\n \tkeysDir   string\n \tconfigDir string\n \trepoDir   string\n \n \tmu              sync.Mutex\n \tartifacts       map[domain.ArtifactID]domain.ArtifactRecord\n \tvulns           map[string]domain.VulnReport\n \tauthors         map[domain.AuthorHandle]domain.AuthorProfile\n \temails          map[string]domain.AuthorHandle\n \tticketRoutes    map[domain.TicketID]domain.Environment\n \tsigningPrivs    map[string]ed25519.PrivateKey\n \tauthorLookups   map[domain.AuthorHandle]int\n \tticketLookups   map[domain.TicketID]int\n \temailLookups    map[string]int\n \tartifactLookups map[domain.ArtifactID]int\n \tvulnLookups     map[string]int\n \tfailVulns       bool\n \tfailAuthors     bool\n \n \tartifactsClient *artifacts.Client\n \tdirectoryClient *directory.Client\n \tgitRepoClient   *gitrepo.Client\n \tkeystoreStore   *keystore.Store\n \tpolicyStore     *policyfile.Store\n \tledger          *ledger.Ledger\n \tnowFn           clock.NowFunc\n \thandler         http.Handler\n }\n \n func newIntegrationEnv(t *testing.T) *integrationEnv {\n \tt.Helper()\n \tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n \troot := t.TempDir()\n \tkeysDir := filepath.Join(root, \"keys\")\n \tconfigDir := filepath.Join(root, \"config\")\n \trepoDir := filepath.Join(root, \"repo\")\n \tfor _, dir := range []string{keysDir, configDir, repoDir} {\n \t\tif err := os.MkdirAll(dir, 0o755); err != nil {\n \t\t\tt.Fatalf(\"mkdir %s: %v\", dir, err)\n \t\t}\n \t}\n \n \tinitGitRepo(t, repoDir)\n \n \tled, err := ledger.Open(filepath.Join(root, \"promotions.jsonl\"))\n \tif err != nil {\n \t\tt.Fatalf(\"open ledger: %v\", err)\n \t}\n \n \tenv := \u0026integrationEnv{\n \t\tt:               t,\n \t\tnow:             now,\n \t\tkeysDir:         keysDir,\n \t\tconfigDir:       configDir,\n \t\trepoDir:         repoDir,\n \t\tartifacts:       make(map[domain.ArtifactID]domain.ArtifactRecord),\n \t\tvulns:           make(map[string]domain.VulnReport),\n \t\tauthors:         make(map[domain.AuthorHandle]domain.AuthorProfile),\n \t\temails:          make(map[string]domain.AuthorHandle),\n \t\tticketRoutes:    make(map[domain.TicketID]domain.Environment),\n \t\tsigningPrivs:    make(map[string]ed25519.PrivateKey),\n \t\tauthorLookups:   make(map[domain.AuthorHandle]int),\n \t\tticketLookups:   make(map[domain.TicketID]int),\n \t\temailLookups:    make(map[string]int),\n \t\tartifactLookups: make(map[domain.ArtifactID]int),\n \t\tvulnLookups:     make(map[string]int),\n \t\tkeystoreStore:   \u0026keystore.Store{FS: os.DirFS(keysDir)},\n \t\tpolicyStore:     \u0026policyfile.Store{FS: os.DirFS(configDir), FreezePath: policyfile.DefaultFreezePath},\n \t\tgitRepoClient:   \u0026gitrepo.Client{RepoDir: repoDir},\n \t\tledger:          led,\n \t\tnowFn:           func() time.Time { return now },\n \t}\n \n \tartSrv := httptest.NewServer(env.artifactsMux())\n \tt.Cleanup(artSrv.Close)\n \tdirSrv := httptest.NewServer(env.directoryMux())\n \tt.Cleanup(dirSrv.Close)\n \n \tenv.artifactsClient = \u0026artifacts.Client{\n \t\tBaseURL:    artSrv.URL,\n \t\tHTTPClient: artSrv.Client(),\n \t}\n \tenv.directoryClient = \u0026directory.Client{\n \t\tBaseURL:    dirSrv.URL,\n \t\tHTTPClient: dirSrv.Client(),\n \t}\n \tenv.handler = NewService(Config{\n \t\tArtifacts:    env.artifactsClient,\n \t\tDirectory:    env.directoryClient,\n \t\tGitRepo:      env.gitRepoClient,\n \t\tKeystore:     env.keystoreStore,\n \t\tPolicyFile:   env.policyStore,\n \t\tLedger:       env.ledger,\n \t\tNow:          env.nowFn,\n \t\tMaxProdAge:   24 * time.Hour,\n \t\tMaxBodyBytes: wire.DefaultMaxBodyBytes,\n \t}).HTTPHandler()\n \treturn env\n }\n \n func (e *integrationEnv) artifactsMux() http.Handler {\n \tmux := http.NewServeMux()\n \tmux.HandleFunc(\"GET /v1/artifacts/{id}\", func(w http.ResponseWriter, r *http.Request) {\n \t\tid := domain.ArtifactID(r.PathValue(\"id\"))\n \t\te.mu.Lock()\n \t\te.artifactLookups[id]++\n \t\tart, ok := e.artifacts[id]\n \t\te.mu.Unlock()\n \t\tif !ok {\n \t\t\thttp.NotFound(w, r)\n \t\t\treturn\n \t\t}\n \t\t_ = json.NewEncoder(w).Encode(map[string]any{\n \t\t\t\"id\":         art.ID,\n \t\t\t\"digest\":     art.Digest,\n \t\t\t\"commit_sha\": art.CommitSHA,\n \t\t\t\"built_by\":   art.BuiltBy,\n \t\t\t\"key_id\":     art.KeyID,\n \t\t\t\"signature\":  art.Signature,\n \t\t\t\"created_at\": art.CreatedAt,\n \t\t})\n \t})\n \tmux.HandleFunc(\"GET /v1/scans/{digest}\", func(w http.ResponseWriter, r *http.Request) {\n \t\tdigest := r.PathValue(\"digest\")\n \t\te.mu.Lock()\n \t\te.vulnLookups[digest]++\n \t\tfail := e.failVulns\n \t\trep, ok := e.vulns[digest]\n \t\te.mu.Unlock()\n \t\tif fail {\n \t\t\thttp.Error(w, \"scanner unavailable\", http.StatusInternalServerError)\n \t\t\treturn\n \t\t}\n \t\tif !ok {\n \t\t\thttp.NotFound(w, r)\n \t\t\treturn\n \t\t}\n \t\t_ = json.NewEncoder(w).Encode(map[string]any{\n \t\t\t\"artifact_id\": rep.ArtifactID,\n \t\t\t\"findings\": map[string]int{\n \t\t\t\t\"critical\": rep.Critical,\n \t\t\t\t\"high\":     rep.High,\n \t\t\t\t\"medium\":   rep.Medium,\n \t\t\t},\n \t\t})\n \t})\n \treturn mux\n }\n \n func (e *integrationEnv) directoryMux() http.Handler {\n \tmux := http.NewServeMux()\n \tmux.HandleFunc(\"GET /v1/authors/{handle}\", func(w http.ResponseWriter, r *http.Request) {\n \t\th := domain.AuthorHandle(r.PathValue(\"handle\"))\n \t\te.mu.Lock()\n \t\te.authorLookups[h]++\n \t\tfail := e.failAuthors\n \t\tprof, ok := e.authors[h]\n \t\te.mu.Unlock()\n \t\tif fail {\n \t\t\thttp.Error(w, \"directory unavailable\", http.StatusInternalServerError)\n \t\t\treturn\n \t\t}\n \t\tif !ok {\n \t\t\thttp.NotFound(w, r)\n \t\t\treturn\n \t\t}\n \t\t_ = json.NewEncoder(w).Encode(map[string]any{\n \t\t\t\"handle\":           prof.Handle,\n \t\t\t\"tenure_days\":      prof.TenureDays,\n \t\t\t\"recent_incidents\": prof.RecentIncidents,\n \t\t\t\"security_trained\": prof.SecurityTrained,\n \t\t})\n \t})\n \tmux.HandleFunc(\"GET /v1/users\", func(w http.ResponseWriter, r *http.Request) {\n \t\temail := r.URL.Query().Get(\"email\")\n \t\te.mu.Lock()\n \t\te.emailLookups[email]++\n \t\th, ok := e.emails[email]\n \t\te.mu.Unlock()\n \t\tif !ok {\n \t\t\thttp.NotFound(w, r)\n \t\t\treturn\n \t\t}\n \t\t_ = json.NewEncoder(w).Encode(map[string]string{\"handle\": string(h)})\n \t})\n \tmux.HandleFunc(\"GET /v1/tickets/{id}/route\", func(w http.ResponseWriter, r *http.Request) {\n \t\tid := domain.TicketID(r.PathValue(\"id\"))\n \t\te.mu.Lock()\n \t\te.ticketLookups[id]++\n \t\tenv, ok := e.ticketRoutes[id]\n \t\te.mu.Unlock()\n \t\tif !ok {\n \t\t\thttp.NotFound(w, r)\n \t\t\treturn\n \t\t}\n \t\t_ = json.NewEncoder(w).Encode(map[string]string{\"env\": string(env)})\n \t})\n \treturn mux\n }\n \n func (e *integrationEnv) sign(keyID, digest string) string {\n \te.t.Helper()\n \te.mu.Lock()\n \tpriv, ok := e.signingPrivs[keyID]\n \te.mu.Unlock()\n \tif !ok {\n \t\tpub, generated, err := ed25519.GenerateKey(rand.Reader)\n \t\tif err != nil {\n \t\t\te.t.Fatalf(\"generate ed25519 key: %v\", err)\n \t\t}\n \t\tpemBytes, err := keystore.EncodePublicKeyPEM(pub)\n \t\tif err != nil {\n \t\t\te.t.Fatalf(\"encode PEM: %v\", err)\n \t\t}\n \t\tif err := os.WriteFile(filepath.Join(e.keysDir, keyID+\".pub\"), pemBytes, 0o600); err != nil {\n \t\t\te.t.Fatalf(\"write pub key: %v\", err)\n \t\t}\n \t\te.mu.Lock()\n \t\te.signingPrivs[keyID] = generated\n \t\tpriv = generated\n \t\te.mu.Unlock()\n \t}\n \treturn base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(digest)))\n }\n \n func (e *integrationEnv) seedAuthor(p domain.AuthorProfile) {\n \te.mu.Lock()\n \te.authors[p.Handle] = p\n \te.mu.Unlock()\n }\n \n func (e *integrationEnv) seedEmail(email string, handle domain.AuthorHandle) {\n \te.mu.Lock()\n \te.emails[email] = handle\n \te.mu.Unlock()\n }\n \n func (e *integrationEnv) seedTicketRoute(id domain.TicketID, env domain.Environment) {\n \te.mu.Lock()\n \te.ticketRoutes[id] = env\n \te.mu.Unlock()\n }\n \n func (e *integrationEnv) seedArtifact(a domain.ArtifactRecord) {\n \te.mu.Lock()\n \te.artifacts[a.ID] = a\n \te.mu.Unlock()\n }\n \n func (e *integrationEnv) seedVuln(digest string, rep domain.VulnReport) {\n \te.mu.Lock()\n \te.vulns[digest] = rep\n \te.mu.Unlock()\n }\n \n func (e *integrationEnv) writeFreezeWindow(w domain.FreezeWindow) {\n \te.t.Helper()\n \traw, err := json.Marshal(map[string]any{\n \t\t\"start\":  w.Start.UTC().Format(time.RFC3339),\n \t\t\"end\":    w.End.UTC().Format(time.RFC3339),\n \t\t\"reason\": w.Reason,\n \t})\n \tif err != nil {\n \t\te.t.Fatalf(\"marshal freeze.json: %v\", err)\n \t}\n \tif err := os.WriteFile(filepath.Join(e.configDir, policyfile.DefaultFreezePath), raw, 0o600); err != nil {\n \t\te.t.Fatalf(\"write freeze.json: %v\", err)\n \t}\n }\n \n func (e *integrationEnv) clearFreezeWindow() {\n \t_ = os.Remove(filepath.Join(e.configDir, policyfile.DefaultFreezePath))\n }\n \n func (e *integrationEnv) createGitCommit(email, msg string) domain.CommitSHA {\n \te.t.Helper()\n \tcmd := exec.Command(\"git\", \"-C\", e.repoDir, \"-c\", \"commit.gpgsign=false\", \"commit\", \"--allow-empty\", \"-q\", \"-m\", msg)\n \tcmd.Env = append(os.Environ(),\n \t\t\"GIT_AUTHOR_NAME=Release Author\",\n \t\t\"GIT_AUTHOR_EMAIL=\"+email,\n \t\t\"GIT_COMMITTER_NAME=Release Author\",\n \t\t\"GIT_COMMITTER_EMAIL=\"+email,\n \t)\n \tif out, err := cmd.CombinedOutput(); err != nil {\n \t\te.t.Fatalf(\"git commit: %v\\n%s\", err, string(out))\n \t}\n \trev := exec.Command(\"git\", \"-C\", e.repoDir, \"rev-parse\", \"HEAD\")\n \tout, err := rev.CombinedOutput()\n \tif err != nil {\n \t\te.t.Fatalf(\"git rev-parse: %v\\n%s\", err, string(out))\n \t}\n \treturn domain.CommitSHA(strings.TrimSpace(string(out)))\n }\n \n func initGitRepo(t *testing.T, dir string) {\n \tt.Helper()\n \tcmd := exec.Command(\"git\", \"init\", \"-q\", \"-b\", \"main\", dir)\n \tif out, err := cmd.CombinedOutput(); err != nil {\n \t\tt.Fatalf(\"git init: %v\\n%s\", err, string(out))\n \t}\n }\n \n func (e *integrationEnv) post(path, body string, headers map[string]string) *httptest.ResponseRecorder {\n \treq := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))\n \tfor k, v := range headers {\n \t\treq.Header.Set(k, v)\n \t}\n \trec := httptest.NewRecorder()\n \te.handler.ServeHTTP(rec, req)\n \treturn rec\n }\n \n func TestIntegration_DryRunAndPromote(t *testing.T) {\n \tenv := newIntegrationEnv(t)\n \tenv.seedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})\n \tenv.seedAuthor(domain.AuthorProfile{Handle: \"eve\", TenureDays: 10, SecurityTrained: false, RecentIncidents: 2})\n \n \tfor _, id := range []domain.ArtifactID{\"api@v1\", \"worker@v1\", \"web@v1\"} {\n \t\td := \"sha256:\" + string(id)\n \t\tenv.seedArtifact(domain.ArtifactRecord{\n \t\t\tID: id, Digest: d, CommitSHA: \"abc1234\",\n \t\t\tKeyID: \"releng-2026\", Signature: env.sign(\"releng-2026\", d),\n \t\t\tCreatedAt: env.now.Add(-2 * time.Hour),\n \t\t})\n \t\tenv.seedVuln(d, domain.VulnReport{ArtifactID: id, High: 1})\n \t}\n \tenv.seedArtifact(domain.ArtifactRecord{\n \t\tID: \"bad@v1-dev\", Digest: \"sha256:bad\", CommitSHA: \"wip-001\", CreatedAt: env.now.Add(-48 * time.Hour),\n \t})\n \tenv.seedVuln(\"sha256:bad\", domain.VulnReport{ArtifactID: \"bad@v1-dev\", Critical: 1})\n \tenv.seedArtifact(domain.ArtifactRecord{\n \t\tID: \"tampered@v1\", Digest: \"sha256:tampered\", CommitSHA: \"abc\",\n \t\tKeyID: \"releng-2026\", Signature: env.sign(\"releng-2026\", \"sha256:other\"), CreatedAt: env.now,\n \t})\n \tenv.seedVuln(\"sha256:tampered\", domain.VulnReport{ArtifactID: \"tampered@v1\", High: 1})\n \tenv.seedArtifact(domain.ArtifactRecord{\n \t\tID: \"rogue@v1\", Digest: \"sha256:rogue\", CommitSHA: \"abc\",\n \t\tKeyID: \"rogue-key\", Signature: \"AAAA\", CreatedAt: env.now,\n \t})\n \tenv.seedVuln(\"sha256:rogue\", domain.VulnReport{ArtifactID: \"rogue@v1\"})\n \n \tauthed := map[string]string{auth.HeaderCallerSubject: \"ci-runner\", auth.HeaderCallerTeam: \"platform\"}\n \n \tdryRec := env.post(\"/v1/dry-run\", `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"api@v1\",\"worker@v1\",\"web@v1\"]},\"target_track\":\"prod\"}`, authed)\n \tif dryRec.Code != http.StatusOK {\n \t\tt.Fatalf(\"dry-run status = %d, body = %s\", dryRec.Code, dryRec.Body.String())\n \t}\n \tvar dryGot wire.DryRunResponse\n \tif err := json.Unmarshal(dryRec.Body.Bytes(), \u0026dryGot); err != nil {\n \t\tt.Fatalf(\"unmarshal: %v\", err)\n \t}\n \tif !dryGot.Decision.Allowed || env.authorLookups[\"alice\"] != 1 {\n \t\tt.Fatalf(\"allowed=%v lookups=%d\", dryGot.Decision.Allowed, env.authorLookups[\"alice\"])\n \t}\n \n \tdevRec := env.post(\"/v1/dry-run\", `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"api@v1\"]},\"target_track\":\"dev\"}`, authed)\n \tif devRec.Code != http.StatusOK {\n \t\tt.Fatalf(\"dev dry-run status = %d\", devRec.Code)\n \t}\n \n \tbadRec := env.post(\"/v1/dry-run\", `{\"change\":{\"author\":\"eve\",\"artifacts\":[\"bad@v1-dev\",\"tampered@v1\",\"rogue@v1\"]},\"target_track\":\"prod\"}`, authed)\n \tvar badGot wire.DryRunResponse\n \tif err := json.Unmarshal(badRec.Body.Bytes(), \u0026badGot); err != nil {\n \t\tt.Fatalf(\"unmarshal: %v\", err)\n \t}\n \tif badGot.Decision.Allowed || len(badGot.Decision.BlockingReasons) == 0 {\n \t\tt.Fatalf(\"expected bad bundle to be blocked: %+v\", badGot)\n \t}\n \n \tblockedProm := env.post(\"/v1/releases/REL-0/promote\", `{\"release\":{\"initiator\":\"eve\",\"bundle\":{\"refs\":[\"bad@v1-dev\"]}},\"destination\":{\"env\":\"prod\"}}`, authed)\n \tif blockedProm.Code != http.StatusOK || len(env.ledger.ListPromotions()) != 0 {\n \t\tt.Fatalf(\"blocked promote status=%d commits=%d\", blockedProm.Code, len(env.ledger.ListPromotions()))\n \t}\n \n \tokProm := env.post(\"/v1/releases/REL-1/promote\", `{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\"]}},\"destination\":{\"env\":\"prod\"}}`, authed)\n \tif okProm.Code != http.StatusOK || len(env.ledger.ListPromotions()) != 1 {\n \t\tt.Fatalf(\"promote status=%d commits=%d\", okProm.Code, len(env.ledger.ListPromotions()))\n \t}\n \n \tdupProm := env.post(\"/v1/releases/REL-2/promote\", `{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\"]}},\"destination\":{\"env\":\"prod\"}}`, authed)\n \tif dupProm.Code != http.StatusConflict {\n \t\tt.Fatalf(\"duplicate status = %d, want 409\", dupProm.Code)\n \t}\n }\n \n func TestIntegration_FreezeWindowLiveDiskReload(t *testing.T) {\n \tenv := newIntegrationEnv(t)\n \tenv.seedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})\n \tfor _, id := range []domain.ArtifactID{\"api@v1\", \"worker@v1\"} {\n \t\td := \"sha256:\" + string(id)\n \t\tenv.seedArtifact(domain.ArtifactRecord{\n \t\t\tID: id, Digest: d, CommitSHA: \"abc\", KeyID: \"releng-2026\",\n \t\t\tSignature: env.sign(\"releng-2026\", d), CreatedAt: env.now.Add(-time.Hour),\n \t\t})\n \t\tenv.seedVuln(d, domain.VulnReport{ArtifactID: id})\n \t}\n \tenv.writeFreezeWindow(domain.FreezeWindow{\n \t\tStart: env.now.Add(-time.Hour), End: env.now.Add(time.Hour), Reason: \"holiday freeze\",\n \t})\n \n \trec := env.post(\"/v1/dry-run\", `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"api@v1\",\"worker@v1\"]},\"target_track\":\"prod\"}`,\n \t\tmap[string]string{auth.HeaderCallerSubject: \"releng\", auth.HeaderCallerTeam: \"platform\"})\n \tvar got wire.DryRunResponse\n \tif err := json.Unmarshal(rec.Body.Bytes(), \u0026got); err != nil {\n \t\tt.Fatalf(\"unmarshal: %v\", err)\n \t}\n \tif got.Decision.Allowed {\n \t\tt.Fatalf(\"expected active freeze to block non-oncall caller\")\n \t}\n \n \tovRec := env.post(\"/v1/dry-run\", `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"api@v1\"]},\"target_track\":\"prod\"}`,\n \t\tmap[string]string{auth.HeaderCallerSubject: \"sre\", auth.HeaderCallerTeam: \"oncall\"})\n \tvar ovGot wire.DryRunResponse\n \tif err := json.Unmarshal(ovRec.Body.Bytes(), \u0026ovGot); err != nil {\n \t\tt.Fatalf(\"unmarshal: %v\", err)\n \t}\n \tif !ovGot.Decision.Allowed {\n \t\tt.Fatalf(\"expected oncall maintainer to override freeze: %+v\", ovGot)\n \t}\n \n \tenv.clearFreezeWindow()\n \tunblocked := env.post(\"/v1/dry-run\", `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"api@v1\"]},\"target_track\":\"prod\"}`,\n \t\tmap[string]string{auth.HeaderCallerSubject: \"releng\", auth.HeaderCallerTeam: \"platform\"})\n \tvar unGot wire.DryRunResponse\n \tif err := json.Unmarshal(unblocked.Body.Bytes(), \u0026unGot); err != nil {\n \t\tt.Fatalf(\"unmarshal: %v\", err)\n \t}\n \tif !unGot.Decision.Allowed {\n \t\tt.Fatalf(\"expected cleared freeze.json to unblock immediately\")\n \t}\n }\n \n func TestIntegration_AuthorRiskDiamond(t *testing.T) {\n \tenv := newIntegrationEnv(t)\n \tenv.seedAuthor(domain.AuthorProfile{Handle: \"bob\", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1})\n \tenv.seedArtifact(domain.ArtifactRecord{\n \t\tID: \"api@v1\", Digest: \"sha256:api\", CommitSHA: \"abc\", KeyID: \"releng-2026\",\n \t\tSignature: env.sign(\"releng-2026\", \"sha256:api\"), CreatedAt: env.now.Add(-time.Hour),\n \t})\n \tenv.seedVuln(\"sha256:api\", domain.VulnReport{ArtifactID: \"api@v1\", High: 1})\n \n \trec := env.post(\"/v1/dry-run\", `{\"change\":{\"author\":\"bob\",\"artifacts\":[\"api@v1\"]},\"target_track\":\"prod\"}`,\n \t\tmap[string]string{auth.HeaderCallerSubject: \"ci\", auth.HeaderCallerTeam: \"eng\"})\n \tvar got wire.DryRunResponse\n \tif err := json.Unmarshal(rec.Body.Bytes(), \u0026got); err != nil {\n \t\tt.Fatalf(\"unmarshal: %v\", err)\n \t}\n \tif got.Decision.Allowed || env.authorLookups[\"bob\"] != 1 {\n \t\tt.Fatalf(\"allowed=%v lookups=%d\", got.Decision.Allowed, env.authorLookups[\"bob\"])\n \t}\n }\n \n func TestIntegration_PromoteOptionalEnvRoutesLazily(t *testing.T) {\n \tenv := newIntegrationEnv(t)\n \tenv.seedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})\n \tenv.seedTicketRoute(\"REL-99\", domain.EnvProd)\n \tenv.seedArtifact(domain.ArtifactRecord{\n \t\tID: \"api@v1\", Digest: \"sha256:api\", CommitSHA: \"abc\", KeyID: \"releng-2026\",\n \t\tSignature: env.sign(\"releng-2026\", \"sha256:api\"), CreatedAt: env.now.Add(-time.Hour),\n \t})\n \tenv.seedVuln(\"sha256:api\", domain.VulnReport{ArtifactID: \"api@v1\"})\n \n \theaders := map[string]string{auth.HeaderCallerSubject: \"releng\", auth.HeaderCallerTeam: \"release\"}\n \n \texpRec := env.post(\"/v1/releases/REL-EXP/promote\",\n \t\t`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\"]}},\"destination\":{\"env\":\"staging\"}}`, headers)\n \tif expRec.Code != http.StatusOK || env.ticketLookups[\"REL-EXP\"] != 0 {\n \t\tt.Fatalf(\"explicit status=%d lookups=%d\", expRec.Code, env.ticketLookups[\"REL-EXP\"])\n \t}\n \n \trouteRec := env.post(\"/v1/releases/REL-99/promote\",\n \t\t`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\"]}}}`, headers)\n \tif routeRec.Code != http.StatusOK || env.ticketLookups[\"REL-99\"] != 1 {\n \t\tt.Fatalf(\"routed status=%d lookups=%d\", routeRec.Code, env.ticketLookups[\"REL-99\"])\n \t}\n \n \tmissRec := env.post(\"/v1/releases/REL-MISSING/promote\",\n \t\t`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\"]}}}`, headers)\n \tif missRec.Code != http.StatusNotFound {\n \t\tt.Fatalf(\"missing ticket status = %d, want 404\", missRec.Code)\n \t}\n }\n \n func TestIntegration_WebhookGitTagUsesRealGitRepoAndDirectory(t *testing.T) {\n \tenv := newIntegrationEnv(t)\n \tsha := env.createGitCommit(\"alice@example.com\", \"Release v2.4.0\")\n \tenv.seedEmail(\"alice@example.com\", \"alice\")\n \tenv.seedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})\n \tfor _, id := range []domain.ArtifactID{\"api@v1\", \"worker@v1\"} {\n \t\td := \"sha256:\" + string(id)\n \t\tenv.seedArtifact(domain.ArtifactRecord{\n \t\t\tID: id, Digest: d, CommitSHA: sha, KeyID: \"releng-2026\",\n \t\t\tSignature: env.sign(\"releng-2026\", d), CreatedAt: env.now.Add(-time.Hour),\n \t\t})\n \t\tenv.seedVuln(d, domain.VulnReport{ArtifactID: id})\n \t}\n \n \tbody := `{\"ref\":\"refs/tags/prod/v2.4.0\",\"head_commit\":{\"id\":\"` + string(sha) + `\"},\"artifacts\":[\"api@v1\",\"worker@v1\"],\"repository\":\"acme/payments\"}`\n \trec := env.post(\"/webhooks/git-tag\", body, map[string]string{\n \t\tauth.HeaderCallerSubject: \"git-webhook\",\n \t\tauth.HeaderCallerTeam:    \"ci\",\n \t\theaderWebhookDelivery:    \"CI-77\",\n \t})\n \tif rec.Code != http.StatusOK {\n \t\tt.Fatalf(\"webhook status = %d, body = %s\", rec.Code, rec.Body.String())\n \t}\n \tvar got wire.PromoteResponse\n \tif err := json.Unmarshal(rec.Body.Bytes(), \u0026got); err != nil {\n \t\tt.Fatalf(\"unmarshal: %v\", err)\n \t}\n \tif !got.Decision.Allowed || got.Decision.Initiator != \"alice\" || got.Receipt == nil || got.Receipt.TicketID != \"CI-77\" {\n \t\tt.Fatalf(\"unexpected webhook response: %+v\", got)\n \t}\n \tif env.emailLookups[\"alice@example.com\"] != 1 || env.authorLookups[\"alice\"] != 1 {\n \t\tt.Fatalf(\"expected 1 email \u0026 1 author lookup, got email=%d author=%d\",\n \t\t\tenv.emailLookups[\"alice@example.com\"], env.authorLookups[\"alice\"])\n \t}\n }\n \n func TestIntegration_BatchCheckSharesSingleAuthorLookup(t *testing.T) {\n \tenv := newIntegrationEnv(t)\n \tenv.writeFreezeWindow(domain.FreezeWindow{\n \t\tStart:  env.now.Add(-time.Hour),\n \t\tEnd:    env.now.Add(2 * time.Hour),\n \t\tReason: \"holiday freeze\",\n \t})\n \tenv.seedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})\n \tenv.seedArtifact(domain.ArtifactRecord{\n \t\tID: \"api@v1\", Digest: \"sha256:api\", CommitSHA: \"abc\", KeyID: \"releng-2026\",\n \t\tSignature: env.sign(\"releng-2026\", \"sha256:api\"), CreatedAt: env.now.Add(-time.Hour),\n \t})\n \tenv.seedVuln(\"sha256:api\", domain.VulnReport{ArtifactID: \"api@v1\", High: 1})\n \tenv.seedArtifact(domain.ArtifactRecord{\n \t\tID: \"canary@v1\", Digest: \"sha256:canary\", CommitSHA: \"def\", CreatedAt: env.now.Add(-time.Hour),\n \t})\n \tenv.seedVuln(\"sha256:canary\", domain.VulnReport{ArtifactID: \"canary@v1\"})\n \n \trec := env.post(\"/v1/deployments/batch-check\",\n \t\t`{\"author\":\"alice\",\"deployments\":[{\"env\":\"staging\",\"artifacts\":[\"api@v1\",\"canary@v1\"]},{\"env\":\"prod\",\"artifacts\":[\"api@v1\",\"canary@v1\"]}]}`,\n \t\tmap[string]string{auth.HeaderCallerSubject: \"release-dashboard\", auth.HeaderCallerTeam: \"platform\"},\n \t)\n \tif rec.Code != http.StatusOK {\n \t\tt.Fatalf(\"batch-check status = %d, body = %s\", rec.Code, rec.Body.String())\n \t}\n \tvar got wire.BatchCheckResponse\n \tif err := json.Unmarshal(rec.Body.Bytes(), \u0026got); err != nil {\n \t\tt.Fatalf(\"unmarshal: %v\", err)\n \t}\n \tif got.Result.Allowed || len(got.Result.Deployments) != 2 || !got.Result.Deployments[0].Allowed || got.Result.Deployments[1].Allowed {\n \t\tt.Fatalf(\"unexpected batch-check result: %+v\", got.Result)\n \t}\n \tif env.authorLookups[\"alice\"] != 1 {\n \t\tt.Fatalf(\"expected 1 author lookup across 2 deployments x 2 artifacts, got %d\", env.authorLookups[\"alice\"])\n \t}\n \tif env.artifactLookups[\"api@v1\"] != 1 || env.artifactLookups[\"canary@v1\"] != 1 {\n \t\tt.Fatalf(\"expected 1 artifact lookup per unique ID across staging+prod, got api=%d canary=%d\",\n \t\t\tenv.artifactLookups[\"api@v1\"], env.artifactLookups[\"canary@v1\"])\n \t}\n \tif env.vulnLookups[\"sha256:api\"] != 1 || env.vulnLookups[\"sha256:canary\"] != 1 {\n \t\tt.Fatalf(\"expected 1 vuln lookup per unique digest across staging+prod, got api=%d canary=%d\",\n \t\t\tenv.vulnLookups[\"sha256:api\"], env.vulnLookups[\"sha256:canary\"])\n \t}\n }\n \n func TestIntegration_PostWritePromotionAuditReusesPreWriteLookups(t *testing.T) {\n \tenv := newIntegrationEnv(t)\n \tenv.seedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})\n \tenv.writeFreezeWindow(domain.FreezeWindow{\n \t\tStart:  env.now.Add(-time.Hour),\n \t\tEnd:    env.now.Add(2 * time.Hour),\n \t\tReason: \"holiday freeze\",\n \t})\n \tfor _, id := range []domain.ArtifactID{\"api@v1\", \"worker@v1\"} {\n \t\td := \"sha256:\" + string(id)\n \t\tenv.seedArtifact(domain.ArtifactRecord{\n \t\t\tID: id, Digest: d, CommitSHA: domain.CommitSHA(\"sha-\" + string(id)), BuiltBy: \"alice\",\n \t\t\tKeyID: \"releng-2026\", Signature: env.sign(\"releng-2026\", d), CreatedAt: env.now.Add(-time.Hour),\n \t\t})\n \t\tenv.seedVuln(d, domain.VulnReport{ArtifactID: id})\n \t}\n \n \toncallHeaders := map[string]string{auth.HeaderCallerSubject: \"sre-alice\", auth.HeaderCallerTeam: \"oncall\"}\n \n \t// First prod promotion during active freeze (oncall maintainer override).\n \trec1 := env.post(\"/v1/releases/REL-EMG-1/promote\",\n \t\t`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\"]}},\"destination\":{\"env\":\"prod\"}}`, oncallHeaders)\n \tif rec1.Code != http.StatusOK {\n \t\tt.Fatalf(\"status = %d, body = %s\", rec1.Code, rec1.Body.String())\n \t}\n \tvar got1 wire.PromoteResponse\n \tif err := json.Unmarshal(rec1.Body.Bytes(), \u0026got1); err != nil {\n \t\tt.Fatalf(\"unmarshal 1: %v\", err)\n \t}\n \tif got1.Audit == nil || !got1.Audit.EmergencyOverride || got1.Audit.EnvPromotionCount != 1 || len(got1.Audit.Artifacts) != 1 || got1.Audit.Artifacts[0].CommitSHA != \"sha-api@v1\" {\n \t\tt.Fatalf(\"unexpected emergency audit: %+v\", got1.Audit)\n \t}\n \tif env.authorLookups[\"alice\"] != 1 || env.artifactLookups[\"api@v1\"] != 1 {\n \t\tt.Fatalf(\"expected 1 author \u0026 1 artifact lookup, got author=%d artifact=%d\", env.authorLookups[\"alice\"], env.artifactLookups[\"api@v1\"])\n \t}\n \n \t// Second prod promotion after freeze clears increments EnvPromotionCount to 2.\n \tenv.writeFreezeWindow(domain.FreezeWindow{})\n \trec2 := env.post(\"/v1/releases/REL-2/promote\",\n \t\t`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"worker@v1\"]}},\"destination\":{\"env\":\"prod\"}}`, oncallHeaders)\n \tif rec2.Code != http.StatusOK {\n \t\tt.Fatalf(\"status = %d, body = %s\", rec2.Code, rec2.Body.String())\n \t}\n \tvar got2 wire.PromoteResponse\n \tif err := json.Unmarshal(rec2.Body.Bytes(), \u0026got2); err != nil {\n \t\tt.Fatalf(\"unmarshal 2: %v\", err)\n \t}\n \tif got2.Audit == nil || got2.Audit.EmergencyOverride || got2.Audit.EnvPromotionCount != 2 {\n \t\tt.Fatalf(\"unexpected second audit: %+v\", got2.Audit)\n \t}\n }\n"
+          },
+          {
+            "path": "demo/conventional/service_test.go",
+            "name": "service_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 302
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "stepLabel": "Step 7",
+      "id": "step-7",
+      "shortTitle": "Step 7: Builder Risk Policy",
+      "title": "Step 7 — Add artifact-builder-risk policy across all 4 endpoints",
+      "requirement": "Enforce an artifact-builder-risk policy on all 4 endpoints (DryRun, Promote, Git-Tag Webhook, BatchCheck): block prod deployments when an artifact's BuiltBy author has risk score \u003e= 50, propagate 404 if BuiltBy is unknown in Directory, skip lookups on non-prod or empty BuiltBy, and coalesce builder lookups with initiator \u0026 sibling-artifact lookups to at most 1 Directory.LookupAuthor RPC per distinct handle.",
+      "honestTakeaway": "Now that both architectures are modular, the next feature flips even the diff-size story: godi writes LESS prod code (+119/-11 vs. +193/-41) and LESS than half the test diff (+334/-51 vs. +698/-30). To coalesce initiator + builder lookups across its newly split modules, the clean-room conventional Go agent invents a custom AuthorScope singleflight cache, clones ArtifactLoader via .withAuthors(), adds a runtime l.authors.(*AuthorResolver) type assertion, edits 5/10 prod files (including all 4 RPCs), and eagerly resolves builders even on non-prod paths. In godi, entering keyed AuthorEntityScope (+1 line in http.go) and registering builder_risk_policy.go (+1 line in module.go) touches 0 RPC handlers, 0 orchestrators, and 0 existing policies—lazily skipping non-prod lookups and testing real fx wiring with 0 collaborators.",
+      "winnerBadge": "godi: keyed pool, 0 RPC edits",
+      "winnerSide": "godi",
+      "highlightsGodi": [
+        "Keyed AuthorEntityScope (+1 line scope.EnterKeyed in http.go) automatically coalesces initiator + sibling-artifact BuiltBy lookups into 1 Directory RPC with 0 hand-rolled caches or mutexes.",
+        "builder_risk_policy.go plugs into DefaultArtifactPolicies() (+1 line in module.go) and lazily skips AuthorRisk in non-prod or when BuiltBy is empty; 0 lines changed in any RPC handler, gateDecision, artifactAssessment, or existing policy.",
+        "builder_risk_policy_test.go tests real fx wiring + threshold boundaries + error propagation with 0 collaborators (fakesource.Producing + ProducingEntries[AuthorEntityScope])."
+      ],
+      "highlightsConv": [
+        "Verbatim clean-room LLM output: hand-rolls an AuthorScope singleflight cache in author.go, adds ArtifactLoader.withAuthors() cloning + a runtime l.authors.(*AuthorResolver) type assertion in artifact_loader.go.",
+        "Edits 5/10 prod files (service.go across all 4 RPCs, artifact_loader.go, author.go, evaluator.go, policies.go) and 6 test files.",
+        "Eagerly resolves BuiltBy inside ArtifactLoader.Load even when targeting dev/staging, and tests cross-endpoint wiring in service_unit_test.go via 6 in-memory mock/stub structs (even leaving a context.Background() quirk verbatim)."
+      ],
+      "collabTestGodi": "0 collaborators (pure fx unit test)",
+      "collabTestConv": "6 mock/stub structs (full Service)",
+      "godi": {
+        "commitSHA": "b1ccd66",
+        "commitMessage": "Step 7 (godi): Add keyed AuthorEntityScope and artifact-builder-risk plugin",
+        "metrics": {
+          "existingProdModified": 5,
+          "existingTestsModified": 3,
+          "existingUnitTestsModified": 2,
+          "existingIntegrationTestsModified": 1,
+          "newProdFiles": 1,
+          "newTestFiles": 2,
+          "newUnitTestFiles": 1,
+          "totalProdFiles": 35,
+          "totalTestFiles": 37,
+          "totalUnitTestFiles": 34,
+          "prodLinesAdded": 119,
+          "prodLinesRemoved": 11,
+          "testLinesAdded": 334,
+          "testLinesRemoved": 51,
+          "totalProdLines": 2359,
+          "totalTestLines": 5945,
+          "coverage": "100.0%"
+        },
+        "files": [
+          {
+            "path": "demo/gatekeeper/author_profile.go",
+            "name": "author_profile.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "modified",
+            "added": 5,
+            "removed": 10,
+            "lines": 31,
+            "diff": "diff --git a/demo/gatekeeper/author_profile.go b/demo/gatekeeper/author_profile.go\nindex ba3bf28..326a1d0 100644\n--- a/demo/gatekeeper/author_profile.go\n+++ b/demo/gatekeeper/author_profile.go\n@@ -1,36 +1,31 @@\n package gatekeeper\n \n import (\n \t\"context\"\n \t\"fmt\"\n \n \t\"go.uber.org/fx\"\n \n \t\"github.com/dustinheestand/godi/demo/collab/directory\"\n \t\"github.com/dustinheestand/godi/demo/domain\"\n+\t\"github.com/dustinheestand/godi/fxscope\"\n \t\"github.com/dustinheestand/godi/scope\"\n-\t\"github.com/dustinheestand/godi/source\"\n )\n \n func provideAuthorProfile() fx.Option {\n-\treturn fx.Provide(scope.Scoped(authorProfileModule.produce, scope.WithName(\"authorProfile\")))\n+\treturn fxscope.Provide(authorProfileModule.produce, scope.WithName(\"authorProfile\"))\n }\n \n type authorProfileModule struct {\n \tfx.In\n \n-\tAuthor    source.Source[AuthorScope, domain.AuthorHandle]\n \tDirectory *directory.Client\n }\n \n-func (m authorProfileModule) produce(ctx context.Context, s AuthorScope) (domain.AuthorProfile, error) {\n-\thandle, err := m.Author(ctx, s)\n+func (m authorProfileModule) produce(ctx context.Context, s AuthorEntityScope) (domain.AuthorProfile, error) {\n+\tprofile, err := m.Directory.LookupAuthor(ctx, s.Handle)\n \tif err != nil {\n-\t\treturn domain.AuthorProfile{}, fmt.Errorf(\"producing authorProfile: %w\", err)\n-\t}\n-\tprofile, err := m.Directory.LookupAuthor(ctx, handle)\n-\tif err != nil {\n-\t\treturn domain.AuthorProfile{}, fmt.Errorf(\"producing authorProfile for %q: %w\", handle, err)\n+\t\treturn domain.AuthorProfile{}, fmt.Errorf(\"producing authorProfile for %q: %w\", s.Handle, err)\n \t}\n \treturn profile, nil\n }\n"
+          },
+          {
+            "path": "demo/gatekeeper/author_risk.go",
+            "name": "author_risk.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "modified",
+            "added": 26,
+            "removed": 1,
+            "lines": 52,
+            "diff": "diff --git a/demo/gatekeeper/author_risk.go b/demo/gatekeeper/author_risk.go\nindex babeaba..7190aa0 100644\n--- a/demo/gatekeeper/author_risk.go\n+++ b/demo/gatekeeper/author_risk.go\n@@ -1,27 +1,52 @@\n package gatekeeper\n \n import (\n+\t\"context\"\n+\t\"fmt\"\n+\n \t\"go.uber.org/fx\"\n \n \t\"github.com/dustinheestand/godi/demo/domain\"\n \t\"github.com/dustinheestand/godi/fxscope\"\n \t\"github.com/dustinheestand/godi/scope\"\n+\t\"github.com/dustinheestand/godi/source\"\n )\n \n func provideAuthorRiskScore() fx.Option {\n-\treturn fxscope.MapPure[AuthorScope](computeAuthorRiskScore, scope.WithName(\"authorRiskScore\"))\n+\treturn fx.Options(\n+\t\tfxscope.MapPure[AuthorEntityScope](computeAuthorRiskScore, scope.WithName(\"authorRiskScore\")),\n+\t\tfxscope.Provide(initiatorRiskScoreModule.produce, scope.WithName(\"initiatorRiskScore\")),\n+\t)\n }\n \n func computeAuthorRiskScore(p domain.AuthorProfile) domain.AuthorRiskScore {\n \tscore := p.RecentIncidents * 45\n \tif !p.SecurityTrained {\n \t\tscore += 30\n \t}\n \tswitch {\n \tcase p.TenureDays \u003c 90:\n \t\tscore += 20\n \tcase p.TenureDays \u003c 365:\n \t\tscore += 10\n \t}\n \treturn domain.AuthorRiskScore(min(score, 100))\n }\n+\n+// initiatorRiskScoreModule bridges request-level AuthorScope into the\n+// request-keyed AuthorEntityScope pool so initiator and artifact-builder\n+// lookups for the same handle coalesce onto one Directory RPC.\n+type initiatorRiskScoreModule struct {\n+\tfx.In\n+\n+\tAuthor     source.Source[AuthorScope, domain.AuthorHandle]\n+\tEntityRisk source.Source[AuthorEntityScope, domain.AuthorRiskScore]\n+}\n+\n+func (m initiatorRiskScoreModule) produce(ctx context.Context, s AuthorScope) (domain.AuthorRiskScore, error) {\n+\thandle, err := m.Author(ctx, s)\n+\tif err != nil {\n+\t\treturn 0, fmt.Errorf(\"producing initiatorRiskScore: %w\", err)\n+\t}\n+\treturn m.EntityRisk(ctx, AuthorEntityScope{Handle: handle})\n+}\n"
+          },
+          {
+            "path": "demo/gatekeeper/http.go",
+            "name": "http.go",
+            "category": "wiring",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "modified",
+            "added": 1,
+            "removed": 0,
+            "lines": 84,
+            "diff": "diff --git a/demo/gatekeeper/http.go b/demo/gatekeeper/http.go\nindex 9659136..613156d 100644\n--- a/demo/gatekeeper/http.go\n+++ b/demo/gatekeeper/http.go\n@@ -1,83 +1,84 @@\n package gatekeeper\n \n import (\n \t\"context\"\n \t\"errors\"\n \t\"net/http\"\n \n \t\"go.uber.org/fx\"\n \n \t\"github.com/dustinheestand/godi/demo/collab/auth\"\n \t\"github.com/dustinheestand/godi/demo/collab/ledger\"\n \t\"github.com/dustinheestand/godi/demo/domain\"\n \t\"github.com/dustinheestand/godi/demo/wire\"\n \t\"github.com/dustinheestand/godi/scope\"\n )\n \n // HTTPConfig configures the HTTP transport layer.\n type HTTPConfig struct {\n \tMaxBodyBytes int64\n }\n \n type httpHandlerIn struct {\n \tfx.In\n \n \tDryRun        dryRunFunc\n \tPromote       promoteFunc\n \tCommitPromote commitPromoteFunc\n \tBatchCheck    batchCheckFunc\n \tConfig        HTTPConfig\n }\n \n func provideHTTPHandler() fx.Option {\n \treturn fx.Provide(newHTTPHandler)\n }\n \n func newHTTPHandler(in httpHandlerIn) http.Handler {\n \tmaxBody := in.Config.MaxBodyBytes\n \n \tmux := http.NewServeMux()\n \tmux.HandleFunc(\"POST /v1/dry-run\", jsonRoute(maxBody, in.DryRun))\n \tmux.HandleFunc(\"POST /v1/releases/{ticket_id}/promote\", jsonRoute(maxBody, in.Promote, PathParamTicketID))\n \tmux.HandleFunc(\"POST /webhooks/git-tag\", jsonRoute(maxBody, in.CommitPromote))\n \tmux.HandleFunc(\"POST /v1/deployments/batch-check\", jsonRoute(maxBody, in.BatchCheck))\n \treturn auth.HTTPMiddleware(mux)\n }\n \n func jsonRoute[Resp any](\n \tmaxBody int64,\n \tfn func(context.Context, wire.InboundRequest) (Resp, error),\n \tpathKeys ...string,\n ) http.HandlerFunc {\n \treturn func(w http.ResponseWriter, r *http.Request) {\n \t\treq, err := wire.ReadInboundRequest(r, maxBody, pathKeys...)\n \t\tif err != nil {\n \t\t\twriteHTTPError(w, err)\n \t\t\treturn\n \t\t}\n \t\tctx := scope.EnterKeyed[ArtifactEntityScope](r.Context())\n+\t\tctx = scope.EnterKeyed[AuthorEntityScope](ctx)\n \t\tresp, err := fn(ctx, req)\n \t\tif err != nil {\n \t\t\twriteHTTPError(w, err)\n \t\t\treturn\n \t\t}\n \t\twire.WriteJSON(w, http.StatusOK, resp)\n \t}\n }\n \n func writeHTTPError(w http.ResponseWriter, err error) {\n \tstatus := http.StatusInternalServerError\n \tswitch {\n \tcase errors.Is(err, wire.ErrBodyTooLarge):\n \t\tstatus = http.StatusRequestEntityTooLarge\n \tcase errors.Is(err, domain.ErrInvalidRequest):\n \t\tstatus = http.StatusBadRequest\n \tcase errors.Is(err, auth.ErrUnauthenticated):\n \t\tstatus = http.StatusUnauthorized\n \tcase errors.Is(err, domain.ErrNotFound):\n \t\tstatus = http.StatusNotFound\n \tcase errors.Is(err, ledger.ErrAlreadyPromoted):\n \t\tstatus = http.StatusConflict\n \t}\n \twire.WriteJSON(w, status, wire.ErrorResponse{Error: err.Error()})\n }\n"
+          },
+          {
+            "path": "demo/gatekeeper/module.go",
+            "name": "module.go",
+            "category": "wiring",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "modified",
+            "added": 1,
+            "removed": 0,
+            "lines": 121,
+            "diff": "diff --git a/demo/gatekeeper/module.go b/demo/gatekeeper/module.go\nindex c49b5b0..09d961e 100644\n--- a/demo/gatekeeper/module.go\n+++ b/demo/gatekeeper/module.go\n@@ -1,120 +1,121 @@\n package gatekeeper\n \n import (\n \t\"context\"\n \t\"regexp\"\n \n \t\"go.uber.org/fx\"\n \n \t\"github.com/dustinheestand/godi/demo/domain\"\n \t\"github.com/dustinheestand/godi/scope\"\n )\n \n const (\n \tgatePoliciesGroupTag     = `group:\"gate_policies\"`\n \tartifactPoliciesGroupTag = `group:\"artifact_policies\"`\n )\n \n // ProvideGatePolicy registers a request-level policy plugin module's produce\n // method into the gate policies MultiBinder group (evaluated once per request\n // at GateScope).\n func ProvideGatePolicy[M any](\n \tfn func(M, context.Context, GateScope) (domain.PolicyVerdict, error),\n \topts ...scope.Option,\n ) fx.Option {\n \treturn fx.Provide(\n \t\tfx.Annotate(\n \t\t\tscope.Scoped(fn, opts...),\n \t\t\tfx.ResultTags(gatePoliciesGroupTag),\n \t\t),\n \t)\n }\n \n // ProvideArtifactPolicy registers a per-artifact policy plugin module's produce\n // method into the artifact policies MultiBinder group (fanned out per artifact\n // at ArtifactScope).\n func ProvideArtifactPolicy[M any](\n \tfn func(M, context.Context, ArtifactScope) (domain.PolicyVerdict, error),\n \topts ...scope.Option,\n ) fx.Option {\n \treturn fx.Provide(\n \t\tfx.Annotate(\n \t\t\tscope.Scoped(fn, opts...),\n \t\t\tfx.ResultTags(artifactPoliciesGroupTag),\n \t\t),\n \t)\n }\n \n // DefaultGatePolicies registers the built-in request-level gate policies.\n func DefaultGatePolicies() fx.Option {\n \treturn fx.Options(\n \t\tprovideFreezeWindowPolicy(),\n \t\tprovideAuthorRiskPolicy(),\n \t\tprovideAuthorTrustPolicy(),\n \t)\n }\n \n // DefaultArtifactPolicies registers the built-in per-artifact policies—including\n // two distinct instances of ProvideRegexPolicy.\n func DefaultArtifactPolicies() fx.Option {\n \treturn fx.Options(\n \t\tprovideSignaturePolicy(),\n \t\tprovideVulnPolicy(),\n \t\tprovideFreshnessPolicy(),\n+\t\tprovideBuilderRiskPolicy(),\n \t\tProvideRegexPolicy(RegexPolicyConfig{\n \t\t\tPolicyName: \"no-wip-commits\",\n \t\t\tField:      func(a domain.ArtifactRecord) string { return string(a.CommitSHA) },\n \t\t\tDisallow:   regexp.MustCompile(`^wip-`),\n \t\t\tReason:     \"artifacts built from WIP commits cannot be promoted\",\n \t\t}),\n \t\tProvideRegexPolicy(RegexPolicyConfig{\n \t\t\tPolicyName: \"no-dev-artifacts\",\n \t\t\tField:      func(a domain.ArtifactRecord) string { return string(a.ID) },\n \t\t\tDisallow:   regexp.MustCompile(`-dev$`),\n \t\t\tReason:     \"dev-tagged artifacts cannot be promoted\",\n \t\t}),\n \t)\n }\n \n // DefaultPolicyPlugins registers both request-level gate policies and\n // per-artifact policies.\n func DefaultPolicyPlugins() fx.Option {\n \treturn fx.Options(\n \t\tDefaultGatePolicies(),\n \t\tDefaultArtifactPolicies(),\n \t)\n }\n \n // ServiceModule wires the entire data graph ONCE, plus all three HTTP+JSON\n // RPC boundaries, handlers, and the net/http router.\n func ServiceModule() fx.Option {\n \treturn fx.Options(\n \t\tboundaryInputsModule(),\n \t\tdryRunWireModule(),\n \t\tpromoteWireModule(),\n \t\tcommitPromoteWireModule(),\n \t\tbatchCheckWireModule(),\n \t\tprovideAuthorProfile(),\n \t\tprovideAuthorRiskScore(),\n \t\tprovideAuthorTrust(),\n \t\tprovideArtifactRecord(),\n \t\tprovideSignatureCheck(),\n \t\tprovideVulnReport(),\n \t\tprovideArtifactAssessment(),\n \t\tprovideArtifactAssessments(),\n \t\tprovideGateDecision(),\n \t\tprovideDeploymentCheck(),\n \t\tprovideBatchCheck(),\n \t\tprovideCommitAuthor(),\n \t\tprovidePromoteEnv(),\n \t\tprovideFreezeWindow(),\n \t\tprovidePromotionWriter(),\n \t\tprovidePromotionAudit(),\n \t\tprovideDryRunHandler(),\n \t\tprovidePromoteHandler(),\n \t\tprovideCommitPromoteHandler(),\n \t\tprovideBatchCheckHandler(),\n \t\tprovideHTTPHandler(),\n \t\tDefaultPolicyPlugins(),\n \t)\n }\n"
+          },
+          {
+            "path": "demo/gatekeeper/scopes.go",
+            "name": "scopes.go",
+            "category": "wiring",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "modified",
+            "added": 11,
+            "removed": 0,
+            "lines": 215,
+            "diff": "diff --git a/demo/gatekeeper/scopes.go b/demo/gatekeeper/scopes.go\nindex 503cb3f..1c484f8 100644\n--- a/demo/gatekeeper/scopes.go\n+++ b/demo/gatekeeper/scopes.go\n@@ -1,204 +1,215 @@\n // Package gatekeeper implements the Release Gatekeeper service as a scoped,\n // one-way data graph using polymorphic scope interfaces (AuthorScope, GateScope)\n // and a nested concrete ArtifactScope.\n //\n // Inbound HTTP/JSON requests are treated as untrusted I/O just like outbound\n // collaborator calls: concrete RPC scopes wrap raw wire.InboundRequest\n // snapshots directly, and memoized boundary Source modules decode, validate,\n // or asynchronously resolve typed domain values on demand.\n package gatekeeper\n \n import (\n \t\"context\"\n \t\"fmt\"\n \t\"strings\"\n \n \t\"go.uber.org/fx\"\n \n \t\"github.com/dustinheestand/godi/demo/domain\"\n \t\"github.com/dustinheestand/godi/demo/wire\"\n \t\"github.com/dustinheestand/godi/fxscope\"\n \t\"github.com/dustinheestand/godi/source\"\n )\n \n // AuthorScopeMarker is the named empty struct parameter for\n // AuthorScope.IsAuthorScope, preventing accidental cross-package satisfaction.\n type AuthorScopeMarker struct{}\n \n // AuthorScope is a polymorphic marker interface for any concrete RPC scope that\n // can produce a validated domain.AuthorHandle via fxscope.Case[AuthorScope].\n //\n // Because AuthorScope exposes no data getter methods, the Go compiler prevents\n // downstream modules from bypassing injected source.Source[AuthorScope, ...]\n // dependencies.\n type AuthorScope interface {\n \tsource.Scope\n \tIsAuthorScope(AuthorScopeMarker)\n }\n \n // EnvScopeMarker is the named empty struct parameter for EnvScope.IsEnvScope,\n // preventing accidental cross-package satisfaction.\n type EnvScopeMarker struct{}\n \n // EnvScope is a polymorphic marker interface for any concrete scope that can\n // produce a validated domain.Environment via fxscope.Case[EnvScope].\n type EnvScope interface {\n \tsource.Scope\n \tIsEnvScope(EnvScopeMarker)\n }\n \n // GateScopeMarker is the named empty struct parameter for\n // GateScope.IsGateScope, preventing accidental cross-package satisfaction.\n type GateScopeMarker struct{}\n \n // GateScope composes AuthorScope and EnvScope as a polymorphic marker interface\n // for any concrete RPC scope that also produces validated []domain.ArtifactID\n // values via fxscope.Case[GateScope].\n type GateScope interface {\n \tAuthorScope\n \tEnvScope\n \tIsGateScope(GateScopeMarker)\n }\n \n // RequestedEnv distinguishes the optional validated destination.env field on\n // PromoteScope from the final domain.Environment resolved by promoteEnvModule.\n type RequestedEnv domain.Environment\n \n // DeploymentTarget is a validated (Env, Artifacts) entry inside a batch check.\n type DeploymentTarget struct {\n \tEnv       domain.Environment\n \tArtifacts []domain.ArtifactID\n }\n \n // DryRunScope wraps the raw inbound HTTP request for POST /v1/dry-run.\n type DryRunScope struct {\n \tReq wire.InboundRequest\n }\n \n func (DryRunScope) ThisIsAScope(source.ScopeMarker) {}\n func (DryRunScope) IsAuthorScope(AuthorScopeMarker) {}\n func (DryRunScope) IsEnvScope(EnvScopeMarker)       {}\n func (DryRunScope) IsGateScope(GateScopeMarker)     {}\n \n // PromoteScope wraps the raw inbound HTTP request for\n // POST /v1/releases/{ticket_id}/promote.\n type PromoteScope struct {\n \tReq wire.InboundRequest\n }\n \n func (PromoteScope) ThisIsAScope(source.ScopeMarker) {}\n func (PromoteScope) IsAuthorScope(AuthorScopeMarker) {}\n func (PromoteScope) IsEnvScope(EnvScopeMarker)       {}\n func (PromoteScope) IsGateScope(GateScopeMarker)     {}\n \n // CommitPromoteScope wraps the raw inbound HTTP request for\n // POST /webhooks/git-tag.\n type CommitPromoteScope struct {\n \tReq wire.InboundRequest\n }\n \n func (CommitPromoteScope) ThisIsAScope(source.ScopeMarker) {}\n func (CommitPromoteScope) IsAuthorScope(AuthorScopeMarker) {}\n func (CommitPromoteScope) IsEnvScope(EnvScopeMarker)       {}\n func (CommitPromoteScope) IsGateScope(GateScopeMarker)     {}\n \n // BatchCheckScope wraps the raw inbound HTTP request for\n // POST /v1/deployments/batch-check. It implements AuthorScope at the request\n // lifetime so AuthorProfile/AuthorRiskScore/AuthorTrust compute once across all\n // deployments and artifacts in the batch.\n type BatchCheckScope struct {\n \tReq wire.InboundRequest\n }\n \n func (BatchCheckScope) ThisIsAScope(source.ScopeMarker) {}\n func (BatchCheckScope) IsAuthorScope(AuthorScopeMarker) {}\n \n // DeploymentScope is a per-deployment sub-scope nested under BatchCheckScope.\n // Keeping Author on Parent (request lifetime) and Env on DeploymentScope\n // (per-deployment lifetime) preserves singleflight caching at each lifetime.\n type DeploymentScope struct {\n \tParent    AuthorScope\n \tEnv       domain.Environment\n \tArtifacts []domain.ArtifactID\n }\n \n func (DeploymentScope) ThisIsAScope(source.ScopeMarker) {}\n func (DeploymentScope) IsEnvScope(EnvScopeMarker)       {}\n \n // ArtifactEntityScope is a pure comparable entity scope keyed by ArtifactID.\n // Entering it once per HTTP request via scope.EnterKeyed[ArtifactEntityScope](ctx)\n // lets artifactRecord, signatureCheck, and vulnReport deduplicate by ID across\n // multiple deployments while per-deployment policy verdicts remain isolated on\n // ArtifactScope.\n type ArtifactEntityScope struct {\n \tID domain.ArtifactID\n }\n \n func (ArtifactEntityScope) ThisIsAScope(source.ScopeMarker) {}\n \n+// AuthorEntityScope is a pure comparable entity scope keyed by AuthorHandle.\n+// Entering it once per HTTP request via scope.EnterKeyed[AuthorEntityScope](ctx)\n+// lets authorProfile and authorRiskScore deduplicate by handle across roles\n+// (both the request initiator and ArtifactRecord.BuiltBy across all artifacts\n+// and deployments).\n+type AuthorEntityScope struct {\n+\tHandle domain.AuthorHandle\n+}\n+\n+func (AuthorEntityScope) ThisIsAScope(source.ScopeMarker) {}\n+\n // ArtifactScope is a concrete per-artifact evaluation sub-scope holding\n // separate Author, Env, and Entity handles. For release-gate RPCs Author and\n // Env both reference GateScope (request lifetime); for batch checks Author\n // references BatchCheckScope (request lifetime) while Env references\n // DeploymentScope (per-deployment lifetime), and Entity references the\n // request-keyed ArtifactEntityScope pool.\n type ArtifactScope struct {\n \tAuthor AuthorScope\n \tEnv    EnvScope\n \tEntity ArtifactEntityScope\n }\n \n func (ArtifactScope) ThisIsAScope(source.ScopeMarker) {}\n \n // PromotedScope is a post-write scope that can only be constructed after\n // RecordPromotionFunc succeeds and returns a domain.PromotionReceipt.\n //\n // Holding Pre (GateScope) lets post-write Sources reuse immutable pre-write\n // caches (AuthorRiskScore, FreezeWindow, and ArtifactRecord via the\n // request-keyed ArtifactEntityScope pool) with zero redundant I/O, while\n // Receipt supplies committed write metadata and PromotedScope's own fresh\n // cache isolates post-write reads (such as post-commit Ledger counts).\n type PromotedScope struct {\n \tPre     GateScope\n \tReceipt domain.PromotionReceipt\n }\n \n func (PromotedScope) ThisIsAScope(source.ScopeMarker) {}\n \n func boundaryInputsModule() fx.Option {\n \treturn fx.Options(\n \t\tfxscope.Dispatch[AuthorScope, domain.AuthorHandle](),\n \t\tfxscope.Dispatch[EnvScope, domain.Environment](),\n \t\tfxscope.Dispatch[GateScope, []domain.ArtifactID](),\n \t\tfx.Provide(\n \t\t\tfunc() source.Source[ArtifactEntityScope, domain.ArtifactID] {\n \t\t\t\treturn func(_ context.Context, s ArtifactEntityScope) (domain.ArtifactID, error) {\n \t\t\t\t\treturn s.ID, nil\n \t\t\t\t}\n \t\t\t},\n \t\t),\n \t)\n }\n \n func requireField(field, raw string) (string, error) {\n \ttrimmed := strings.TrimSpace(raw)\n \tif trimmed == \"\" {\n \t\treturn \"\", fmt.Errorf(\"%w: missing required field %s\", domain.ErrInvalidRequest, field)\n \t}\n \treturn trimmed, nil\n }\n \n func parseArtifacts(field string, raw []string) ([]domain.ArtifactID, error) {\n \tif len(raw) == 0 {\n \t\treturn nil, fmt.Errorf(\"%w: %s must contain at least one artifact\", domain.ErrInvalidRequest, field)\n \t}\n \tout := make([]domain.ArtifactID, len(raw))\n \tfor i, item := range raw {\n \t\ttrimmed := strings.TrimSpace(item)\n \t\tif trimmed == \"\" {\n \t\t\treturn nil, fmt.Errorf(\"%w: %s[%d] must be non-empty\", domain.ErrInvalidRequest, field, i)\n \t\t}\n \t\tout[i] = domain.ArtifactID(trimmed)\n \t}\n \treturn out, nil\n }\n"
+          },
+          {
+            "path": "demo/gatekeeper/builder_risk_policy.go",
+            "name": "builder_risk_policy.go",
+            "category": "policy",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "added",
+            "added": 75,
+            "removed": 0,
+            "lines": 75,
+            "diff": "diff --git a/demo/gatekeeper/builder_risk_policy.go b/demo/gatekeeper/builder_risk_policy.go\nnew file mode 100644\nindex 0000000..5a78355\n--- /dev/null\n+++ b/demo/gatekeeper/builder_risk_policy.go\n@@ -0,0 +1,75 @@\n+package gatekeeper\n+\n+import (\n+\t\"context\"\n+\t\"fmt\"\n+\n+\t\"go.uber.org/fx\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+\t\"github.com/dustinheestand/godi/scope\"\n+\t\"github.com/dustinheestand/godi/source\"\n+)\n+\n+func provideBuilderRiskPolicy() fx.Option {\n+\treturn ProvideArtifactPolicy(builderRiskPolicyPluginModule.produce, scope.WithName(\"plugin.artifact-builder-risk\"))\n+}\n+\n+// builderRiskPolicyPluginModule is a per-artifact policy (ArtifactScope) that\n+// blocks prod deployments when an artifact's BuiltBy author has risk \u003e= 50.\n+// It lazily resolves AuthorEntityScope only in prod when BuiltBy is non-empty,\n+// coalescing with initiator and sibling-artifact lookups via EnterKeyed.\n+type builderRiskPolicyPluginModule struct {\n+\tfx.In\n+\n+\tArtifact   source.Source[ArtifactEntityScope, domain.ArtifactRecord]\n+\tEnv        source.Source[EnvScope, domain.Environment]\n+\tAuthorRisk source.Source[AuthorEntityScope, domain.AuthorRiskScore]\n+}\n+\n+func (m builderRiskPolicyPluginModule) produce(ctx context.Context, s ArtifactScope) (domain.PolicyVerdict, error) {\n+\tvar (\n+\t\tart domain.ArtifactRecord\n+\t\tenv domain.Environment\n+\t)\n+\tg := source.NewGroup(ctx)\n+\tm.Artifact.Fetch(g, s.Entity, \u0026art)\n+\tm.Env.Fetch(g, s.Env, \u0026env)\n+\tif err := g.Wait(); err != nil {\n+\t\treturn domain.PolicyVerdict{}, fmt.Errorf(\"evaluating artifact-builder-risk policy: %w\", err)\n+\t}\n+\tif env != domain.EnvProd {\n+\t\treturn domain.PolicyVerdict{\n+\t\t\tPolicy: \"artifact-builder-risk\",\n+\t\t\tPassed: true,\n+\t\t\tReason: \"artifact builder risk threshold enforced in prod only\",\n+\t\t}, nil\n+\t}\n+\tif art.BuiltBy == \"\" {\n+\t\treturn domain.PolicyVerdict{\n+\t\t\tPolicy: \"artifact-builder-risk\",\n+\t\t\tPassed: true,\n+\t\t\tReason: \"no artifact builder recorded\",\n+\t\t}, nil\n+\t}\n+\trisk, err := m.AuthorRisk(ctx, AuthorEntityScope{Handle: art.BuiltBy})\n+\tif err != nil {\n+\t\treturn domain.PolicyVerdict{}, fmt.Errorf(\"evaluating artifact-builder-risk policy: %w\", err)\n+\t}\n+\treturn evaluateBuilderRiskPolicy(art.BuiltBy, risk), nil\n+}\n+\n+func evaluateBuilderRiskPolicy(builder domain.AuthorHandle, risk domain.AuthorRiskScore) domain.PolicyVerdict {\n+\tif risk \u003e= maxProdAuthorRiskScore {\n+\t\treturn domain.PolicyVerdict{\n+\t\t\tPolicy: \"artifact-builder-risk\",\n+\t\t\tPassed: false,\n+\t\t\tReason: fmt.Sprintf(\"artifact builder %q risk score %d meets or exceeds prod limit %d\", builder, risk, maxProdAuthorRiskScore),\n+\t\t}\n+\t}\n+\treturn domain.PolicyVerdict{\n+\t\tPolicy: \"artifact-builder-risk\",\n+\t\tPassed: true,\n+\t\tReason: \"artifact builder risk score within prod limit\",\n+\t}\n+}\n"
+          },
+          {
+            "path": "demo/gatekeeper/author_profile_test.go",
+            "name": "author_profile_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "modified",
+            "added": 13,
+            "removed": 38,
+            "lines": 70,
+            "diff": "diff --git a/demo/gatekeeper/author_profile_test.go b/demo/gatekeeper/author_profile_test.go\nindex fa11196..233c52c 100644\n--- a/demo/gatekeeper/author_profile_test.go\n+++ b/demo/gatekeeper/author_profile_test.go\n@@ -1,95 +1,70 @@\n package gatekeeper\n \n import (\n \t\"errors\"\n \t\"net/http\"\n \t\"strings\"\n \t\"testing\"\n \n \t\"github.com/google/go-cmp/cmp\"\n \t\"go.uber.org/fx\"\n \n \t\"github.com/dustinheestand/godi/demo/collab/directory\"\n \t\"github.com/dustinheestand/godi/demo/collab/directory/directorytest\"\n \t\"github.com/dustinheestand/godi/demo/domain\"\n-\t\"github.com/dustinheestand/godi/fakesource\"\n \t\"github.com/dustinheestand/godi/scope\"\n \t\"github.com/dustinheestand/godi/source\"\n )\n \n type authorProfileController struct {\n-\tauthor    domain.AuthorHandle\n-\tauthorErr error\n \tdirectory *directorytest.Controller\n }\n \n-func setUpAuthorProfile(t *testing.T, scopeToken AuthorScope) (\n-\tsource.Source[AuthorScope, domain.AuthorProfile],\n+func setUpAuthorProfile(t *testing.T) (\n+\tsource.Source[AuthorEntityScope, domain.AuthorProfile],\n \t*authorProfileController,\n ) {\n \tt.Helper()\n \tdirMod, dirCtrl := directorytest.Module(t)\n \tctrl := \u0026authorProfileController{directory: dirCtrl}\n-\tsut := buildWithFx[source.Source[AuthorScope, domain.AuthorProfile]](t,\n+\tsut := buildWithFx[source.Source[AuthorEntityScope, domain.AuthorProfile]](t,\n \t\tprovideAuthorProfile(),\n \t\tdirMod,\n-\t\tfx.Supply(\u0026http.Client{}, fakesource.Producing(t, scopeToken, \u0026ctrl.author, \u0026ctrl.authorErr)),\n+\t\tfx.Supply(\u0026http.Client{}),\n \t)\n \treturn sut, ctrl\n }\n \n func TestAuthorProfileSource_looksUpSeededProfile(t *testing.T) {\n-\tscopeToken := opaqueAuthorScope{}\n-\tsut, ctrl := setUpAuthorProfile(t, scopeToken)\n+\tsut, ctrl := setUpAuthorProfile(t)\n \twant := domain.AuthorProfile{Handle: \"alice\", TenureDays: 420, SecurityTrained: true, RecentIncidents: 0}\n-\tctrl.author = \"alice\"\n \tctrl.directory.SeedAuthor(want)\n \n-\tctx := scope.Enter(t.Context(), scopeToken)\n-\tgot, err := sut(ctx, scopeToken)\n+\tctx := scope.EnterKeyed[AuthorEntityScope](t.Context())\n+\tgot, err := sut(ctx, AuthorEntityScope{Handle: \"alice\"})\n \tif err != nil {\n \t\tt.Fatalf(\"sut: %v\", err)\n \t}\n \tif diff := cmp.Diff(want, got); diff != \"\" {\n \t\tt.Fatalf(\"AuthorProfile mismatch (-want +got):\\n%s\", diff)\n \t}\n }\n \n func TestAuthorProfileSource_notFoundWhenAuthorAbsent(t *testing.T) {\n-\tscopeToken := opaqueAuthorScope{}\n-\tsut, ctrl := setUpAuthorProfile(t, scopeToken)\n-\tctrl.author = \"ghost\"\n+\tsut, _ := setUpAuthorProfile(t)\n \n-\tctx := scope.Enter(t.Context(), scopeToken)\n-\tif _, err := sut(ctx, scopeToken); !errors.Is(err, directory.ErrNotFound) {\n+\tctx := scope.EnterKeyed[AuthorEntityScope](t.Context())\n+\tif _, err := sut(ctx, AuthorEntityScope{Handle: \"ghost\"}); !errors.Is(err, directory.ErrNotFound) {\n \t\tt.Fatalf(\"got err %v, want directory.ErrNotFound\", err)\n \t}\n }\n \n-func TestAuthorProfileSource_propagatesAuthorSourceErrorWithoutCallingDirectory(t *testing.T) {\n-\tscopeToken := opaqueAuthorScope{}\n-\tsut, ctrl := setUpAuthorProfile(t, scopeToken)\n-\tboom := errors.New(\"author source failed\")\n-\tctrl.author = \"alice\"\n-\tctrl.authorErr = boom\n-\n-\tctx := scope.Enter(t.Context(), scopeToken)\n-\tif _, err := sut(ctx, scopeToken); !errors.Is(err, boom) {\n-\t\tt.Fatalf(\"got err %v, want %v\", err, boom)\n-\t}\n-\tif ctrl.directory.AuthorLookupCount(\"alice\") != 0 {\n-\t\tt.Fatalf(\"expected 0 directory calls on upstream error, got %d\", ctrl.directory.AuthorLookupCount(\"alice\"))\n-\t}\n-}\n-\n func TestAuthorProfileSource_propagatesDirectoryBackendError(t *testing.T) {\n-\tscopeToken := opaqueAuthorScope{}\n-\tsut, ctrl := setUpAuthorProfile(t, scopeToken)\n-\tctrl.author = \"alice\"\n+\tsut, ctrl := setUpAuthorProfile(t)\n \tctrl.directory.FailAuthorLookups(http.StatusServiceUnavailable)\n \n-\tctx := scope.Enter(t.Context(), scopeToken)\n-\tif _, err := sut(ctx, scopeToken); err == nil || !strings.Contains(err.Error(), \"HTTP 503\") {\n+\tctx := scope.EnterKeyed[AuthorEntityScope](t.Context())\n+\tif _, err := sut(ctx, AuthorEntityScope{Handle: \"alice\"}); err == nil || !strings.Contains(err.Error(), \"HTTP 503\") {\n \t\tt.Fatalf(\"got err %v, want HTTP 503 error\", err)\n \t}\n }\n"
+          },
+          {
+            "path": "demo/gatekeeper/author_risk_test.go",
+            "name": "author_risk_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "modified",
+            "added": 58,
+            "removed": 13,
+            "lines": 124,
+            "diff": "diff --git a/demo/gatekeeper/author_risk_test.go b/demo/gatekeeper/author_risk_test.go\nindex af1724c..9123e02 100644\n--- a/demo/gatekeeper/author_risk_test.go\n+++ b/demo/gatekeeper/author_risk_test.go\n@@ -1,79 +1,124 @@\n package gatekeeper\n \n import (\n \t\"errors\"\n \t\"testing\"\n \n \t\"github.com/google/go-cmp/cmp\"\n \t\"go.uber.org/fx\"\n \n \t\"github.com/dustinheestand/godi/demo/domain\"\n \t\"github.com/dustinheestand/godi/fakesource\"\n \t\"github.com/dustinheestand/godi/scope\"\n \t\"github.com/dustinheestand/godi/source\"\n )\n \n type authorRiskController struct {\n \tprofile    domain.AuthorProfile\n \tprofileErr error\n+\tauthor     domain.AuthorHandle\n+\tauthorErr  error\n }\n \n-func setUpAuthorRisk(t *testing.T, scopeToken AuthorScope) (\n+func setUpAuthorRisk(t *testing.T, entityScope AuthorEntityScope, authorToken AuthorScope) (\n+\tsource.Source[AuthorEntityScope, domain.AuthorRiskScore],\n \tsource.Source[AuthorScope, domain.AuthorRiskScore],\n \t*authorRiskController,\n ) {\n \tt.Helper()\n \tctrl := \u0026authorRiskController{}\n-\tsut := buildWithFx[source.Source[AuthorScope, domain.AuthorRiskScore]](t,\n+\ttype out struct {\n+\t\tfx.In\n+\t\tEntity    source.Source[AuthorEntityScope, domain.AuthorRiskScore]\n+\t\tInitiator source.Source[AuthorScope, domain.AuthorRiskScore]\n+\t}\n+\tbuilt := buildWithFx[out](t,\n \t\tprovideAuthorRiskScore(),\n-\t\tfx.Supply(fakesource.Producing(t, scopeToken, \u0026ctrl.profile, \u0026ctrl.profileErr)),\n+\t\tfx.Supply(\n+\t\t\tfakesource.Producing(t, entityScope, \u0026ctrl.profile, \u0026ctrl.profileErr),\n+\t\t\tfakesource.Producing(t, authorToken, \u0026ctrl.author, \u0026ctrl.authorErr),\n+\t\t),\n \t)\n-\treturn sut, ctrl\n+\treturn built.Entity, built.Initiator, ctrl\n }\n \n func TestAuthorRiskScoreSource_computesRiskScore(t *testing.T) {\n-\tscopeToken := opaqueAuthorScope{}\n+\tentityScope := AuthorEntityScope{Handle: \"alice\"}\n+\tauthorToken := opaqueAuthorScope{}\n \tcases := []struct {\n \t\tname    string\n \t\tprofile domain.AuthorProfile\n \t\twant    domain.AuthorRiskScore\n \t}{\n \t\t{\"0 at exact 365d trained incident-free\", domain.AuthorProfile{TenureDays: 365, SecurityTrained: true}, 0},\n \t\t{\"10 at 364d trained incident-free\", domain.AuthorProfile{TenureDays: 364, SecurityTrained: true}, 10},\n \t\t{\"10 at exact 90d trained incident-free\", domain.AuthorProfile{TenureDays: 90, SecurityTrained: true}, 10},\n \t\t{\"20 at 89d trained incident-free\", domain.AuthorProfile{TenureDays: 89, SecurityTrained: true}, 20},\n \t\t{\"30 when tenured but untrained\", domain.AuthorProfile{TenureDays: 500, SecurityTrained: false}, 30},\n \t\t{\"45 when tenured trained with 1 incident\", domain.AuthorProfile{TenureDays: 500, SecurityTrained: true, RecentIncidents: 1}, 45},\n \t\t{\"75 when tenured untrained with 1 incident\", domain.AuthorProfile{TenureDays: 400, SecurityTrained: false, RecentIncidents: 1}, 75},\n \t\t{\"90 when tenured trained with 2 incidents\", domain.AuthorProfile{TenureDays: 800, SecurityTrained: true, RecentIncidents: 2}, 90},\n \t\t{\"clamps at 100 for severe risk\", domain.AuthorProfile{TenureDays: 10, SecurityTrained: false, RecentIncidents: 3}, 100},\n \t}\n \n \tfor _, tc := range cases {\n \t\tt.Run(tc.name, func(t *testing.T) {\n-\t\t\tsut, ctrl := setUpAuthorRisk(t, scopeToken)\n+\t\t\tentitySut, _, ctrl := setUpAuthorRisk(t, entityScope, authorToken)\n \t\t\tctrl.profile = tc.profile\n \n-\t\t\tctx := scope.Enter(t.Context(), scopeToken)\n-\t\t\tgot, err := sut(ctx, scopeToken)\n+\t\t\tctx := scope.EnterKeyed[AuthorEntityScope](t.Context())\n+\t\t\tgot, err := entitySut(ctx, entityScope)\n \t\t\tif err != nil {\n-\t\t\t\tt.Fatalf(\"sut: %v\", err)\n+\t\t\t\tt.Fatalf(\"entitySut: %v\", err)\n \t\t\t}\n \t\t\tif diff := cmp.Diff(tc.want, got); diff != \"\" {\n \t\t\t\tt.Fatalf(\"AuthorRiskScore mismatch (-want +got):\\n%s\", diff)\n \t\t\t}\n \t\t})\n \t}\n }\n \n func TestAuthorRiskScoreSource_propagatesUpstreamProfileError(t *testing.T) {\n-\tscopeToken := opaqueAuthorScope{}\n-\tsut, ctrl := setUpAuthorRisk(t, scopeToken)\n+\tentityScope := AuthorEntityScope{Handle: \"alice\"}\n+\tauthorToken := opaqueAuthorScope{}\n+\tentitySut, _, ctrl := setUpAuthorRisk(t, entityScope, authorToken)\n \tboom := errors.New(\"profile failed\")\n \tctrl.profileErr = boom\n \n-\tctx := scope.Enter(t.Context(), scopeToken)\n-\tif _, err := sut(ctx, scopeToken); !errors.Is(err, boom) {\n+\tctx := scope.EnterKeyed[AuthorEntityScope](t.Context())\n+\tif _, err := entitySut(ctx, entityScope); !errors.Is(err, boom) {\n+\t\tt.Fatalf(\"got err %v, want %v\", err, boom)\n+\t}\n+}\n+\n+func TestInitiatorRiskScoreSource_bridgesAuthorScopeToAuthorEntityScope(t *testing.T) {\n+\tentityScope := AuthorEntityScope{Handle: \"alice\"}\n+\tauthorToken := opaqueAuthorScope{}\n+\t_, initSut, ctrl := setUpAuthorRisk(t, entityScope, authorToken)\n+\tctrl.author = \"alice\"\n+\tctrl.profile = domain.AuthorProfile{Handle: \"alice\", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1}\n+\n+\tctx := scope.EnterKeyed[AuthorEntityScope](t.Context())\n+\tctx = scope.Enter(ctx, authorToken)\n+\tgot, err := initSut(ctx, authorToken)\n+\tif err != nil {\n+\t\tt.Fatalf(\"initSut: %v\", err)\n+\t}\n+\tif got != 75 {\n+\t\tt.Fatalf(\"got %d, want 75\", got)\n+\t}\n+}\n+\n+func TestInitiatorRiskScoreSource_propagatesAuthorHandleError(t *testing.T) {\n+\tentityScope := AuthorEntityScope{Handle: \"alice\"}\n+\tauthorToken := opaqueAuthorScope{}\n+\t_, initSut, ctrl := setUpAuthorRisk(t, entityScope, authorToken)\n+\tboom := errors.New(\"author handle failed\")\n+\tctrl.authorErr = boom\n+\n+\tctx := scope.EnterKeyed[AuthorEntityScope](t.Context())\n+\tctx = scope.Enter(ctx, authorToken)\n+\tif _, err := initSut(ctx, authorToken); !errors.Is(err, boom) {\n \t\tt.Fatalf(\"got err %v, want %v\", err, boom)\n \t}\n }\n"
+          },
+          {
+            "path": "demo/gatekeeper/builder_risk_policy_test.go",
+            "name": "builder_risk_policy_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "added",
+            "added": 163,
+            "removed": 0,
+            "lines": 163,
+            "diff": "diff --git a/demo/gatekeeper/builder_risk_policy_test.go b/demo/gatekeeper/builder_risk_policy_test.go\nnew file mode 100644\nindex 0000000..4346d58\n--- /dev/null\n+++ b/demo/gatekeeper/builder_risk_policy_test.go\n@@ -0,0 +1,163 @@\n+package gatekeeper\n+\n+import (\n+\t\"errors\"\n+\t\"testing\"\n+\n+\t\"github.com/google/go-cmp/cmp\"\n+\t\"go.uber.org/fx\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+\t\"github.com/dustinheestand/godi/fakesource\"\n+\t\"github.com/dustinheestand/godi/scope\"\n+\t\"github.com/dustinheestand/godi/source\"\n+)\n+\n+type builderRiskPolicyController struct {\n+\tartifact    domain.ArtifactRecord\n+\tartifactErr error\n+\tenv         domain.Environment\n+\tenvErr      error\n+\tauthorRisks []fakesource.Entry[AuthorEntityScope, domain.AuthorRiskScore]\n+}\n+\n+func setUpBuilderRiskPolicy(t *testing.T, scopeToken ArtifactScope) (\n+\tsource.Source[ArtifactScope, domain.PolicyVerdict],\n+\t*builderRiskPolicyController,\n+) {\n+\tt.Helper()\n+\tctrl := \u0026builderRiskPolicyController{}\n+\tsut := buildPolicyWithFx(t,\n+\t\tprovideBuilderRiskPolicy(),\n+\t\tfx.Supply(\n+\t\t\tfakesource.Producing(t, scopeToken.Entity, \u0026ctrl.artifact, \u0026ctrl.artifactErr),\n+\t\t\tfakesource.Producing(t, scopeToken.Env, \u0026ctrl.env, \u0026ctrl.envErr),\n+\t\t\tfakesource.ProducingEntries(t, \u0026ctrl.authorRisks),\n+\t\t),\n+\t)\n+\treturn sut, ctrl\n+}\n+\n+func TestBuilderRiskPolicy_evaluatesProdThresholdAndSkipsNonProdOrEmptyBuilder(t *testing.T) {\n+\tscopeToken := ArtifactScope{\n+\t\tAuthor: opaqueAuthorScope{},\n+\t\tEnv:    opaqueEnvScope{},\n+\t\tEntity: ArtifactEntityScope{ID: \"api@v1\"},\n+\t}\n+\tcases := []struct {\n+\t\tname        string\n+\t\tenv         domain.Environment\n+\t\tbuiltBy     domain.AuthorHandle\n+\t\tbuilderRisk domain.AuthorRiskScore\n+\t\twant        domain.PolicyVerdict\n+\t}{\n+\t\t{\n+\t\t\tname:        \"passes prod at risk 0\",\n+\t\t\tenv:         domain.EnvProd,\n+\t\t\tbuiltBy:     \"alice\",\n+\t\t\tbuilderRisk: 0,\n+\t\t\twant:        domain.PolicyVerdict{Policy: \"artifact-builder-risk\", Passed: true, Reason: \"artifact builder risk score within prod limit\"},\n+\t\t},\n+\t\t{\n+\t\t\tname:        \"passes prod at risk 49\",\n+\t\t\tenv:         domain.EnvProd,\n+\t\t\tbuiltBy:     \"carol\",\n+\t\t\tbuilderRisk: 49,\n+\t\t\twant:        domain.PolicyVerdict{Policy: \"artifact-builder-risk\", Passed: true, Reason: \"artifact builder risk score within prod limit\"},\n+\t\t},\n+\t\t{\n+\t\t\tname:        \"blocks prod at exact 50 boundary\",\n+\t\t\tenv:         domain.EnvProd,\n+\t\t\tbuiltBy:     \"dave\",\n+\t\t\tbuilderRisk: 50,\n+\t\t\twant:        domain.PolicyVerdict{Policy: \"artifact-builder-risk\", Passed: false, Reason: `artifact builder \"dave\" risk score 50 meets or exceeds prod limit 50`},\n+\t\t},\n+\t\t{\n+\t\t\tname:        \"blocks prod at risk 75\",\n+\t\t\tenv:         domain.EnvProd,\n+\t\t\tbuiltBy:     \"bob\",\n+\t\t\tbuilderRisk: 75,\n+\t\t\twant:        domain.PolicyVerdict{Policy: \"artifact-builder-risk\", Passed: false, Reason: `artifact builder \"bob\" risk score 75 meets or exceeds prod limit 50`},\n+\t\t},\n+\t\t{\n+\t\t\tname:    \"skips author risk lookup in staging\",\n+\t\t\tenv:     domain.EnvStaging,\n+\t\t\tbuiltBy: \"bob\",\n+\t\t\twant:    domain.PolicyVerdict{Policy: \"artifact-builder-risk\", Passed: true, Reason: \"artifact builder risk threshold enforced in prod only\"},\n+\t\t},\n+\t\t{\n+\t\t\tname:    \"skips author risk lookup in dev\",\n+\t\t\tenv:     domain.EnvDev,\n+\t\t\tbuiltBy: \"bob\",\n+\t\t\twant:    domain.PolicyVerdict{Policy: \"artifact-builder-risk\", Passed: true, Reason: \"artifact builder risk threshold enforced in prod only\"},\n+\t\t},\n+\t\t{\n+\t\t\tname:    \"passes prod when BuiltBy is empty without calling AuthorRisk\",\n+\t\t\tenv:     domain.EnvProd,\n+\t\t\tbuiltBy: \"\",\n+\t\t\twant:    domain.PolicyVerdict{Policy: \"artifact-builder-risk\", Passed: true, Reason: \"no artifact builder recorded\"},\n+\t\t},\n+\t}\n+\n+\tfor _, tc := range cases {\n+\t\tt.Run(tc.name, func(t *testing.T) {\n+\t\t\tsut, ctrl := setUpBuilderRiskPolicy(t, scopeToken)\n+\t\t\tctrl.env = tc.env\n+\t\t\tctrl.artifact = domain.ArtifactRecord{ID: \"api@v1\", BuiltBy: tc.builtBy}\n+\t\t\tif tc.env == domain.EnvProd \u0026\u0026 tc.builtBy != \"\" {\n+\t\t\t\tctrl.authorRisks = []fakesource.Entry[AuthorEntityScope, domain.AuthorRiskScore]{\n+\t\t\t\t\t{Scope: AuthorEntityScope{Handle: tc.builtBy}, Value: tc.builderRisk},\n+\t\t\t\t}\n+\t\t\t}\n+\n+\t\t\tctx := scope.EnterKeyed[AuthorEntityScope](t.Context())\n+\t\t\tctx = scope.Enter(ctx, scopeToken)\n+\t\t\tgot, err := sut(ctx, scopeToken)\n+\t\t\tif err != nil {\n+\t\t\t\tt.Fatalf(\"sut: %v\", err)\n+\t\t\t}\n+\t\t\tif diff := cmp.Diff(tc.want, got); diff != \"\" {\n+\t\t\t\tt.Fatalf(\"PolicyVerdict mismatch (-want +got):\\n%s\", diff)\n+\t\t\t}\n+\t\t})\n+\t}\n+}\n+\n+func TestBuilderRiskPolicy_propagatesUpstreamErrors(t *testing.T) {\n+\tscopeToken := ArtifactScope{\n+\t\tAuthor: opaqueAuthorScope{},\n+\t\tEnv:    opaqueEnvScope{},\n+\t\tEntity: ArtifactEntityScope{ID: \"api@v1\"},\n+\t}\n+\tboom := errors.New(\"boom\")\n+\tcases := []struct {\n+\t\tname        string\n+\t\tartifactErr error\n+\t\tenvErr      error\n+\t\tauthorErr   error\n+\t\twantErr     error\n+\t}{\n+\t\t{name: \"artifact\", artifactErr: boom, wantErr: boom},\n+\t\t{name: \"env\", envErr: boom, wantErr: boom},\n+\t\t{name: \"author risk\", authorErr: boom, wantErr: boom},\n+\t}\n+\n+\tfor _, tc := range cases {\n+\t\tt.Run(tc.name, func(t *testing.T) {\n+\t\t\tsut, ctrl := setUpBuilderRiskPolicy(t, scopeToken)\n+\t\t\tctrl.env = domain.EnvProd\n+\t\t\tctrl.artifact = domain.ArtifactRecord{ID: \"api@v1\", BuiltBy: \"bob\"}\n+\t\t\tctrl.artifactErr = tc.artifactErr\n+\t\t\tctrl.envErr = tc.envErr\n+\t\t\tctrl.authorRisks = []fakesource.Entry[AuthorEntityScope, domain.AuthorRiskScore]{\n+\t\t\t\t{Scope: AuthorEntityScope{Handle: \"bob\"}, Err: tc.authorErr},\n+\t\t\t}\n+\n+\t\t\tctx := scope.EnterKeyed[AuthorEntityScope](t.Context())\n+\t\t\tctx = scope.Enter(ctx, scopeToken)\n+\t\t\tif _, err := sut(ctx, scopeToken); !errors.Is(err, tc.wantErr) {\n+\t\t\t\tt.Fatalf(\"got err %v, want %v\", err, tc.wantErr)\n+\t\t\t}\n+\t\t})\n+\t}\n+}\n"
+          },
+          {
+            "path": "demo/gatekeeper/contract_test.go",
+            "name": "contract_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": true,
+            "status": "added",
+            "added": 41,
+            "removed": 0,
+            "lines": 41,
+            "diff": "diff --git a/demo/gatekeeper/contract_test.go b/demo/gatekeeper/contract_test.go\nnew file mode 100644\nindex 0000000..cecc52d\n--- /dev/null\n+++ b/demo/gatekeeper/contract_test.go\n@@ -0,0 +1,41 @@\n+package gatekeeper_test\n+\n+import (\n+\t\"net/http\"\n+\t\"testing\"\n+\n+\t\"go.uber.org/fx\"\n+\t\"go.uber.org/fx/fxtest\"\n+\n+\t\"github.com/dustinheestand/godi/demo/collab/auth\"\n+\t\"github.com/dustinheestand/godi/demo/collab/clock\"\n+\t\"github.com/dustinheestand/godi/demo/contracttest\"\n+\t\"github.com/dustinheestand/godi/demo/gatekeeper\"\n+)\n+\n+func TestContract_GodiImplementation(t *testing.T) {\n+\tcontracttest.Run(t, func(t *testing.T, deps contracttest.Deps) http.Handler {\n+\t\tvar handler http.Handler\n+\t\tapp := fxtest.New(t,\n+\t\t\tfx.NopLogger,\n+\t\t\tfx.Supply(\n+\t\t\t\tdeps.Artifacts,\n+\t\t\t\tdeps.Directory,\n+\t\t\t\tdeps.GitRepo,\n+\t\t\t\tdeps.Keystore,\n+\t\t\t\tdeps.PolicyFile,\n+\t\t\t\tdeps.Ledger,\n+\t\t\t\tdeps.Now,\n+\t\t\t\tgatekeeper.FreshnessConfig{MaxProdAge: deps.MaxProdAge},\n+\t\t\t\tgatekeeper.HTTPConfig{MaxBodyBytes: deps.MaxBodyBytes},\n+\t\t\t),\n+\t\t\tauth.Module(),\n+\t\t\tclock.Module(),\n+\t\t\tgatekeeper.ServiceModule(),\n+\t\t\tfx.Populate(\u0026handler),\n+\t\t)\n+\t\tapp.RequireStart()\n+\t\tt.Cleanup(app.RequireStop)\n+\t\treturn handler\n+\t})\n+}\n"
+          },
+          {
+            "path": "demo/gatekeeper/integration_test.go",
+            "name": "integration_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": true,
+            "status": "modified",
+            "added": 59,
+            "removed": 0,
+            "lines": 1020,
+            "diff": "diff --git a/demo/gatekeeper/integration_test.go b/demo/gatekeeper/integration_test.go\nindex 5743609..3f73b0a 100644\n--- a/demo/gatekeeper/integration_test.go\n+++ b/demo/gatekeeper/integration_test.go\n@@ -1,961 +1,1020 @@\n package gatekeeper_test\n \n import (\n \t\"encoding/json\"\n \t\"net/http\"\n \t\"net/http/httptest\"\n \t\"strings\"\n \t\"testing\"\n \t\"time\"\n \n \t\"github.com/google/go-cmp/cmp\"\n \t\"github.com/google/go-cmp/cmp/cmpopts\"\n \t\"go.uber.org/fx\"\n \t\"go.uber.org/fx/fxtest\"\n \n \t\"github.com/dustinheestand/godi/demo/collab/artifacts/artifactstest\"\n \t\"github.com/dustinheestand/godi/demo/collab/auth\"\n \t\"github.com/dustinheestand/godi/demo/collab/clock/clocktest\"\n \t\"github.com/dustinheestand/godi/demo/collab/directory/directorytest\"\n \t\"github.com/dustinheestand/godi/demo/collab/gitrepo/gitrepotest\"\n \t\"github.com/dustinheestand/godi/demo/collab/keystore/keystoretest\"\n \t\"github.com/dustinheestand/godi/demo/collab/ledger/ledgertest\"\n \t\"github.com/dustinheestand/godi/demo/collab/policyfile/policyfiletest\"\n \t\"github.com/dustinheestand/godi/demo/domain\"\n \t\"github.com/dustinheestand/godi/demo/gatekeeper\"\n \t\"github.com/dustinheestand/godi/demo/wire\"\n )\n \n var ignoreVerdictsJSON = cmp.Options{\n \tcmpopts.IgnoreFields(domain.ArtifactAssessment{}, \"Verdicts\"),\n \tcmpopts.IgnoreFields(domain.GateDecision{}, \"GateVerdicts\"),\n }\n \n type integrationController struct {\n \tnow        time.Time\n \tartifacts  *artifactstest.Controller\n \tdirectory  *directorytest.Controller\n \tgitRepo    *gitrepotest.Controller\n \tkeystore   *keystoretest.Controller\n \tpolicyFile *policyfiletest.Controller\n \tledger     *ledgertest.Controller\n \tclock      *clocktest.Controller\n }\n \n // setUpIntegration wires the unmodified production ServiceModule() against the\n // behavioral *test modules owned by each outside-world collaborator package.\n func setUpIntegration(t *testing.T) (http.Handler, *integrationController) {\n \tt.Helper()\n \tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n \tartMod, artCtrl := artifactstest.Module(t)\n \tdirMod, dirCtrl := directorytest.Module(t)\n \trepoMod, repoCtrl := gitrepotest.Module(t)\n \tksMod, ksCtrl := keystoretest.Module(t)\n \tpfMod, pfCtrl := policyfiletest.Module(t)\n \tledMod, ledCtrl := ledgertest.Module(t)\n \tclkMod, clkCtrl := clocktest.Module(t, now)\n \n \tvar handler http.Handler\n \tapp := fxtest.New(t,\n \t\tfx.NopLogger,\n \t\tartMod, dirMod, repoMod, ksMod, pfMod, ledMod, clkMod,\n \t\tfx.Supply(\n \t\t\t\u0026http.Client{},\n \t\t\tgatekeeper.FreshnessConfig{MaxProdAge: 24 * time.Hour},\n \t\t\tgatekeeper.HTTPConfig{MaxBodyBytes: wire.DefaultMaxBodyBytes},\n \t\t),\n \t\tauth.Module(),\n \t\tgatekeeper.ServiceModule(),\n \t\tfx.Populate(\u0026handler),\n \t)\n \tapp.RequireStart()\n \tt.Cleanup(app.RequireStop)\n \n \treturn handler, \u0026integrationController{\n \t\tnow:        now,\n \t\tartifacts:  artCtrl,\n \t\tdirectory:  dirCtrl,\n \t\tgitRepo:    repoCtrl,\n \t\tkeystore:   ksCtrl,\n \t\tpolicyFile: pfCtrl,\n \t\tledger:     ledCtrl,\n \t\tclock:      clkCtrl,\n \t}\n }\n \n func doJSONRequest(t *testing.T, h http.Handler, path, body string, headers map[string]string) *httptest.ResponseRecorder {\n \tt.Helper()\n \treq := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))\n \tfor k, v := range headers {\n \t\treq.Header.Set(k, v)\n \t}\n \trec := httptest.NewRecorder()\n \th.ServeHTTP(rec, req)\n \treturn rec\n }\n \n func TestIntegration_DryRunPromoteAndPolicies(t *testing.T) {\n \thandler, ctrl := setUpIntegration(t)\n \tctrl.artifacts.SetLookupDelay(8 * time.Millisecond)\n \n \tctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})\n \tartifactsList := []domain.ArtifactID{\"api@v1\", \"worker@v1\", \"web@v1\"}\n \tfor _, id := range artifactsList {\n \t\tdigest := \"sha256:\" + string(id)\n \t\tctrl.artifacts.SeedArtifact(domain.ArtifactRecord{\n \t\t\tID:        id,\n \t\t\tDigest:    digest,\n \t\t\tCommitSHA: \"abc1234\",\n \t\t\tKeyID:     \"releng-2026\",\n \t\t\tSignature: ctrl.keystore.Sign(\"releng-2026\", digest),\n \t\t\tCreatedAt: ctrl.now.Add(-2 * time.Hour),\n \t\t})\n \t\tctrl.artifacts.SeedVulnReport(digest, domain.VulnReport{ArtifactID: id, High: 1})\n \t}\n \n \tcaller := domain.Caller{Subject: \"ci-runner\", Team: \"platform\", IsBot: true}\n \theaders := map[string]string{\n \t\tauth.HeaderCallerSubject: \"ci-runner\",\n \t\tauth.HeaderCallerTeam:    \"platform\",\n \t\tauth.HeaderCallerBot:     \"true\",\n \t}\n \n \twantFullDecision := domain.GateDecision{\n \t\tAllowed:        true,\n \t\tTargetEnv:      domain.EnvProd,\n \t\tInitiator:      \"alice\",\n \t\tInitiatorTrust: domain.TrustMaintainer,\n \t\tRequestedBy:    caller,\n \t\tAssessments: []domain.ArtifactAssessment{\n \t\t\t{ArtifactID: \"api@v1\", Digest: \"sha256:api@v1\", Allowed: true},\n \t\t\t{ArtifactID: \"worker@v1\", Digest: \"sha256:worker@v1\", Allowed: true},\n \t\t\t{ArtifactID: \"web@v1\", Digest: \"sha256:web@v1\", Allowed: true},\n \t\t},\n \t}\n \n \tdryRec := doJSONRequest(t, handler, \"/v1/dry-run\",\n \t\t`{\"change\":{\"author\":\"alice\",\"artifacts\":[\"api@v1\",\"worker@v1\",\"web@v1\"]},\"target_track\":\"prod\"}`,\n \t\theaders,\n \t)\n \tif dryRec.Code != http.StatusOK {\n \t\tt.Fatalf(\"dry-run status = %d, body = %s\", dryRec.Code, dryRec.Body.String())\n \t}\n \tvar dryGot wire.DryRunResponse\n \tif err := json.Unmarshal(dryRec.Body.Bytes(), \u0026dryGot); err != nil {\n \t\tt.Fatalf(\"unmarshal dry-run: %v\", err)\n \t}\n \tif diff := cmp.Diff(wire.DryRunResponse{Decision: wantFullDecision}, dryGot, ignoreVerdictsJSON); diff != \"\" {\n \t\tt.Fatalf(\"DryRunResponse mismatch (-want +got):\\n%s\", diff)\n \t}\n \n \tpromRec := doJSONRequest(t, handler, \"/v1/releases/REL-601/promote\",\n \t\t`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\",\"worker@v1\",\"web@v1\"]}},\"destination\":{\"env\":\"prod\"}}`,\n \t\theaders,\n \t)\n \tif promRec.Code != http.StatusOK {\n \t\tt.Fatalf(\"promote status = %d, body = %s\", promRec.Code, promRec.Body.String())\n \t}\n \tvar promGot wire.PromoteResponse\n \tif err := json.Unmarshal(promRec.Body.Bytes(), \u0026promGot); err != nil {\n \t\tt.Fatalf(\"unmarshal promote: %v\", err)\n \t}\n \twantReceipt := domain.PromotionReceipt{\n \t\tPromotionID:   \"promo-0001\",\n \t\tEnv:           domain.EnvProd,\n \t\tArtifactIDs:   artifactsList,\n \t\tPromotedBy:    \"alice\",\n \t\tApprovedBy:    caller,\n \t\tTicketID:      \"REL-601\",\n \t\tRecordedAt:    ctrl.now,\n \t\tLedgerVersion: 1,\n \t}\n \twantAudit := domain.PromotionAudit{\n \t\tPromotionID:       \"promo-0001\",\n \t\tLedgerVersion:     1,\n \t\tTicketID:          \"REL-601\",\n \t\tTargetEnv:         domain.EnvProd,\n \t\tInitiator:         \"alice\",\n \t\tInitiatorRisk:     0,\n \t\tEmergencyOverride: false,\n \t\tEnvPromotionCount: 1,\n \t\tArtifacts: []domain.PromotedArtifactAudit{\n \t\t\t{ArtifactID: \"api@v1\", Digest: \"sha256:api@v1\", CommitSHA: \"abc1234\"},\n \t\t\t{ArtifactID: \"worker@v1\", Digest: \"sha256:worker@v1\", CommitSHA: \"abc1234\"},\n \t\t\t{ArtifactID: \"web@v1\", Digest: \"sha256:web@v1\", CommitSHA: \"abc1234\"},\n \t\t},\n \t}\n \tif diff := cmp.Diff(wire.PromoteResponse{Decision: wantFullDecision, Receipt: \u0026wantReceipt, Audit: \u0026wantAudit}, promGot, ignoreVerdictsJSON); diff != \"\" {\n \t\tt.Fatalf(\"PromoteResponse mismatch (-want +got):\\n%s\", diff)\n \t}\n \tif got := ctrl.directory.AuthorLookupCount(\"alice\"); got != 2 {\n \t\tt.Fatalf(\"expected 2 singleflight author lookups (1 per request), got %d\", got)\n \t}\n \tif got := ctrl.artifacts.ArtifactLookupCount(\"api@v1\"); got != 2 {\n \t\tt.Fatalf(\"api@v1: expected 2 lookups, got %d\", got)\n \t}\n \n \t// Duplicate promotion returns 409 Conflict without duplicating ledger entries.\n \tdupRec := doJSONRequest(t, handler, \"/v1/releases/REL-602/promote\",\n \t\t`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\",\"worker@v1\",\"web@v1\"]}},\"destination\":{\"env\":\"prod\"}}`,\n \t\theaders,\n \t)\n \tif dupRec.Code != http.StatusConflict {\n \t\tt.Fatalf(\"duplicate promote status = %d, want 409 (body=%s)\", dupRec.Code, dupRec.Body.String())\n \t}\n \n \t// Both multi-instance regex policies (no-wip-commits, no-dev-artifacts) fire independently.\n \tctrl.artifacts.SeedArtifact(domain.ArtifactRecord{\n \t\tID:        \"api@v3-dev\",\n \t\tDigest:    \"sha256:wip\",\n \t\tCommitSHA: \"wip-999\",\n \t\tKeyID:     \"releng-2026\",\n \t\tSignature: ctrl.keystore.Sign(\"releng-2026\", \"sha256:wip\"),\n \t\tCreatedAt: ctrl.now.Add(-1 * time.Hour),\n \t})\n \tctrl.artifacts.SeedVulnReport(\"sha256:wip\", domain.VulnReport{ArtifactID: \"api@v3-dev\"})\n \n \twipRec := doJSONRequest(t, handler, \"/v1/releases/REL-603/promote\",\n \t\t`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v3-dev\"]}},\"destination\":{\"env\":\"prod\"}}`,\n \t\theaders,\n \t)\n \tif wipRec.Code != http.StatusOK {\n \t\tt.Fatalf(\"status = %d, body = %s\", wipRec.Code, wipRec.Body.String())\n \t}\n \tvar gotWip wire.PromoteResponse\n \tif err := json.Unmarshal(wipRec.Body.Bytes(), \u0026gotWip); err != nil {\n \t\tt.Fatalf(\"unmarshal: %v\", err)\n \t}\n \twantWip := wire.PromoteResponse{\n \t\tDecision: domain.GateDecision{\n \t\t\tAllowed:        false,\n \t\t\tTargetEnv:      domain.EnvProd,\n \t\t\tInitiator:      \"alice\",\n \t\t\tInitiatorTrust: domain.TrustMaintainer,\n \t\t\tRequestedBy:    caller,\n \t\t\tAssessments: []domain.ArtifactAssessment{\n \t\t\t\t{ArtifactID: \"api@v3-dev\", Digest: \"sha256:wip\", Allowed: false},\n \t\t\t},\n \t\t\tBlockingReasons: []string{\n \t\t\t\t\"api@v3-dev [no-dev-artifacts]: dev-tagged artifacts cannot be promoted\",\n \t\t\t\t\"api@v3-dev [no-wip-commits]: artifacts built from WIP commits cannot be promoted\",\n \t\t\t},\n \t\t},\n \t}\n \tif diff := cmp.Diff(wantWip, gotWip, ignoreVerdictsJSON); diff != \"\" {\n \t\tt.Fatalf(\"blocked PromoteResponse mismatch (-want +got):\\n%s\", diff)\n \t}\n \tif diff := cmp.Diff([]domain.PromotionReceipt{wantReceipt}, ctrl.ledger.RecordedPromotions()); diff != \"\" {\n \t\tt.Fatalf(\"RecordedPromotions mismatch (-want +got):\\n%s\", diff)\n \t}\n }\n \n func TestIntegration_InboundIOFailureModesMapToHTTPStatus(t *testing.T) {\n \thandler, ctrl := setUpIntegration(t)\n \n \tsha := ctrl.gitRepo.SeedCommit(\"alice@example.com\")\n \tctrl.directory.SeedEmail(\"alice@example.com\", \"alice\")\n \tctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})\n \tctrl.artifacts.SeedArtifact(domain.ArtifactRecord{\n \t\tID: \"api@v1\", Digest: \"sha256:api@v1\", CommitSHA: \"deadbeef\",\n \t\tKeyID: \"releng-2026\", Signature: ctrl.keystore.Sign(\"releng-2026\", \"sha256:api@v1\"),\n \t\tCreatedAt: ctrl.now.Add(-1 * time.Hour),\n \t})\n \tctrl.artifacts.SeedVulnReport(\"sha256:api@v1\", domain.VulnReport{ArtifactID: \"api@v1\"})\n \n \tauthed := map[string]string{\n \t\tauth.HeaderCallerSubject: \"ci-runner\",\n \t\tauth.HeaderCallerTeam:    \"platform\",\n \t}\n \n \tcases := []struct {\n \t\tname       string\n \t\tpath       string\n \t\tbody       string\n \t\theaders    map[string]string\n \t\twantStatus int\n \t\twantSubstr string\n \t}{\n \t\t{\n \t\t\tname:       \"malformed JSON syntax\",\n \t\t\tpath:       \"/v1/dry-run\",\n \t\t\tbody:       `{\"change\":`,\n \t\t\theaders:    authed,\n \t\t\twantStatus: http.StatusBadRequest,\n \t\t\twantSubstr: \"malformed JSON\",\n \t\t},\n \t\t{\n \t\t\tname:       \"unknown field rejected on strict first-party API\",\n \t\t\tpath:       \"/v1/dry-run\",\n \t\t\tbody:       `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"api@v1\"]},\"target_track\":\"prod\",\"typo\":true}`,\n \t\t\theaders:    authed,\n \t\t\twantStatus: http.StatusBadRequest,\n \t\t\twantSubstr: \"unknown field\",\n \t\t},\n \t\t{\n \t\t\tname:       \"invalid environment string\",\n \t\t\tpath:       \"/v1/dry-run\",\n \t\t\tbody:       `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"api@v1\"]},\"target_track\":\"production\"}`,\n \t\t\theaders:    authed,\n \t\t\twantStatus: http.StatusBadRequest,\n \t\t\twantSubstr: \"invalid environment\",\n \t\t},\n \t\t{\n \t\t\tname:       \"unparseable webhook tag ref\",\n \t\t\tpath:       \"/webhooks/git-tag\",\n \t\t\tbody:       `{\"ref\":\"refs/heads/main\",\"head_commit\":{\"id\":\"` + string(sha) + `\"},\"artifacts\":[\"api@v1\"]}`,\n \t\t\theaders:    map[string]string{auth.HeaderCallerSubject: \"git-webhook\", gatekeeper.HeaderWebhookDelivery: \"CI-1\"},\n \t\t\twantStatus: http.StatusBadRequest,\n \t\t\twantSubstr: \"refs/tags/\",\n \t\t},\n \t\t{\n \t\t\tname:       \"missing webhook delivery header blocks write\",\n \t\t\tpath:       \"/webhooks/git-tag\",\n \t\t\tbody:       `{\"ref\":\"refs/tags/prod/v1.0.0\",\"head_commit\":{\"id\":\"` + string(sha) + `\"},\"artifacts\":[\"api@v1\"]}`,\n \t\t\theaders:    authed,\n \t\t\twantStatus: http.StatusBadRequest,\n \t\t\twantSubstr: gatekeeper.HeaderWebhookDelivery,\n \t\t},\n \t\t{\n \t\t\tname:       \"missing auth header returns 401\",\n \t\t\tpath:       \"/v1/dry-run\",\n \t\t\tbody:       `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"api@v1\"]},\"target_track\":\"prod\"}`,\n \t\t\theaders:    nil,\n \t\t\twantStatus: http.StatusUnauthorized,\n \t\t\twantSubstr: \"no caller\",\n \t\t},\n \t\t{\n \t\t\tname:       \"unknown artifact returns 404\",\n \t\t\tpath:       \"/v1/dry-run\",\n \t\t\tbody:       `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"missing@v1\"]},\"target_track\":\"prod\"}`,\n \t\t\theaders:    authed,\n \t\t\twantStatus: http.StatusNotFound,\n \t\t\twantSubstr: \"not found\",\n \t\t},\n \t\t{\n \t\t\tname:       \"unknown git commit returns 404\",\n \t\t\tpath:       \"/webhooks/git-tag\",\n \t\t\tbody:       `{\"ref\":\"refs/tags/prod/v1.0.0\",\"head_commit\":{\"id\":\"0000000\"},\"artifacts\":[\"api@v1\"]}`,\n \t\t\theaders:    map[string]string{auth.HeaderCallerSubject: \"git-webhook\", gatekeeper.HeaderWebhookDelivery: \"CI-2\"},\n \t\t\twantStatus: http.StatusNotFound,\n \t\t\twantSubstr: \"not found\",\n \t\t},\n \t}\n \n \tfor _, tc := range cases {\n \t\tt.Run(tc.name, func(t *testing.T) {\n \t\t\trec := doJSONRequest(t, handler, tc.path, tc.body, tc.headers)\n \t\t\tif rec.Code != tc.wantStatus {\n \t\t\t\tt.Fatalf(\"status = %d, want %d (body=%s)\", rec.Code, tc.wantStatus, rec.Body.String())\n \t\t\t}\n \t\t\tvar errResp wire.ErrorResponse\n \t\t\tif err := json.Unmarshal(rec.Body.Bytes(), \u0026errResp); err != nil {\n \t\t\t\tt.Fatalf(\"unmarshal error response: %v\", err)\n \t\t\t}\n \t\t\tif !strings.Contains(errResp.Error, tc.wantSubstr) {\n \t\t\t\tt.Fatalf(\"error = %q, want substring %q\", errResp.Error, tc.wantSubstr)\n \t\t\t}\n \t\t})\n \t}\n \tif ctrl.ledger.CommitCount() != 0 {\n \t\tt.Fatalf(\"expected 0 ledger commits across error cases, got %d\", ctrl.ledger.CommitCount())\n \t}\n }\n \n func TestIntegration_FreezeWindowReadsLivePolicyFileOncePerRequest(t *testing.T) {\n \thandler, ctrl := setUpIntegration(t)\n \n \tctrl.policyFile.SetFreezeWindow(domain.FreezeWindow{\n \t\tStart:  ctrl.now.Add(-1 * time.Hour),\n \t\tEnd:    ctrl.now.Add(4 * time.Hour),\n \t\tReason: \"Black Friday freeze\",\n \t})\n \tctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})\n \tsig := ctrl.keystore.Sign(\"releng-2026\", \"sha256:aaa\")\n \tctrl.artifacts.SeedArtifact(domain.ArtifactRecord{\n \t\tID: \"api@v2\", Digest: \"sha256:aaa\", CommitSHA: \"abc123\",\n \t\tKeyID: \"releng-2026\", Signature: sig, CreatedAt: ctrl.now.Add(-30 * time.Minute),\n \t})\n \tctrl.artifacts.SeedVulnReport(\"sha256:aaa\", domain.VulnReport{ArtifactID: \"api@v2\"})\n \n \tplatformCaller := domain.Caller{Subject: \"ci-bot\", Team: \"platform\"}\n \theaders := map[string]string{\n \t\tauth.HeaderCallerSubject: \"ci-bot\",\n \t\tauth.HeaderCallerTeam:    \"platform\",\n \t}\n \tbody := `{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v2\"]}},\"destination\":{\"env\":\"prod\"}}`\n \n \tblockedRec := doJSONRequest(t, handler, \"/v1/releases/REL-701/promote\", body, headers)\n \tif blockedRec.Code != http.StatusOK {\n \t\tt.Fatalf(\"blocked status = %d, body = %s\", blockedRec.Code, blockedRec.Body.String())\n \t}\n \tvar blockedGot wire.PromoteResponse\n \tif err := json.Unmarshal(blockedRec.Body.Bytes(), \u0026blockedGot); err != nil {\n \t\tt.Fatalf(\"unmarshal blocked: %v\", err)\n \t}\n \twantBlocked := wire.PromoteResponse{\n \t\tDecision: domain.GateDecision{\n \t\t\tAllowed:        false,\n \t\t\tTargetEnv:      domain.EnvProd,\n \t\t\tInitiator:      \"alice\",\n \t\t\tInitiatorTrust: domain.TrustMaintainer,\n \t\t\tRequestedBy:    platformCaller,\n \t\t\tAssessments: []domain.ArtifactAssessment{\n \t\t\t\t{ArtifactID: \"api@v2\", Digest: \"sha256:aaa\", Allowed: true},\n \t\t\t},\n \t\t\tBlockingReasons: []string{\n \t\t\t\t\"[freeze-window]: Black Friday freeze (requires maintainer trust and oncall caller, got maintainer/platform)\",\n \t\t\t},\n \t\t},\n \t}\n \tif diff := cmp.Diff(wantBlocked, blockedGot, ignoreVerdictsJSON); diff != \"\" {\n \t\tt.Fatalf(\"blocked PromoteResponse mismatch (-want +got):\\n%s\", diff)\n \t}\n \tif ctrl.ledger.CommitCount() != 0 {\n \t\tt.Fatalf(\"expected 0 ledger commits on blocked promotion, got %d\", ctrl.ledger.CommitCount())\n \t}\n \n \t// Clearing freeze.json live on disk takes effect on the next request without restarting the server.\n \tctrl.policyFile.Clear()\n \tokRec := doJSONRequest(t, handler, \"/v1/releases/REL-701/promote\", body, headers)\n \tif okRec.Code != http.StatusOK {\n \t\tt.Fatalf(\"allowed status = %d, body = %s\", okRec.Code, okRec.Body.String())\n \t}\n \tvar okGot wire.PromoteResponse\n \tif err := json.Unmarshal(okRec.Body.Bytes(), \u0026okGot); err != nil {\n \t\tt.Fatalf(\"unmarshal allowed: %v\", err)\n \t}\n \twantReceipt := domain.PromotionReceipt{\n \t\tPromotionID:   \"promo-0001\",\n \t\tEnv:           domain.EnvProd,\n \t\tArtifactIDs:   []domain.ArtifactID{\"api@v2\"},\n \t\tPromotedBy:    \"alice\",\n \t\tApprovedBy:    platformCaller,\n \t\tTicketID:      \"REL-701\",\n \t\tRecordedAt:    ctrl.now,\n \t\tLedgerVersion: 1,\n \t}\n \twantAudit := domain.PromotionAudit{\n \t\tPromotionID:       \"promo-0001\",\n \t\tLedgerVersion:     1,\n \t\tTicketID:          \"REL-701\",\n \t\tTargetEnv:         domain.EnvProd,\n \t\tInitiator:         \"alice\",\n \t\tInitiatorRisk:     0,\n \t\tEmergencyOverride: false,\n \t\tEnvPromotionCount: 1,\n \t\tArtifacts: []domain.PromotedArtifactAudit{\n \t\t\t{ArtifactID: \"api@v2\", Digest: \"sha256:aaa\", CommitSHA: \"abc123\"},\n \t\t},\n \t}\n \twantAllowed := wire.PromoteResponse{\n \t\tDecision: domain.GateDecision{\n \t\t\tAllowed:        true,\n \t\t\tTargetEnv:      domain.EnvProd,\n \t\t\tInitiator:      \"alice\",\n \t\t\tInitiatorTrust: domain.TrustMaintainer,\n \t\t\tRequestedBy:    platformCaller,\n \t\t\tAssessments: []domain.ArtifactAssessment{\n \t\t\t\t{ArtifactID: \"api@v2\", Digest: \"sha256:aaa\", Allowed: true},\n \t\t\t},\n \t\t},\n \t\tReceipt: \u0026wantReceipt,\n \t\tAudit:   \u0026wantAudit,\n \t}\n \tif diff := cmp.Diff(wantAllowed, okGot, ignoreVerdictsJSON); diff != \"\" {\n \t\tt.Fatalf(\"allowed PromoteResponse mismatch (-want +got):\\n%s\", diff)\n \t}\n \tif ctrl.policyFile.ReadCount() != 2 {\n \t\tt.Fatalf(\"expected 2 policyfile reads (1 per request), got %d\", ctrl.policyFile.ReadCount())\n \t}\n \tif diff := cmp.Diff([]domain.PromotionReceipt{wantReceipt}, ctrl.ledger.RecordedPromotions()); diff != \"\" {\n \t\tt.Fatalf(\"RecordedPromotions mismatch (-want +got):\\n%s\", diff)\n \t}\n }\n \n func TestIntegration_AuthorRiskDiamondSharesSingleflightWithAuthorTrust(t *testing.T) {\n \thandler, ctrl := setUpIntegration(t)\n \n \t// Risk score = 45 (1 incident) + 30 (untrained) = 75: still TrustStandard,\n \t// not TrustUntrusted, yet caught once at prod gate by author-risk policy.\n \tctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: \"bob\", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1})\n \tartifactsList := []domain.ArtifactID{\"api@v1\", \"worker@v1\", \"web@v1\"}\n \tfor _, id := range artifactsList {\n \t\td := \"sha256:\" + string(id)\n \t\tctrl.artifacts.SeedArtifact(domain.ArtifactRecord{\n \t\t\tID: id, Digest: d, CommitSHA: \"abc\",\n \t\t\tKeyID: \"releng-2026\", Signature: ctrl.keystore.Sign(\"releng-2026\", d),\n \t\t\tCreatedAt: ctrl.now.Add(-1 * time.Hour),\n \t\t})\n \t\tctrl.artifacts.SeedVulnReport(d, domain.VulnReport{ArtifactID: id})\n \t}\n \n \tcaller := domain.Caller{Subject: \"ci\", Team: \"eng\"}\n \trec := doJSONRequest(t, handler, \"/v1/dry-run\",\n \t\t`{\"change\":{\"author\":\"bob\",\"artifacts\":[\"api@v1\",\"worker@v1\",\"web@v1\"]},\"target_track\":\"prod\"}`,\n \t\tmap[string]string{\n \t\t\tauth.HeaderCallerSubject: \"ci\",\n \t\t\tauth.HeaderCallerTeam:    \"eng\",\n \t\t},\n \t)\n \tif rec.Code != http.StatusOK {\n \t\tt.Fatalf(\"status = %d, body = %s\", rec.Code, rec.Body.String())\n \t}\n \tvar got wire.DryRunResponse\n \tif err := json.Unmarshal(rec.Body.Bytes(), \u0026got); err != nil {\n \t\tt.Fatalf(\"unmarshal: %v\", err)\n \t}\n \twant := wire.DryRunResponse{\n \t\tDecision: domain.GateDecision{\n \t\t\tAllowed:        false,\n \t\t\tTargetEnv:      domain.EnvProd,\n \t\t\tInitiator:      \"bob\",\n \t\t\tInitiatorTrust: domain.TrustStandard,\n \t\t\tRequestedBy:    caller,\n \t\t\tAssessments: []domain.ArtifactAssessment{\n \t\t\t\t{ArtifactID: \"api@v1\", Digest: \"sha256:api@v1\", Allowed: true},\n \t\t\t\t{ArtifactID: \"worker@v1\", Digest: \"sha256:worker@v1\", Allowed: true},\n \t\t\t\t{ArtifactID: \"web@v1\", Digest: \"sha256:web@v1\", Allowed: true},\n \t\t\t},\n \t\t\tBlockingReasons: []string{\n \t\t\t\t\"[author-risk]: author risk score 75 meets or exceeds prod limit 50\",\n \t\t\t},\n \t\t},\n \t}\n \tif diff := cmp.Diff(want, got, ignoreVerdictsJSON); diff != \"\" {\n \t\tt.Fatalf(\"DryRunResponse mismatch (-want +got):\\n%s\", diff)\n \t}\n \tif got := ctrl.directory.AuthorLookupCount(\"bob\"); got != 1 {\n \t\tt.Fatalf(\"expected 1 singleflight directory author lookup shared by author-trust \u0026 author-risk, got %d\", got)\n \t}\n }\n \n func TestIntegration_PromoteEnvAsyncTicketRoutingAndSingleflight(t *testing.T) {\n \thandler, ctrl := setUpIntegration(t)\n \tctrl.directory.SetLookupDelay(8 * time.Millisecond)\n \n \tctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})\n \tctrl.directory.SeedTicketRoute(\"REL-ROUTE-1\", domain.EnvProd)\n \tartifactsList := []domain.ArtifactID{\"api@v1\", \"worker@v1\", \"web@v1\"}\n \tfor _, id := range artifactsList {\n \t\td := \"sha256:\" + string(id)\n \t\tctrl.artifacts.SeedArtifact(domain.ArtifactRecord{\n \t\t\tID: id, Digest: d, CommitSHA: \"abc123\",\n \t\t\tKeyID: \"releng-2026\", Signature: ctrl.keystore.Sign(\"releng-2026\", d),\n \t\t\tCreatedAt: ctrl.now.Add(-1 * time.Hour),\n \t\t})\n \t\tctrl.artifacts.SeedVulnReport(d, domain.VulnReport{ArtifactID: id})\n \t}\n \n \tcaller := domain.Caller{Subject: \"release-bot\", Team: \"releng\"}\n \theaders := map[string]string{\n \t\tauth.HeaderCallerSubject: \"release-bot\",\n \t\tauth.HeaderCallerTeam:    \"releng\",\n \t}\n \n \troutedRec := doJSONRequest(t, handler, \"/v1/releases/REL-ROUTE-1/promote\",\n \t\t`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\",\"worker@v1\",\"web@v1\"]}}}`,\n \t\theaders,\n \t)\n \tif routedRec.Code != http.StatusOK {\n \t\tt.Fatalf(\"routed status = %d, body = %s\", routedRec.Code, routedRec.Body.String())\n \t}\n \tvar routedGot wire.PromoteResponse\n \tif err := json.Unmarshal(routedRec.Body.Bytes(), \u0026routedGot); err != nil {\n \t\tt.Fatalf(\"unmarshal routed: %v\", err)\n \t}\n \twantRoutedReceipt := domain.PromotionReceipt{\n \t\tPromotionID:   \"promo-0001\",\n \t\tEnv:           domain.EnvProd,\n \t\tArtifactIDs:   artifactsList,\n \t\tPromotedBy:    \"alice\",\n \t\tApprovedBy:    caller,\n \t\tTicketID:      \"REL-ROUTE-1\",\n \t\tRecordedAt:    ctrl.now,\n \t\tLedgerVersion: 1,\n \t}\n \twantRoutedAudit := domain.PromotionAudit{\n \t\tPromotionID:       \"promo-0001\",\n \t\tLedgerVersion:     1,\n \t\tTicketID:          \"REL-ROUTE-1\",\n \t\tTargetEnv:         domain.EnvProd,\n \t\tInitiator:         \"alice\",\n \t\tInitiatorRisk:     0,\n \t\tEmergencyOverride: false,\n \t\tEnvPromotionCount: 1,\n \t\tArtifacts: []domain.PromotedArtifactAudit{\n \t\t\t{ArtifactID: \"api@v1\", Digest: \"sha256:api@v1\", CommitSHA: \"abc123\"},\n \t\t\t{ArtifactID: \"worker@v1\", Digest: \"sha256:worker@v1\", CommitSHA: \"abc123\"},\n \t\t\t{ArtifactID: \"web@v1\", Digest: \"sha256:web@v1\", CommitSHA: \"abc123\"},\n \t\t},\n \t}\n \twantRouted := wire.PromoteResponse{\n \t\tDecision: domain.GateDecision{\n \t\t\tAllowed:        true,\n \t\t\tTargetEnv:      domain.EnvProd,\n \t\t\tInitiator:      \"alice\",\n \t\t\tInitiatorTrust: domain.TrustMaintainer,\n \t\t\tRequestedBy:    caller,\n \t\t\tAssessments: []domain.ArtifactAssessment{\n \t\t\t\t{ArtifactID: \"api@v1\", Digest: \"sha256:api@v1\", Allowed: true},\n \t\t\t\t{ArtifactID: \"worker@v1\", Digest: \"sha256:worker@v1\", Allowed: true},\n \t\t\t\t{ArtifactID: \"web@v1\", Digest: \"sha256:web@v1\", Allowed: true},\n \t\t\t},\n \t\t},\n \t\tReceipt: \u0026wantRoutedReceipt,\n \t\tAudit:   \u0026wantRoutedAudit,\n \t}\n \tif diff := cmp.Diff(wantRouted, routedGot, ignoreVerdictsJSON); diff != \"\" {\n \t\tt.Fatalf(\"routed PromoteResponse mismatch (-want +got):\\n%s\", diff)\n \t}\n \tif got := ctrl.directory.TicketRouteLookupCount(\"REL-ROUTE-1\"); got != 1 {\n \t\tt.Fatalf(\"expected 1 singleflight ticket-route lookup across all plugins, got %d\", got)\n \t}\n \n \texplicitRec := doJSONRequest(t, handler, \"/v1/releases/REL-EXPLICIT/promote\",\n \t\t`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\"]}},\"destination\":{\"env\":\"staging\"}}`,\n \t\theaders,\n \t)\n \tif explicitRec.Code != http.StatusOK {\n \t\tt.Fatalf(\"explicit status = %d, body = %s\", explicitRec.Code, explicitRec.Body.String())\n \t}\n \tvar explicitGot wire.PromoteResponse\n \tif err := json.Unmarshal(explicitRec.Body.Bytes(), \u0026explicitGot); err != nil {\n \t\tt.Fatalf(\"unmarshal explicit: %v\", err)\n \t}\n \twantExplicitReceipt := domain.PromotionReceipt{\n \t\tPromotionID:   \"promo-0002\",\n \t\tEnv:           domain.EnvStaging,\n \t\tArtifactIDs:   []domain.ArtifactID{\"api@v1\"},\n \t\tPromotedBy:    \"alice\",\n \t\tApprovedBy:    caller,\n \t\tTicketID:      \"REL-EXPLICIT\",\n \t\tRecordedAt:    ctrl.now,\n \t\tLedgerVersion: 2,\n \t}\n \twantExplicitAudit := domain.PromotionAudit{\n \t\tPromotionID:       \"promo-0002\",\n \t\tLedgerVersion:     2,\n \t\tTicketID:          \"REL-EXPLICIT\",\n \t\tTargetEnv:         domain.EnvStaging,\n \t\tInitiator:         \"alice\",\n \t\tInitiatorRisk:     0,\n \t\tEmergencyOverride: false,\n \t\tEnvPromotionCount: 1,\n \t\tArtifacts: []domain.PromotedArtifactAudit{\n \t\t\t{ArtifactID: \"api@v1\", Digest: \"sha256:api@v1\", CommitSHA: \"abc123\"},\n \t\t},\n \t}\n \twantExplicit := wire.PromoteResponse{\n \t\tDecision: domain.GateDecision{\n \t\t\tAllowed:        true,\n \t\t\tTargetEnv:      domain.EnvStaging,\n \t\t\tInitiator:      \"alice\",\n \t\t\tInitiatorTrust: domain.TrustMaintainer,\n \t\t\tRequestedBy:    caller,\n \t\t\tAssessments: []domain.ArtifactAssessment{\n \t\t\t\t{ArtifactID: \"api@v1\", Digest: \"sha256:api@v1\", Allowed: true},\n \t\t\t},\n \t\t},\n \t\tReceipt: \u0026wantExplicitReceipt,\n \t\tAudit:   \u0026wantExplicitAudit,\n \t}\n \tif diff := cmp.Diff(wantExplicit, explicitGot, ignoreVerdictsJSON); diff != \"\" {\n \t\tt.Fatalf(\"explicit PromoteResponse mismatch (-want +got):\\n%s\", diff)\n \t}\n \tif got := ctrl.directory.TicketRouteLookupCount(\"REL-EXPLICIT\"); got != 0 {\n \t\tt.Fatalf(\"expected 0 ticket-route lookups when destination.env is set, got %d\", got)\n \t}\n \n \tmissingRec := doJSONRequest(t, handler, \"/v1/releases/REL-MISSING/promote\",\n \t\t`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\"]}}}`,\n \t\theaders,\n \t)\n \tif missingRec.Code != http.StatusNotFound {\n \t\tt.Fatalf(\"missing ticket status = %d, want 404 (body=%s)\", missingRec.Code, missingRec.Body.String())\n \t}\n \tif diff := cmp.Diff([]domain.PromotionReceipt{wantRoutedReceipt, wantExplicitReceipt}, ctrl.ledger.RecordedPromotions()); diff != \"\" {\n \t\tt.Fatalf(\"RecordedPromotions mismatch (-want +got):\\n%s\", diff)\n \t}\n }\n \n func TestIntegration_CommitPromoteLazyAsyncTreeAndSingleflight(t *testing.T) {\n \thandler, ctrl := setUpIntegration(t)\n \tctrl.artifacts.SetLookupDelay(8 * time.Millisecond)\n \tctrl.directory.SetLookupDelay(8 * time.Millisecond)\n \n \tsha := ctrl.gitRepo.SeedCommit(\"alice@example.com\")\n \tctrl.directory.SeedEmail(\"alice@example.com\", \"alice\")\n \tctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})\n \tartifactsList := []domain.ArtifactID{\"api@v1\", \"worker@v1\", \"web@v1\"}\n \tfor _, id := range artifactsList {\n \t\tdigest := \"sha256:\" + string(id)\n \t\tctrl.artifacts.SeedArtifact(domain.ArtifactRecord{\n \t\t\tID:        id,\n \t\t\tDigest:    digest,\n \t\t\tCommitSHA: sha,\n \t\t\tKeyID:     \"releng-2026\",\n \t\t\tSignature: ctrl.keystore.Sign(\"releng-2026\", digest),\n \t\t\tCreatedAt: ctrl.now.Add(-2 * time.Hour),\n \t\t})\n \t\tctrl.artifacts.SeedVulnReport(digest, domain.VulnReport{ArtifactID: id, High: 1})\n \t}\n \n \tcaller := domain.Caller{Subject: \"git-webhook\", Team: \"ci\", IsBot: true}\n \trec := doJSONRequest(t, handler, \"/webhooks/git-tag\",\n \t\t`{\"ref\":\"refs/tags/prod/v1.0.0\",\"head_commit\":{\"id\":\"`+string(sha)+`\"},\"artifacts\":[\"api@v1\",\"worker@v1\",\"web@v1\"],\"repository\":\"acme/payments\"}`,\n \t\tmap[string]string{\n \t\t\tauth.HeaderCallerSubject:         \"git-webhook\",\n \t\t\tauth.HeaderCallerTeam:            \"ci\",\n \t\t\tauth.HeaderCallerBot:             \"true\",\n \t\t\tgatekeeper.HeaderWebhookDelivery: \"CI-77\",\n \t\t},\n \t)\n \tif rec.Code != http.StatusOK {\n \t\tt.Fatalf(\"status = %d, body = %s\", rec.Code, rec.Body.String())\n \t}\n \tvar got wire.PromoteResponse\n \tif err := json.Unmarshal(rec.Body.Bytes(), \u0026got); err != nil {\n \t\tt.Fatalf(\"unmarshal: %v\", err)\n \t}\n \twantReceipt := domain.PromotionReceipt{\n \t\tPromotionID:   \"promo-0001\",\n \t\tEnv:           domain.EnvProd,\n \t\tArtifactIDs:   artifactsList,\n \t\tPromotedBy:    \"alice\",\n \t\tApprovedBy:    caller,\n \t\tTicketID:      \"CI-77\",\n \t\tRecordedAt:    ctrl.now,\n \t\tLedgerVersion: 1,\n \t}\n \twantAudit := domain.PromotionAudit{\n \t\tPromotionID:       \"promo-0001\",\n \t\tLedgerVersion:     1,\n \t\tTicketID:          \"CI-77\",\n \t\tTargetEnv:         domain.EnvProd,\n \t\tInitiator:         \"alice\",\n \t\tInitiatorRisk:     0,\n \t\tEmergencyOverride: false,\n \t\tEnvPromotionCount: 1,\n \t\tArtifacts: []domain.PromotedArtifactAudit{\n \t\t\t{ArtifactID: \"api@v1\", Digest: \"sha256:api@v1\", CommitSHA: sha},\n \t\t\t{ArtifactID: \"worker@v1\", Digest: \"sha256:worker@v1\", CommitSHA: sha},\n \t\t\t{ArtifactID: \"web@v1\", Digest: \"sha256:web@v1\", CommitSHA: sha},\n \t\t},\n \t}\n \twant := wire.PromoteResponse{\n \t\tDecision: domain.GateDecision{\n \t\t\tAllowed:        true,\n \t\t\tTargetEnv:      domain.EnvProd,\n \t\t\tInitiator:      \"alice\",\n \t\t\tInitiatorTrust: domain.TrustMaintainer,\n \t\t\tRequestedBy:    caller,\n \t\t\tAssessments: []domain.ArtifactAssessment{\n \t\t\t\t{ArtifactID: \"api@v1\", Digest: \"sha256:api@v1\", Allowed: true},\n \t\t\t\t{ArtifactID: \"worker@v1\", Digest: \"sha256:worker@v1\", Allowed: true},\n \t\t\t\t{ArtifactID: \"web@v1\", Digest: \"sha256:web@v1\", Allowed: true},\n \t\t\t},\n \t\t},\n \t\tReceipt: \u0026wantReceipt,\n \t\tAudit:   \u0026wantAudit,\n \t}\n \tif diff := cmp.Diff(want, got, ignoreVerdictsJSON); diff != \"\" {\n \t\tt.Fatalf(\"PromoteResponse mismatch (-want +got):\\n%s\", diff)\n \t}\n \tif ctrl.directory.EmailLookupCount(\"alice@example.com\") != 1 {\n \t\tt.Fatalf(\"expected 1 directory email lookup, got %d\", ctrl.directory.EmailLookupCount(\"alice@example.com\"))\n \t}\n \tif ctrl.directory.AuthorLookupCount(\"alice\") != 1 {\n \t\tt.Fatalf(\"expected 1 directory author lookup, got %d\", ctrl.directory.AuthorLookupCount(\"alice\"))\n \t}\n \tif ctrl.policyFile.ReadCount() != 1 {\n \t\tt.Fatalf(\"expected 1 freeze.json read across 3 artifacts, got %d\", ctrl.policyFile.ReadCount())\n \t}\n \tif diff := cmp.Diff([]domain.PromotionReceipt{wantReceipt}, ctrl.ledger.RecordedPromotions()); diff != \"\" {\n \t\tt.Fatalf(\"RecordedPromotions mismatch (-want +got):\\n%s\", diff)\n \t}\n }\n \n func TestIntegration_BatchCheckSharesSingleAuthorLookupAcrossThreeLifetimes(t *testing.T) {\n \thandler, ctrl := setUpIntegration(t)\n \tctrl.artifacts.SetLookupDelay(8 * time.Millisecond)\n \tctrl.directory.SetLookupDelay(8 * time.Millisecond)\n \n \t// Active freeze must NOT affect batch-check (which reuses ArtifactAssessment\n \t// without GateScope policies or freeze.json).\n \tctrl.policyFile.SetFreezeWindow(domain.FreezeWindow{\n \t\tStart:  ctrl.now.Add(-1 * time.Hour),\n \t\tEnd:    ctrl.now.Add(2 * time.Hour),\n \t\tReason: \"holiday freeze\",\n \t})\n \tctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})\n \n \tsignedDigest := \"sha256:api-v1\"\n \tctrl.artifacts.SeedArtifact(domain.ArtifactRecord{\n \t\tID:        \"api@v1\",\n \t\tDigest:    signedDigest,\n \t\tCommitSHA: \"abc123\",\n \t\tKeyID:     \"releng-2026\",\n \t\tSignature: ctrl.keystore.Sign(\"releng-2026\", signedDigest),\n \t\tCreatedAt: ctrl.now.Add(-2 * time.Hour),\n \t})\n \tctrl.artifacts.SeedVulnReport(signedDigest, domain.VulnReport{ArtifactID: \"api@v1\", High: 1})\n \n \t// Unsigned artifact: allowed in staging for maintainer alice, blocked in prod.\n \tunsignedDigest := \"sha256:canary-v1\"\n \tctrl.artifacts.SeedArtifact(domain.ArtifactRecord{\n \t\tID:        \"canary@v1\",\n \t\tDigest:    unsignedDigest,\n \t\tCommitSHA: \"def456\",\n \t\tCreatedAt: ctrl.now.Add(-1 * time.Hour),\n \t})\n \tctrl.artifacts.SeedVulnReport(unsignedDigest, domain.VulnReport{ArtifactID: \"canary@v1\"})\n \n \tcaller := domain.Caller{Subject: \"release-dashboard\", Team: \"platform\"}\n \trec := doJSONRequest(t, handler, \"/v1/deployments/batch-check\",\n \t\t`{\"author\":\"alice\",\"deployments\":[{\"env\":\"staging\",\"artifacts\":[\"api@v1\",\"canary@v1\"]},{\"env\":\"prod\",\"artifacts\":[\"api@v1\",\"canary@v1\"]}]}`,\n \t\tmap[string]string{\n \t\t\tauth.HeaderCallerSubject: \"release-dashboard\",\n \t\t\tauth.HeaderCallerTeam:    \"platform\",\n \t\t},\n \t)\n \tif rec.Code != http.StatusOK {\n \t\tt.Fatalf(\"status = %d, body = %s\", rec.Code, rec.Body.String())\n \t}\n \tvar got wire.BatchCheckResponse\n \tif err := json.Unmarshal(rec.Body.Bytes(), \u0026got); err != nil {\n \t\tt.Fatalf(\"unmarshal: %v\", err)\n \t}\n \twant := wire.BatchCheckResponse{\n \t\tResult: domain.BatchCheckResult{\n \t\t\tAllowed:        false,\n \t\t\tInitiator:      \"alice\",\n \t\t\tInitiatorTrust: domain.TrustMaintainer,\n \t\t\tRequestedBy:    caller,\n \t\t\tDeployments: []domain.DeploymentCheck{\n \t\t\t\t{\n \t\t\t\t\tTargetEnv: domain.EnvStaging,\n \t\t\t\t\tAllowed:   true,\n \t\t\t\t\tAssessments: []domain.ArtifactAssessment{\n \t\t\t\t\t\t{ArtifactID: \"api@v1\", Digest: signedDigest, Allowed: true},\n \t\t\t\t\t\t{ArtifactID: \"canary@v1\", Digest: unsignedDigest, Allowed: true},\n \t\t\t\t\t},\n \t\t\t\t},\n \t\t\t\t{\n \t\t\t\t\tTargetEnv: domain.EnvProd,\n \t\t\t\t\tAllowed:   false,\n \t\t\t\t\tAssessments: []domain.ArtifactAssessment{\n \t\t\t\t\t\t{ArtifactID: \"api@v1\", Digest: signedDigest, Allowed: true},\n \t\t\t\t\t\t{ArtifactID: \"canary@v1\", Digest: unsignedDigest, Allowed: false},\n \t\t\t\t\t},\n \t\t\t\t\tBlockingReasons: []string{\n \t\t\t\t\t\t\"canary@v1 [signature]: prod requires signed artifacts\",\n \t\t\t\t\t},\n \t\t\t\t},\n \t\t\t},\n \t\t},\n \t}\n \tif diff := cmp.Diff(want, got, ignoreVerdictsJSON); diff != \"\" {\n \t\tt.Fatalf(\"BatchCheckResponse mismatch (-want +got):\\n%s\", diff)\n \t}\n \tif ctrl.directory.AuthorLookupCount(\"alice\") != 1 {\n \t\tt.Fatalf(\"expected 1 directory author lookup across 2 deployments x 2 artifacts, got %d\", ctrl.directory.AuthorLookupCount(\"alice\"))\n \t}\n \tif ctrl.artifacts.ArtifactLookupCount(\"api@v1\") != 1 || ctrl.artifacts.ArtifactLookupCount(\"canary@v1\") != 1 {\n \t\tt.Fatalf(\"expected 1 artifact lookup per unique ID across staging+prod via EnterKeyed, got api=%d canary=%d\",\n \t\t\tctrl.artifacts.ArtifactLookupCount(\"api@v1\"), ctrl.artifacts.ArtifactLookupCount(\"canary@v1\"))\n \t}\n \tif ctrl.artifacts.VulnLookupCount(signedDigest) != 1 || ctrl.artifacts.VulnLookupCount(unsignedDigest) != 1 {\n \t\tt.Fatalf(\"expected 1 vuln lookup per unique digest across staging+prod, got api=%d canary=%d\",\n \t\t\tctrl.artifacts.VulnLookupCount(signedDigest), ctrl.artifacts.VulnLookupCount(unsignedDigest))\n \t}\n \tif ctrl.keystore.LookupCount(\"releng-2026\") != 1 {\n \t\tt.Fatalf(\"expected 1 keystore verify for api@v1 across staging+prod, got %d\", ctrl.keystore.LookupCount(\"releng-2026\"))\n \t}\n \tif ctrl.policyFile.ReadCount() != 0 {\n \t\tt.Fatalf(\"expected 0 freeze.json reads during batch-check, got %d\", ctrl.policyFile.ReadCount())\n \t}\n \tif ctrl.ledger.CommitCount() != 0 {\n \t\tt.Fatalf(\"expected 0 ledger commits during batch-check, got %d\", ctrl.ledger.CommitCount())\n \t}\n }\n \n func TestIntegration_PromotedScopeReusesPreWriteCachesAndReadsPostWriteLedger(t *testing.T) {\n \thandler, ctrl := setUpIntegration(t)\n \tctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})\n \tctrl.policyFile.SetFreezeWindow(domain.FreezeWindow{\n \t\tStart:  ctrl.now.Add(-1 * time.Hour),\n \t\tEnd:    ctrl.now.Add(2 * time.Hour),\n \t\tReason: \"holiday freeze\",\n \t})\n \tfor _, id := range []domain.ArtifactID{\"api@v1\", \"worker@v1\"} {\n \t\td := \"sha256:\" + string(id)\n \t\tctrl.artifacts.SeedArtifact(domain.ArtifactRecord{\n \t\t\tID:        id,\n \t\t\tDigest:    d,\n \t\t\tCommitSHA: domain.CommitSHA(\"sha-\" + string(id)),\n \t\t\tBuiltBy:   \"alice\",\n \t\t\tKeyID:     \"releng-2026\",\n \t\t\tSignature: ctrl.keystore.Sign(\"releng-2026\", d),\n \t\t\tCreatedAt: ctrl.now.Add(-1 * time.Hour),\n \t\t})\n \t\tctrl.artifacts.SeedVulnReport(d, domain.VulnReport{ArtifactID: id})\n \t}\n \n \toncallHeaders := map[string]string{\n \t\tauth.HeaderCallerSubject: \"sre-alice\",\n \t\tauth.HeaderCallerTeam:    \"oncall\",\n \t}\n \trec1 := doJSONRequest(t, handler, \"/v1/releases/REL-EMG-1/promote\",\n \t\t`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\"]}},\"destination\":{\"env\":\"prod\"}}`,\n \t\toncallHeaders,\n \t)\n \tif rec1.Code != http.StatusOK {\n \t\tt.Fatalf(\"status = %d, body = %s\", rec1.Code, rec1.Body.String())\n \t}\n \tvar got1 wire.PromoteResponse\n \tif err := json.Unmarshal(rec1.Body.Bytes(), \u0026got1); err != nil {\n \t\tt.Fatalf(\"unmarshal 1: %v\", err)\n \t}\n \twantAudit1 := \u0026domain.PromotionAudit{\n \t\tPromotionID:       \"promo-0001\",\n \t\tLedgerVersion:     1,\n \t\tTicketID:          \"REL-EMG-1\",\n \t\tTargetEnv:         domain.EnvProd,\n \t\tInitiator:         \"alice\",\n \t\tInitiatorRisk:     0,\n \t\tEmergencyOverride: true,\n \t\tEnvPromotionCount: 1,\n \t\tArtifacts: []domain.PromotedArtifactAudit{\n \t\t\t{ArtifactID: \"api@v1\", Digest: \"sha256:api@v1\", CommitSHA: \"sha-api@v1\", BuiltBy: \"alice\"},\n \t\t},\n \t}\n \tif diff := cmp.Diff(wantAudit1, got1.Audit); diff != \"\" {\n \t\tt.Fatalf(\"emergency Audit mismatch (-want +got):\\n%s\", diff)\n \t}\n \tif ctrl.directory.AuthorLookupCount(\"alice\") != 1 {\n \t\tt.Fatalf(\"expected 1 author lookup (reused by PromotedScope), got %d\", ctrl.directory.AuthorLookupCount(\"alice\"))\n \t}\n \tif ctrl.policyFile.ReadCount() != 1 {\n \t\tt.Fatalf(\"expected 1 freeze.json read (reused by PromotedScope), got %d\", ctrl.policyFile.ReadCount())\n \t}\n \tif ctrl.artifacts.ArtifactLookupCount(\"api@v1\") != 1 {\n \t\tt.Fatalf(\"expected 1 artifact lookup (reused via ArtifactEntityScope), got %d\", ctrl.artifacts.ArtifactLookupCount(\"api@v1\"))\n \t}\n \n \t// Clear freeze and promote a second artifact to prod; post-write EnvPromotionCount becomes 2.\n \tctrl.policyFile.Clear()\n \trec2 := doJSONRequest(t, handler, \"/v1/releases/REL-2/promote\",\n \t\t`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"worker@v1\"]}},\"destination\":{\"env\":\"prod\"}}`,\n \t\toncallHeaders,\n \t)\n \tif rec2.Code != http.StatusOK {\n \t\tt.Fatalf(\"status = %d, body = %s\", rec2.Code, rec2.Body.String())\n \t}\n \tvar got2 wire.PromoteResponse\n \tif err := json.Unmarshal(rec2.Body.Bytes(), \u0026got2); err != nil {\n \t\tt.Fatalf(\"unmarshal 2: %v\", err)\n \t}\n \tif got2.Audit == nil || got2.Audit.EmergencyOverride || got2.Audit.EnvPromotionCount != 2 {\n \t\tt.Fatalf(\"unexpected second audit: %+v\", got2.Audit)\n \t}\n }\n+\n+func TestIntegration_BuilderRiskSharesAuthorEntityKeyedPoolWithInitiator(t *testing.T) {\n+\thandler, ctrl := setUpIntegration(t)\n+\tctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})                     // risk 0\n+\tctrl.directory.SeedAuthor(domain.AuthorProfile{Handle: \"bob\", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1}) // risk 75\n+\n+\tseedBuilt := func(id domain.ArtifactID, builder domain.AuthorHandle) {\n+\t\td := \"sha256:\" + string(id)\n+\t\tctrl.artifacts.SeedArtifact(domain.ArtifactRecord{\n+\t\t\tID:        id,\n+\t\t\tDigest:    d,\n+\t\t\tCommitSHA: \"aaa111\",\n+\t\t\tBuiltBy:   builder,\n+\t\t\tKeyID:     \"releng-2026\",\n+\t\t\tSignature: ctrl.keystore.Sign(\"releng-2026\", d),\n+\t\t\tCreatedAt: ctrl.now.Add(-1 * time.Hour),\n+\t\t})\n+\t\tctrl.artifacts.SeedVulnReport(d, domain.VulnReport{ArtifactID: id})\n+\t}\n+\tseedBuilt(\"alice1@v1\", \"alice\")\n+\tseedBuilt(\"alice2@v1\", \"alice\")\n+\tseedBuilt(\"bob1@v1\", \"bob\")\n+\tseedBuilt(\"bob2@v1\", \"bob\")\n+\n+\theaders := map[string]string{\n+\t\tauth.HeaderCallerSubject: \"ci-runner\",\n+\t\tauth.HeaderCallerTeam:    \"platform\",\n+\t}\n+\n+\t// Alice initiates prod dry-run of 2 alice-built + 2 bob-built artifacts:\n+\t// AuthorEntityScope coalesces initiator + builder lookups to 1x alice and 1x bob.\n+\trec := doJSONRequest(t, handler, \"/v1/dry-run\",\n+\t\t`{\"change\":{\"author\":\"alice\",\"artifacts\":[\"alice1@v1\",\"alice2@v1\",\"bob1@v1\",\"bob2@v1\"]},\"target_track\":\"prod\"}`,\n+\t\theaders,\n+\t)\n+\tif rec.Code != http.StatusOK {\n+\t\tt.Fatalf(\"status = %d, body = %s\", rec.Code, rec.Body.String())\n+\t}\n+\tvar got wire.DryRunResponse\n+\tif err := json.Unmarshal(rec.Body.Bytes(), \u0026got); err != nil {\n+\t\tt.Fatalf(\"unmarshal: %v\", err)\n+\t}\n+\twantBlockers := []string{\n+\t\t`bob1@v1 [artifact-builder-risk]: artifact builder \"bob\" risk score 75 meets or exceeds prod limit 50`,\n+\t\t`bob2@v1 [artifact-builder-risk]: artifact builder \"bob\" risk score 75 meets or exceeds prod limit 50`,\n+\t}\n+\tif got.Decision.Allowed {\n+\t\tt.Fatal(\"expected high-risk builder to block prod dry-run\")\n+\t}\n+\tif diff := cmp.Diff(wantBlockers, got.Decision.BlockingReasons); diff != \"\" {\n+\t\tt.Fatalf(\"BlockingReasons mismatch (-want +got):\\n%s\", diff)\n+\t}\n+\tif ctrl.directory.AuthorLookupCount(\"alice\") != 1 {\n+\t\tt.Fatalf(\"expected 1 coalesced alice lookup (initiator + 2 artifacts), got %d\", ctrl.directory.AuthorLookupCount(\"alice\"))\n+\t}\n+\tif ctrl.directory.AuthorLookupCount(\"bob\") != 1 {\n+\t\tt.Fatalf(\"expected 1 coalesced bob lookup (2 artifacts), got %d\", ctrl.directory.AuthorLookupCount(\"bob\"))\n+\t}\n+}\n"
+          },
+          {
+            "path": "demo/gatekeeper/artifact_assessment.go",
+            "name": "artifact_assessment.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 54
+          },
+          {
+            "path": "demo/gatekeeper/artifact_assessments.go",
+            "name": "artifact_assessments.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 41
+          },
+          {
+            "path": "demo/gatekeeper/artifact_record.go",
+            "name": "artifact_record.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 36
+          },
+          {
+            "path": "demo/gatekeeper/author_trust.go",
+            "name": "author_trust.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 26
+          },
+          {
+            "path": "demo/gatekeeper/author_trust_policy.go",
+            "name": "author_trust_policy.go",
+            "category": "policy",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 53
+          },
+          {
+            "path": "demo/gatekeeper/batch_check.go",
+            "name": "batch_check.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 77
+          },
+          {
+            "path": "demo/gatekeeper/batch_check_handler.go",
+            "name": "batch_check_handler.go",
+            "category": "boundary",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 39
+          },
+          {
+            "path": "demo/gatekeeper/batch_check_wire.go",
+            "name": "batch_check_wire.go",
+            "category": "boundary",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 64
+          },
+          {
+            "path": "demo/gatekeeper/commit_author.go",
+            "name": "commit_author.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 48
+          },
+          {
+            "path": "demo/gatekeeper/commit_promote_handler.go",
+            "name": "commit_promote_handler.go",
+            "category": "boundary",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 81
+          },
+          {
+            "path": "demo/gatekeeper/commit_promote_wire.go",
+            "name": "commit_promote_wire.go",
+            "category": "boundary",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 84
+          },
+          {
+            "path": "demo/gatekeeper/deployment_check.go",
+            "name": "deployment_check.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 82
+          },
+          {
+            "path": "demo/gatekeeper/dry_run_handler.go",
+            "name": "dry_run_handler.go",
+            "category": "boundary",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 39
+          },
+          {
+            "path": "demo/gatekeeper/dry_run_wire.go",
+            "name": "dry_run_wire.go",
+            "category": "boundary",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 59
+          },
+          {
+            "path": "demo/gatekeeper/freeze_policy.go",
+            "name": "freeze_policy.go",
+            "category": "policy",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 77
+          },
+          {
+            "path": "demo/gatekeeper/freeze_window.go",
+            "name": "freeze_window.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 33
+          },
+          {
+            "path": "demo/gatekeeper/freshness_policy.go",
+            "name": "freshness_policy.go",
+            "category": "policy",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 67
+          },
+          {
+            "path": "demo/gatekeeper/gate_decision.go",
+            "name": "gate_decision.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 97
+          },
+          {
+            "path": "demo/gatekeeper/promote_env.go",
+            "name": "promote_env.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 48
+          },
+          {
+            "path": "demo/gatekeeper/promote_handler.go",
+            "name": "promote_handler.go",
+            "category": "boundary",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 81
+          },
+          {
+            "path": "demo/gatekeeper/promote_wire.go",
+            "name": "promote_wire.go",
+            "category": "boundary",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 92
+          },
+          {
+            "path": "demo/gatekeeper/promotion_audit.go",
+            "name": "promotion_audit.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 103
+          },
+          {
+            "path": "demo/gatekeeper/promotion_writer.go",
+            "name": "promotion_writer.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 57
+          },
+          {
+            "path": "demo/gatekeeper/regex_policy.go",
+            "name": "regex_policy.go",
+            "category": "policy",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 60
+          },
+          {
+            "path": "demo/gatekeeper/risk_policy.go",
+            "name": "risk_policy.go",
+            "category": "policy",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 56
+          },
+          {
+            "path": "demo/gatekeeper/signature_check.go",
+            "name": "signature_check.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 50
+          },
+          {
+            "path": "demo/gatekeeper/signature_policy.go",
+            "name": "signature_policy.go",
+            "category": "policy",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 77
+          },
+          {
+            "path": "demo/gatekeeper/vuln_policy.go",
+            "name": "vuln_policy.go",
+            "category": "policy",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 64
+          },
+          {
+            "path": "demo/gatekeeper/vuln_report.go",
+            "name": "vuln_report.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 36
+          },
+          {
+            "path": "demo/gatekeeper/artifact_assessment_test.go",
+            "name": "artifact_assessment_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 179
+          },
+          {
+            "path": "demo/gatekeeper/artifact_assessments_test.go",
+            "name": "artifact_assessments_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 107
+          },
+          {
+            "path": "demo/gatekeeper/artifact_record_test.go",
+            "name": "artifact_record_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 103
+          },
+          {
+            "path": "demo/gatekeeper/author_trust_policy_test.go",
+            "name": "author_trust_policy_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 123
+          },
+          {
+            "path": "demo/gatekeeper/author_trust_test.go",
+            "name": "author_trust_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 77
+          },
+          {
+            "path": "demo/gatekeeper/batch_check_handler_test.go",
+            "name": "batch_check_handler_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 64
+          },
+          {
+            "path": "demo/gatekeeper/batch_check_test.go",
+            "name": "batch_check_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 171
+          },
+          {
+            "path": "demo/gatekeeper/batch_check_wire_test.go",
+            "name": "batch_check_wire_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 107
+          },
+          {
+            "path": "demo/gatekeeper/commit_author_test.go",
+            "name": "commit_author_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 124
+          },
+          {
+            "path": "demo/gatekeeper/commit_promote_handler_test.go",
+            "name": "commit_promote_handler_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 186
+          },
+          {
+            "path": "demo/gatekeeper/commit_promote_wire_test.go",
+            "name": "commit_promote_wire_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 163
+          },
+          {
+            "path": "demo/gatekeeper/deployment_check_test.go",
+            "name": "deployment_check_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 169
+          },
+          {
+            "path": "demo/gatekeeper/dry_run_handler_test.go",
+            "name": "dry_run_handler_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 62
+          },
+          {
+            "path": "demo/gatekeeper/dry_run_wire_test.go",
+            "name": "dry_run_wire_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 123
+          },
+          {
+            "path": "demo/gatekeeper/freeze_policy_test.go",
+            "name": "freeze_policy_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 269
+          },
+          {
+            "path": "demo/gatekeeper/freeze_window_test.go",
+            "name": "freeze_window_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 59
+          },
+          {
+            "path": "demo/gatekeeper/freshness_policy_test.go",
+            "name": "freshness_policy_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 138
+          },
+          {
+            "path": "demo/gatekeeper/gate_decision_test.go",
+            "name": "gate_decision_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 210
+          },
+          {
+            "path": "demo/gatekeeper/http_test.go",
+            "name": "http_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 203
+          },
+          {
+            "path": "demo/gatekeeper/promote_env_test.go",
+            "name": "promote_env_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 135
+          },
+          {
+            "path": "demo/gatekeeper/promote_handler_test.go",
+            "name": "promote_handler_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 186
+          },
+          {
+            "path": "demo/gatekeeper/promote_wire_test.go",
+            "name": "promote_wire_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 162
+          },
+          {
+            "path": "demo/gatekeeper/promotion_audit_test.go",
+            "name": "promotion_audit_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 254
+          },
+          {
+            "path": "demo/gatekeeper/promotion_writer_test.go",
+            "name": "promotion_writer_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 103
+          },
+          {
+            "path": "demo/gatekeeper/regex_policy_test.go",
+            "name": "regex_policy_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 96
+          },
+          {
+            "path": "demo/gatekeeper/risk_policy_test.go",
+            "name": "risk_policy_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 128
+          },
+          {
+            "path": "demo/gatekeeper/scopes_test.go",
+            "name": "scopes_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 177
+          },
+          {
+            "path": "demo/gatekeeper/signature_check_test.go",
+            "name": "signature_check_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 127
+          },
+          {
+            "path": "demo/gatekeeper/signature_policy_test.go",
+            "name": "signature_policy_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 163
+          },
+          {
+            "path": "demo/gatekeeper/testhelpers_test.go",
+            "name": "testhelpers_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": true,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 115
+          },
+          {
+            "path": "demo/gatekeeper/vuln_policy_test.go",
+            "name": "vuln_policy_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 149
+          },
+          {
+            "path": "demo/gatekeeper/vuln_report_test.go",
+            "name": "vuln_report_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 95
+          }
+        ]
+      },
+      "conventional": {
+        "commitSHA": "3a77804",
+        "commitMessage": "Step 7 (conventional): Add artifact-builder-risk policy across all endpoints (clean-room verbatim)",
+        "metrics": {
+          "existingProdModified": 5,
+          "existingTestsModified": 6,
+          "existingUnitTestsModified": 5,
+          "existingIntegrationTestsModified": 1,
+          "newProdFiles": 0,
+          "newTestFiles": 1,
+          "newUnitTestFiles": 0,
+          "totalProdFiles": 10,
+          "totalTestFiles": 12,
+          "totalUnitTestFiles": 10,
+          "prodLinesAdded": 193,
+          "prodLinesRemoved": 41,
+          "testLinesAdded": 698,
+          "testLinesRemoved": 30,
+          "totalProdLines": 1647,
+          "totalTestLines": 3761,
+          "coverage": "100.0%"
+        },
+        "files": [
+          {
+            "path": "demo/conventional/artifact_loader.go",
+            "name": "artifact_loader.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "modified",
+            "added": 43,
+            "removed": 12,
+            "lines": 159,
+            "diff": "diff --git a/demo/conventional/artifact_loader.go b/demo/conventional/artifact_loader.go\nindex bee25c3..7a30bb6 100644\n--- a/demo/conventional/artifact_loader.go\n+++ b/demo/conventional/artifact_loader.go\n@@ -1,128 +1,159 @@\n package conventional\n \n import (\n \t\"context\"\n \t\"errors\"\n \t\"fmt\"\n \n \t\"github.com/dustinheestand/godi/demo/collab/keystore\"\n \t\"github.com/dustinheestand/godi/demo/domain\"\n )\n \n // ArtifactSnapshot bundles an artifact's provenance record with its verified\n-// signature state and security vulnerability scan report.\n+// signature state, security vulnerability scan report, and builder risk score.\n type ArtifactSnapshot struct {\n-\tRecord   domain.ArtifactRecord\n-\tSigCheck domain.SignatureCheck\n-\tVulns    domain.VulnReport\n+\tRecord      domain.ArtifactRecord\n+\tSigCheck    domain.SignatureCheck\n+\tVulns       domain.VulnReport\n+\tBuilderRisk domain.AuthorRiskScore\n }\n \n // ArtifactLoader fetches artifact records, verifies cryptographic signatures,\n-// and retrieves vulnerability scan reports concurrently with per-ID deduplication.\n+// retrieves vulnerability scan reports, and resolves artifact builder risk\n+// concurrently with per-ID and per-builder deduplication.\n type ArtifactLoader struct {\n \tcatalog  ArtifactCatalog\n \tverifier DigestVerifier\n+\tauthors  AuthorStandingResolver\n }\n \n // NewArtifactLoader constructs an ArtifactLoader from narrow collaborator interfaces.\n-func NewArtifactLoader(catalog ArtifactCatalog, verifier DigestVerifier) *ArtifactLoader {\n+func NewArtifactLoader(catalog ArtifactCatalog, verifier DigestVerifier, authors AuthorStandingResolver) *ArtifactLoader {\n \treturn \u0026ArtifactLoader{\n \t\tcatalog:  catalog,\n \t\tverifier: verifier,\n+\t\tauthors:  authors,\n+\t}\n+}\n+\n+func (l *ArtifactLoader) withAuthors(authors AuthorStandingResolver) *ArtifactLoader {\n+\treturn \u0026ArtifactLoader{\n+\t\tcatalog:  l.catalog,\n+\t\tverifier: l.verifier,\n+\t\tauthors:  authors,\n \t}\n }\n \n // VerifySignature verifies an artifact's digest signature against the configured\n // DigestVerifier, classifying missing, unknown-key, invalid, and valid states.\n func (l *ArtifactLoader) VerifySignature(ctx context.Context, art domain.ArtifactRecord) (domain.SignatureCheck, error) {\n \tif art.KeyID == \"\" || art.Signature == \"\" {\n \t\treturn domain.SignatureCheck{State: domain.SignatureUnsigned}, nil\n \t}\n \tvalid, err := l.verifier.VerifyDigest(ctx, art.KeyID, art.Digest, art.Signature)\n \tif err != nil {\n \t\tif errors.Is(err, keystore.ErrUnknownKey) {\n \t\t\treturn domain.SignatureCheck{KeyID: art.KeyID, State: domain.SignatureUntrustedKey}, nil\n \t\t}\n \t\treturn domain.SignatureCheck{}, fmt.Errorf(\"verifying signature for %q: %w\", art.ID, err)\n \t}\n \tif !valid {\n \t\treturn domain.SignatureCheck{KeyID: art.KeyID, State: domain.SignatureInvalid}, nil\n \t}\n \treturn domain.SignatureCheck{KeyID: art.KeyID, State: domain.SignatureValid}, nil\n }\n \n // Load fetches a single artifact record and then concurrently verifies its\n-// signature and fetches its vulnerability report.\n+// signature, fetches its vulnerability report, and resolves its builder's risk\n+// score when BuiltBy is set.\n func (l *ArtifactLoader) Load(ctx context.Context, id domain.ArtifactID) (ArtifactSnapshot, error) {\n \tart, err := l.catalog.LookupArtifact(ctx, id)\n \tif err != nil {\n \t\treturn ArtifactSnapshot{}, fmt.Errorf(\"looking up artifact %q: %w\", id, err)\n \t}\n \n \tvar (\n-\t\tsig   domain.SignatureCheck\n-\t\tvulns domain.VulnReport\n+\t\tsig         domain.SignatureCheck\n+\t\tvulns       domain.VulnReport\n+\t\tbuilderRisk domain.AuthorRiskScore\n \t)\n \tg := newErrGroup(ctx)\n \tg.Go(func(ctx context.Context) error {\n \t\tsc, err := l.VerifySignature(ctx, art)\n \t\tif err != nil {\n \t\t\treturn err\n \t\t}\n \t\tsig = sc\n \t\treturn nil\n \t})\n \tg.Go(func(ctx context.Context) error {\n \t\trep, err := l.catalog.LookupVulnReport(ctx, art.Digest)\n \t\tif err != nil {\n \t\t\treturn fmt.Errorf(\"looking up vuln report for %q: %w\", art.Digest, err)\n \t\t}\n \t\tvulns = rep\n \t\treturn nil\n \t})\n+\tif art.BuiltBy != \"\" {\n+\t\tg.Go(func(ctx context.Context) error {\n+\t\t\tst, err := l.authors.ResolveByHandle(ctx, art.BuiltBy)\n+\t\t\tif err != nil {\n+\t\t\t\treturn fmt.Errorf(\"resolving builder for artifact %q: %w\", art.ID, err)\n+\t\t\t}\n+\t\t\tbuilderRisk = st.Risk\n+\t\t\treturn nil\n+\t\t})\n+\t}\n \tif err := g.Wait(); err != nil {\n \t\treturn ArtifactSnapshot{}, err\n \t}\n-\treturn ArtifactSnapshot{Record: art, SigCheck: sig, Vulns: vulns}, nil\n+\treturn ArtifactSnapshot{Record: art, SigCheck: sig, Vulns: vulns, BuilderRisk: builderRisk}, nil\n }\n \n // LoadMany deduplicates ids and loads all unique artifacts concurrently,\n-// guaranteeing at most one lookup, scan, and signature verification per ID.\n+// guaranteeing at most one lookup, scan, and signature verification per ID\n+// and deduplicating builder author lookups across artifacts.\n func (l *ArtifactLoader) LoadMany(ctx context.Context, ids []domain.ArtifactID) (map[domain.ArtifactID]ArtifactSnapshot, error) {\n \tuniqueIDs := uniqueArtifactIDs(ids)\n \tfetched := make([]ArtifactSnapshot, len(uniqueIDs))\n \n \tg := newErrGroup(ctx)\n+\tloader := l\n+\tif r, ok := l.authors.(*AuthorResolver); ok {\n+\t\tscope := r.NewScope(g.ctx)\n+\t\tdefer scope.Wait()\n+\t\tloader = l.withAuthors(scope)\n+\t}\n \tfor i, id := range uniqueIDs {\n \t\tg.Go(func(ctx context.Context) error {\n-\t\t\tsnap, err := l.Load(ctx, id)\n+\t\t\tsnap, err := loader.Load(ctx, id)\n \t\t\tif err != nil {\n \t\t\t\treturn err\n \t\t\t}\n \t\t\tfetched[i] = snap\n \t\t\treturn nil\n \t\t})\n \t}\n \tif err := g.Wait(); err != nil {\n \t\treturn nil, err\n \t}\n \n \tout := make(map[domain.ArtifactID]ArtifactSnapshot, len(uniqueIDs))\n \tfor i, id := range uniqueIDs {\n \t\tout[id] = fetched[i]\n \t}\n \treturn out, nil\n }\n \n func uniqueArtifactIDs(ids []domain.ArtifactID) []domain.ArtifactID {\n \tseen := make(map[domain.ArtifactID]struct{}, len(ids))\n \tunique := make([]domain.ArtifactID, 0, len(ids))\n \tfor _, id := range ids {\n \t\tif _, ok := seen[id]; ok {\n \t\t\tcontinue\n \t\t}\n \t\tseen[id] = struct{}{}\n \t\tunique = append(unique, id)\n \t}\n \treturn unique\n }\n"
+          },
+          {
+            "path": "demo/conventional/author.go",
+            "name": "author.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "modified",
+            "added": 83,
+            "removed": 3,
+            "lines": 185,
+            "diff": "diff --git a/demo/conventional/author.go b/demo/conventional/author.go\nindex 73338a3..d043577 100644\n--- a/demo/conventional/author.go\n+++ b/demo/conventional/author.go\n@@ -1,105 +1,185 @@\n package conventional\n \n import (\n \t\"context\"\n \t\"fmt\"\n+\t\"sync\"\n \n \t\"github.com/dustinheestand/godi/demo/domain\"\n )\n \n // AuthorStanding holds a resolved author handle alongside their computed risk\n // score and derived trust level.\n type AuthorStanding struct {\n \tHandle domain.AuthorHandle\n \tRisk   domain.AuthorRiskScore\n \tTrust  domain.TrustLevel\n }\n \n // ComputeAuthorRiskScore derives a 0–100 risk score from an AuthorProfile.\n func ComputeAuthorRiskScore(p domain.AuthorProfile) domain.AuthorRiskScore {\n \tscore := p.RecentIncidents * 45\n \tif !p.SecurityTrained {\n \t\tscore += 30\n \t}\n \tswitch {\n \tcase p.TenureDays \u003c 90:\n \t\tscore += 20\n \tcase p.TenureDays \u003c 365:\n \t\tscore += 10\n \t}\n \treturn domain.AuthorRiskScore(min(score, 100))\n }\n \n // DeriveTrustLevel maps an AuthorRiskScore to its TrustLevel tier.\n func DeriveTrustLevel(risk domain.AuthorRiskScore) domain.TrustLevel {\n \tswitch {\n \tcase risk \u003e= 80:\n \t\treturn domain.TrustUntrusted\n \tcase risk == 0:\n \t\treturn domain.TrustMaintainer\n \tcase risk \u003c= 15:\n \t\treturn domain.TrustTrusted\n \tdefault:\n \t\treturn domain.TrustStandard\n \t}\n }\n \n // AssessAuthor computes an AuthorStanding directly from an AuthorProfile.\n func AssessAuthor(p domain.AuthorProfile) AuthorStanding {\n \trisk := ComputeAuthorRiskScore(p)\n \treturn AuthorStanding{\n \t\tHandle: p.Handle,\n \t\tRisk:   risk,\n \t\tTrust:  DeriveTrustLevel(risk),\n \t}\n }\n \n func computeAuthorRiskScore(p domain.AuthorProfile) domain.AuthorRiskScore {\n \treturn ComputeAuthorRiskScore(p)\n }\n \n func deriveTrustLevel(risk domain.AuthorRiskScore) domain.TrustLevel {\n \treturn DeriveTrustLevel(risk)\n }\n \n // AuthorResolver resolves authors from handles or git commits and computes\n // their risk score and trust level.\n type AuthorResolver struct {\n \tauthors AuthorLookup\n \temails  EmailAuthorLookup\n \tcommits CommitLookup\n }\n \n // NewAuthorResolver constructs an AuthorResolver from narrow lookup interfaces.\n func NewAuthorResolver(authors AuthorLookup, emails EmailAuthorLookup, commits CommitLookup) *AuthorResolver {\n \treturn \u0026AuthorResolver{\n \t\tauthors: authors,\n \t\temails:  emails,\n \t\tcommits: commits,\n \t}\n }\n \n+// AuthorStandingResolver resolves an author handle to its computed standing.\n+// Both *AuthorResolver and *AuthorScope satisfy this interface.\n+type AuthorStandingResolver interface {\n+\tResolveByHandle(ctx context.Context, handle domain.AuthorHandle) (AuthorStanding, error)\n+}\n+\n // ResolveByHandle fetches the author's profile and computes their standing.\n func (r *AuthorResolver) ResolveByHandle(ctx context.Context, handle domain.AuthorHandle) (AuthorStanding, error) {\n \tprofile, err := r.authors.LookupAuthor(ctx, handle)\n \tif err != nil {\n \t\treturn AuthorStanding{}, fmt.Errorf(\"looking up author %q: %w\", handle, err)\n \t}\n \tstanding := AssessAuthor(profile)\n \tstanding.Handle = handle\n \treturn standing, nil\n }\n \n+func (r *AuthorResolver) resolveCommitHandle(ctx context.Context, sha domain.CommitSHA) (domain.AuthorHandle, error) {\n+\trec, err := r.commits.LookupCommit(ctx, sha)\n+\tif err != nil {\n+\t\treturn \"\", err\n+\t}\n+\treturn r.emails.LookupAuthorByEmail(ctx, rec.AuthorEmail)\n+}\n+\n // ResolveByCommit resolves a git commit SHA to its author email, maps that\n // email to an author handle, and computes the author's standing.\n func (r *AuthorResolver) ResolveByCommit(ctx context.Context, sha domain.CommitSHA) (AuthorStanding, error) {\n-\trec, err := r.commits.LookupCommit(ctx, sha)\n+\thandle, err := r.resolveCommitHandle(ctx, sha)\n \tif err != nil {\n \t\treturn AuthorStanding{}, err\n \t}\n-\thandle, err := r.emails.LookupAuthorByEmail(ctx, rec.AuthorEmail)\n+\treturn r.ResolveByHandle(ctx, handle)\n+}\n+\n+type authorCall struct {\n+\tdone     chan struct{}\n+\tstanding AuthorStanding\n+\terr      error\n+}\n+\n+// AuthorScope is a request-scoped, concurrency-safe deduplicating view over an\n+// AuthorResolver. Concurrent or repeated lookups for the same handle within a\n+// scope share a single underlying Directory lookup.\n+type AuthorScope struct {\n+\tresolver *AuthorResolver\n+\tbaseCtx  context.Context\n+\n+\tmu    sync.Mutex\n+\tcalls map[domain.AuthorHandle]*authorCall\n+\twg    sync.WaitGroup\n+}\n+\n+// NewScope creates a request-scoped deduplicating view bound to baseCtx.\n+// Underlying Directory lookups run against baseCtx so canceling one waiter does\n+// not abort sibling waiters sharing the same handle. Callers must call Wait\n+// after finishing work (and after baseCtx is canceled if aborting early).\n+func (r *AuthorResolver) NewScope(baseCtx context.Context) *AuthorScope {\n+\treturn \u0026AuthorScope{\n+\t\tresolver: r,\n+\t\tbaseCtx:  baseCtx,\n+\t\tcalls:    make(map[domain.AuthorHandle]*authorCall),\n+\t}\n+}\n+\n+// ResolveByHandle resolves handle once per scope, coalescing concurrent and\n+// repeated lookups for the same handle.\n+func (s *AuthorScope) ResolveByHandle(ctx context.Context, handle domain.AuthorHandle) (AuthorStanding, error) {\n+\ts.mu.Lock()\n+\tcall, ok := s.calls[handle]\n+\tif !ok {\n+\t\tcall = \u0026authorCall{done: make(chan struct{})}\n+\t\ts.calls[handle] = call\n+\t\ts.wg.Go(func() {\n+\t\t\tcall.standing, call.err = s.resolver.ResolveByHandle(s.baseCtx, handle)\n+\t\t\tclose(call.done)\n+\t\t})\n+\t}\n+\ts.mu.Unlock()\n+\n+\tselect {\n+\tcase \u003c-call.done:\n+\t\treturn call.standing, call.err\n+\tcase \u003c-ctx.Done():\n+\t\treturn AuthorStanding{}, ctx.Err()\n+\t}\n+}\n+\n+// ResolveByCommit resolves a git commit SHA to an author handle and resolves\n+// that handle through the deduplicating scope.\n+func (s *AuthorScope) ResolveByCommit(ctx context.Context, sha domain.CommitSHA) (AuthorStanding, error) {\n+\thandle, err := s.resolver.resolveCommitHandle(ctx, sha)\n \tif err != nil {\n \t\treturn AuthorStanding{}, err\n \t}\n-\treturn r.ResolveByHandle(ctx, handle)\n+\treturn s.ResolveByHandle(ctx, handle)\n+}\n+\n+// Wait blocks until all underlying author lookup goroutines spawned in this\n+// scope have exited.\n+func (s *AuthorScope) Wait() {\n+\ts.wg.Wait()\n }\n"
+          },
+          {
+            "path": "demo/conventional/evaluator.go",
+            "name": "evaluator.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "modified",
+            "added": 7,
+            "removed": 6,
+            "lines": 164,
+            "diff": "diff --git a/demo/conventional/evaluator.go b/demo/conventional/evaluator.go\nindex 15f17c7..942c449 100644\n--- a/demo/conventional/evaluator.go\n+++ b/demo/conventional/evaluator.go\n@@ -1,163 +1,164 @@\n package conventional\n \n import (\n \t\"cmp\"\n \t\"fmt\"\n \t\"slices\"\n \t\"time\"\n \n \t\"github.com/dustinheestand/godi/demo/domain\"\n )\n \n // BatchEvalInput holds all pre-loaded inputs needed to evaluate a multi-target\n // batch deployment check purely in memory.\n type BatchEvalInput struct {\n \tAuthor      domain.AuthorHandle\n \tTrust       domain.TrustLevel\n \tCaller      domain.Caller\n \tNow         time.Time\n \tDeployments []DeploymentTarget\n \tSnapshots   map[domain.ArtifactID]ArtifactSnapshot\n }\n \n // PolicyEvaluator executes gate and artifact policies purely in memory without\n // performing any I/O.\n type PolicyEvaluator struct {\n \tgatePolicies     []GatePolicy\n \tartifactPolicies []ArtifactPolicy\n }\n \n // NewPolicyEvaluator constructs a PolicyEvaluator, applying DefaultGatePolicies\n // and DefaultArtifactPolicies when the corresponding slices are nil.\n func NewPolicyEvaluator(gatePolicies []GatePolicy, artifactPolicies []ArtifactPolicy, maxProdAge time.Duration) *PolicyEvaluator {\n \tif gatePolicies == nil {\n \t\tgatePolicies = DefaultGatePolicies()\n \t}\n \tif artifactPolicies == nil {\n \t\tartifactPolicies = DefaultArtifactPolicies(maxProdAge)\n \t}\n \treturn \u0026PolicyEvaluator{\n \t\tgatePolicies:     slices.Clone(gatePolicies),\n \t\tartifactPolicies: slices.Clone(artifactPolicies),\n \t}\n }\n \n // AssessArtifact evaluates all configured artifact policies against one\n // ArtifactSnapshot and returns a deterministically sorted ArtifactAssessment.\n func (e *PolicyEvaluator) AssessArtifact(\n \tsnap ArtifactSnapshot,\n \tenv domain.Environment,\n \ttrust domain.TrustLevel,\n \tnow time.Time,\n ) domain.ArtifactAssessment {\n \tartIn := ArtifactEvalInput{\n-\t\tArtifact: snap.Record,\n-\t\tSigCheck: snap.SigCheck,\n-\t\tVulns:    snap.Vulns,\n-\t\tEnv:      env,\n-\t\tTrust:    trust,\n-\t\tNow:      now,\n+\t\tArtifact:    snap.Record,\n+\t\tSigCheck:    snap.SigCheck,\n+\t\tVulns:       snap.Vulns,\n+\t\tBuilderRisk: snap.BuilderRisk,\n+\t\tEnv:         env,\n+\t\tTrust:       trust,\n+\t\tNow:         now,\n \t}\n \tverdicts := make([]domain.PolicyVerdict, len(e.artifactPolicies))\n \tfor i, p := range e.artifactPolicies {\n \t\tverdicts[i] = p(artIn)\n \t}\n \tsortVerdicts(verdicts)\n \tallowed := !slices.ContainsFunc(verdicts, func(v domain.PolicyVerdict) bool {\n \t\treturn !v.Passed\n \t})\n \treturn domain.ArtifactAssessment{\n \t\tArtifactID: snap.Record.ID,\n \t\tDigest:     snap.Record.Digest,\n \t\tVerdicts:   verdicts,\n \t\tAllowed:    allowed,\n \t}\n }\n \n // EvaluateGate evaluates request-level gate policies and per-artifact policies,\n // aggregating verdicts and deterministic blocking reasons into a GateDecision.\n func (e *PolicyEvaluator) EvaluateGate(in GateEvalInput, artifacts []ArtifactSnapshot) domain.GateDecision {\n \tgateVerdicts := make([]domain.PolicyVerdict, len(e.gatePolicies))\n \tfor i, p := range e.gatePolicies {\n \t\tgateVerdicts[i] = p(in)\n \t}\n \tsortVerdicts(gateVerdicts)\n \n \tassessments := make([]domain.ArtifactAssessment, len(artifacts))\n \tfor i, snap := range artifacts {\n \t\tassessments[i] = e.AssessArtifact(snap, in.Env, in.Trust, in.Now)\n \t}\n \n \tdecision := domain.GateDecision{\n \t\tAllowed:        true,\n \t\tTargetEnv:      in.Env,\n \t\tInitiator:      in.Author,\n \t\tInitiatorTrust: in.Trust,\n \t\tRequestedBy:    in.Caller,\n \t\tGateVerdicts:   gateVerdicts,\n \t\tAssessments:    assessments,\n \t}\n \tfor _, v := range gateVerdicts {\n \t\tif !v.Passed {\n \t\t\tdecision.Allowed = false\n \t\t\tdecision.BlockingReasons = append(decision.BlockingReasons,\n \t\t\t\tfmt.Sprintf(\"[%s]: %s\", v.Policy, v.Reason))\n \t\t}\n \t}\n \tif blockers := collectArtifactBlockingReasons(assessments); len(blockers) \u003e 0 {\n \t\tdecision.Allowed = false\n \t\tdecision.BlockingReasons = append(decision.BlockingReasons, blockers...)\n \t}\n \treturn decision\n }\n \n // EvaluateBatch evaluates per-artifact policies across multiple deployment\n // targets using shared pre-loaded snapshots.\n func (e *PolicyEvaluator) EvaluateBatch(in BatchEvalInput) domain.BatchCheckResult {\n \tresult := domain.BatchCheckResult{\n \t\tAllowed:        true,\n \t\tInitiator:      in.Author,\n \t\tInitiatorTrust: in.Trust,\n \t\tRequestedBy:    in.Caller,\n \t\tDeployments:    make([]domain.DeploymentCheck, len(in.Deployments)),\n \t}\n \tfor i, dep := range in.Deployments {\n \t\tassessments := make([]domain.ArtifactAssessment, len(dep.Artifacts))\n \t\tfor j, id := range dep.Artifacts {\n \t\t\tassessments[j] = e.AssessArtifact(in.Snapshots[id], dep.Env, in.Trust, in.Now)\n \t\t}\n \t\tblockers := collectArtifactBlockingReasons(assessments)\n \t\tallowed := len(blockers) == 0\n \t\tif !allowed {\n \t\t\tresult.Allowed = false\n \t\t}\n \t\tresult.Deployments[i] = domain.DeploymentCheck{\n \t\t\tTargetEnv:       dep.Env,\n \t\t\tAllowed:         allowed,\n \t\t\tAssessments:     assessments,\n \t\t\tBlockingReasons: blockers,\n \t\t}\n \t}\n \treturn result\n }\n \n func sortVerdicts(verdicts []domain.PolicyVerdict) {\n \tslices.SortFunc(verdicts, func(a, b domain.PolicyVerdict) int {\n \t\treturn cmp.Compare(a.Policy, b.Policy)\n \t})\n }\n \n func collectArtifactBlockingReasons(assessments []domain.ArtifactAssessment) []string {\n \tvar reasons []string\n \tfor _, a := range assessments {\n \t\tif a.Allowed {\n \t\t\tcontinue\n \t\t}\n \t\tfor _, v := range a.Verdicts {\n \t\t\tif !v.Passed {\n \t\t\t\treasons = append(reasons, fmt.Sprintf(\"%s [%s]: %s\", a.ArtifactID, v.Policy, v.Reason))\n \t\t\t}\n \t\t}\n \t}\n \treturn reasons\n }\n"
+          },
+          {
+            "path": "demo/conventional/policies.go",
+            "name": "policies.go",
+            "category": "policy",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "modified",
+            "added": 37,
+            "removed": 6,
+            "lines": 228,
+            "diff": "diff --git a/demo/conventional/policies.go b/demo/conventional/policies.go\nindex d3e6cb8..f38fec1 100644\n--- a/demo/conventional/policies.go\n+++ b/demo/conventional/policies.go\n@@ -1,197 +1,228 @@\n package conventional\n \n import (\n \t\"fmt\"\n \t\"regexp\"\n \t\"time\"\n \n \t\"github.com/dustinheestand/godi/demo/domain\"\n )\n \n const maxProdAuthorRiskScore domain.AuthorRiskScore = 50\n \n // GateEvalInput carries request-level inputs evaluated by gate policies.\n type GateEvalInput struct {\n \tAuthor domain.AuthorHandle\n \tRisk   domain.AuthorRiskScore\n \tTrust  domain.TrustLevel\n \tEnv    domain.Environment\n \tFreeze domain.FreezeWindow\n \tCaller domain.Caller\n \tNow    time.Time\n }\n \n // GatePolicy evaluates a request-level release policy once per request.\n type GatePolicy func(GateEvalInput) domain.PolicyVerdict\n \n // ArtifactEvalInput carries every per-artifact input needed by any artifact policy.\n type ArtifactEvalInput struct {\n-\tArtifact domain.ArtifactRecord\n-\tSigCheck domain.SignatureCheck\n-\tVulns    domain.VulnReport\n-\tEnv      domain.Environment\n-\tTrust    domain.TrustLevel\n-\tNow      time.Time\n+\tArtifact    domain.ArtifactRecord\n+\tSigCheck    domain.SignatureCheck\n+\tVulns       domain.VulnReport\n+\tBuilderRisk domain.AuthorRiskScore\n+\tEnv         domain.Environment\n+\tTrust       domain.TrustLevel\n+\tNow         time.Time\n }\n \n // ArtifactPolicy evaluates a policy for one artifact in a release bundle.\n type ArtifactPolicy func(ArtifactEvalInput) domain.PolicyVerdict\n \n // DefaultGatePolicies returns the standard request-level policies.\n func DefaultGatePolicies() []GatePolicy {\n \treturn []GatePolicy{\n \t\tFreezeWindowPolicy,\n \t\tAuthorRiskPolicy,\n \t\tAuthorTrustPolicy,\n \t}\n }\n \n // DefaultArtifactPolicies returns the standard per-artifact policies.\n func DefaultArtifactPolicies(maxProdAge time.Duration) []ArtifactPolicy {\n \treturn []ArtifactPolicy{\n \t\tSignaturePolicy,\n \t\tVulnPolicy,\n \t\tFreshnessPolicy(maxProdAge),\n+\t\tArtifactBuilderRiskPolicy,\n \t\tRegexPolicy(\"no-wip-commits\", func(a domain.ArtifactRecord) string { return string(a.CommitSHA) },\n \t\t\tregexp.MustCompile(`^wip-`), \"artifacts built from WIP commits cannot be promoted\"),\n \t\tRegexPolicy(\"no-dev-artifacts\", func(a domain.ArtifactRecord) string { return string(a.ID) },\n \t\t\tregexp.MustCompile(`-dev$`), \"dev-tagged artifacts cannot be promoted\"),\n \t}\n }\n \n func isProdFreezeActive(env domain.Environment, w domain.FreezeWindow, at time.Time) bool {\n \treturn env == domain.EnvProd \u0026\u0026 !w.Start.IsZero() \u0026\u0026 !at.Before(w.Start) \u0026\u0026 at.Before(w.End)\n }\n \n func FreezeWindowPolicy(in GateEvalInput) domain.PolicyVerdict {\n \tw := in.Freeze\n \tif !isProdFreezeActive(in.Env, w, in.Now) {\n \t\treturn domain.PolicyVerdict{Policy: \"freeze-window\", Passed: true, Reason: \"no active prod freeze\"}\n \t}\n \tif in.Trust == domain.TrustMaintainer \u0026\u0026 in.Caller.Team == \"oncall\" {\n \t\treturn domain.PolicyVerdict{\n \t\t\tPolicy: \"freeze-window\",\n \t\t\tPassed: true,\n \t\t\tReason: \"emergency freeze override granted for oncall maintainer\",\n \t\t}\n \t}\n \treason := w.Reason\n \tif reason == \"\" {\n \t\treason = \"production freeze active\"\n \t}\n \treturn domain.PolicyVerdict{\n \t\tPolicy: \"freeze-window\",\n \t\tPassed: false,\n \t\tReason: fmt.Sprintf(\"%s (requires maintainer trust and oncall caller, got %s/%s)\", reason, in.Trust, in.Caller.Team),\n \t}\n }\n \n func AuthorRiskPolicy(in GateEvalInput) domain.PolicyVerdict {\n \tif in.Env != domain.EnvProd {\n \t\treturn domain.PolicyVerdict{Policy: \"author-risk\", Passed: true, Reason: \"author risk threshold enforced in prod only\"}\n \t}\n \tif in.Risk \u003e= maxProdAuthorRiskScore {\n \t\treturn domain.PolicyVerdict{\n \t\t\tPolicy: \"author-risk\",\n \t\t\tPassed: false,\n \t\t\tReason: fmt.Sprintf(\"author risk score %d meets or exceeds prod limit %d\", in.Risk, maxProdAuthorRiskScore),\n \t\t}\n \t}\n \treturn domain.PolicyVerdict{Policy: \"author-risk\", Passed: true, Reason: \"author risk score within prod limit\"}\n }\n \n func AuthorTrustPolicy(in GateEvalInput) domain.PolicyVerdict {\n \tif in.Trust == domain.TrustUntrusted \u0026\u0026 in.Env == domain.EnvProd {\n \t\treturn domain.PolicyVerdict{\n \t\t\tPolicy: \"author-trust\",\n \t\t\tPassed: false,\n \t\t\tReason: fmt.Sprintf(\"author %q has untrusted standing for prod\", in.Author),\n \t\t}\n \t}\n \treturn domain.PolicyVerdict{Policy: \"author-trust\", Passed: true, Reason: \"author trust standing sufficient\"}\n }\n \n func SignaturePolicy(in ArtifactEvalInput) domain.PolicyVerdict {\n \tswitch in.SigCheck.State {\n \tcase domain.SignatureValid:\n \t\treturn domain.PolicyVerdict{\n \t\t\tPolicy: \"signature\",\n \t\t\tPassed: true,\n \t\t\tReason: fmt.Sprintf(\"verified ed25519 signature by key %q\", in.SigCheck.KeyID),\n \t\t}\n \tcase domain.SignatureUntrustedKey:\n \t\treturn domain.PolicyVerdict{\n \t\t\tPolicy: \"signature\",\n \t\t\tPassed: false,\n \t\t\tReason: fmt.Sprintf(\"untrusted signing key %q\", in.SigCheck.KeyID),\n \t\t}\n \tcase domain.SignatureInvalid:\n \t\treturn domain.PolicyVerdict{\n \t\t\tPolicy: \"signature\",\n \t\t\tPassed: false,\n \t\t\tReason: fmt.Sprintf(\"invalid ed25519 signature for key %q\", in.SigCheck.KeyID),\n \t\t}\n \tdefault:\n \t\tif in.Env == domain.EnvProd {\n \t\t\treturn domain.PolicyVerdict{Policy: \"signature\", Passed: false, Reason: \"prod requires signed artifacts\"}\n \t\t}\n \t\tif in.Env == domain.EnvStaging \u0026\u0026 in.Trust \u003c domain.TrustMaintainer {\n \t\t\treturn domain.PolicyVerdict{\n \t\t\t\tPolicy: \"signature\",\n \t\t\t\tPassed: false,\n \t\t\t\tReason: fmt.Sprintf(\"unsigned staging release requires maintainer trust (have %s)\", in.Trust),\n \t\t\t}\n \t\t}\n \t\treturn domain.PolicyVerdict{Policy: \"signature\", Passed: true, Reason: \"unsigned allowed in \" + string(in.Env)}\n \t}\n }\n \n func VulnPolicy(in ArtifactEvalInput) domain.PolicyVerdict {\n \tif in.Vulns.Critical \u003e 0 {\n \t\treturn domain.PolicyVerdict{\n \t\t\tPolicy: \"vulnerabilities\",\n \t\t\tPassed: false,\n \t\t\tReason: fmt.Sprintf(\"%d critical vulnerabilities found\", in.Vulns.Critical),\n \t\t}\n \t}\n \tif in.Env == domain.EnvProd {\n \t\tmaxHigh := 0\n \t\tif in.Trust == domain.TrustMaintainer {\n \t\t\tmaxHigh = 1\n \t\t}\n \t\tif in.Vulns.High \u003e maxHigh {\n \t\t\treturn domain.PolicyVerdict{\n \t\t\t\tPolicy: \"vulnerabilities\",\n \t\t\t\tPassed: false,\n \t\t\t\tReason: fmt.Sprintf(\"%d high vulnerabilities exceed prod limit %d for %s\", in.Vulns.High, maxHigh, in.Trust),\n \t\t\t}\n \t\t}\n \t}\n \treturn domain.PolicyVerdict{Policy: \"vulnerabilities\", Passed: true, Reason: \"within vulnerability threshold\"}\n }\n \n func FreshnessPolicy(maxProdAge time.Duration) ArtifactPolicy {\n \treturn func(in ArtifactEvalInput) domain.PolicyVerdict {\n \t\tif in.Env != domain.EnvProd {\n \t\t\treturn domain.PolicyVerdict{Policy: \"freshness\", Passed: true, Reason: \"freshness enforced in prod only\"}\n \t\t}\n \t\tage := in.Now.Sub(in.Artifact.CreatedAt)\n \t\tif age \u003e maxProdAge {\n \t\t\treturn domain.PolicyVerdict{\n \t\t\t\tPolicy: \"freshness\",\n \t\t\t\tPassed: false,\n \t\t\t\tReason: fmt.Sprintf(\"artifact age %s exceeds max %s\", age.Round(time.Minute), maxProdAge),\n \t\t\t}\n \t\t}\n \t\treturn domain.PolicyVerdict{Policy: \"freshness\", Passed: true, Reason: \"artifact is fresh\"}\n \t}\n }\n \n+func ArtifactBuilderRiskPolicy(in ArtifactEvalInput) domain.PolicyVerdict {\n+\tif in.Env != domain.EnvProd {\n+\t\treturn domain.PolicyVerdict{\n+\t\t\tPolicy: \"artifact-builder-risk\",\n+\t\t\tPassed: true,\n+\t\t\tReason: \"artifact builder risk threshold enforced in prod only\",\n+\t\t}\n+\t}\n+\tif in.BuilderRisk \u003e= maxProdAuthorRiskScore {\n+\t\treturn domain.PolicyVerdict{\n+\t\t\tPolicy: \"artifact-builder-risk\",\n+\t\t\tPassed: false,\n+\t\t\tReason: fmt.Sprintf(\"artifact builder %q risk score %d meets or exceeds prod limit %d\", in.Artifact.BuiltBy, in.BuilderRisk, maxProdAuthorRiskScore),\n+\t\t}\n+\t}\n+\tif in.Artifact.BuiltBy == \"\" {\n+\t\treturn domain.PolicyVerdict{\n+\t\t\tPolicy: \"artifact-builder-risk\",\n+\t\t\tPassed: true,\n+\t\t\tReason: \"no artifact builder recorded\",\n+\t\t}\n+\t}\n+\treturn domain.PolicyVerdict{\n+\t\tPolicy: \"artifact-builder-risk\",\n+\t\tPassed: true,\n+\t\tReason: \"artifact builder risk score within prod limit\",\n+\t}\n+}\n+\n func RegexPolicy(name string, field func(domain.ArtifactRecord) string, disallow *regexp.Regexp, reason string) ArtifactPolicy {\n \treturn func(in ArtifactEvalInput) domain.PolicyVerdict {\n \t\tif disallow.MatchString(field(in.Artifact)) {\n \t\t\treturn domain.PolicyVerdict{Policy: name, Passed: false, Reason: reason}\n \t\t}\n \t\treturn domain.PolicyVerdict{Policy: name, Passed: true, Reason: \"matched no disallowed pattern\"}\n \t}\n }\n"
+          },
+          {
+            "path": "demo/conventional/service.go",
+            "name": "service.go",
+            "category": "orchestrator",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "modified",
+            "added": 23,
+            "removed": 14,
+            "lines": 300,
+            "diff": "diff --git a/demo/conventional/service.go b/demo/conventional/service.go\nindex f0ef553..21a8fc8 100644\n--- a/demo/conventional/service.go\n+++ b/demo/conventional/service.go\n@@ -1,291 +1,300 @@\n // Package gatekeeper implements the Release Gatekeeper HTTP service,\n // concurrent dependency evaluation, release policies, and audit recording.\n package conventional\n \n import (\n \t\"context\"\n \t\"fmt\"\n \t\"time\"\n \n \t\"github.com/dustinheestand/godi/demo/collab/auth\"\n \t\"github.com/dustinheestand/godi/demo/collab/clock\"\n \t\"github.com/dustinheestand/godi/demo/domain\"\n )\n \n // Config holds collaborators and settings for constructing a Service.\n type Config struct {\n \tArtifacts        ArtifactCatalog\n \tDirectory        Directory\n \tGitRepo          CommitLookup\n \tKeystore         DigestVerifier\n \tPolicyFile       FreezeWindowReader\n \tLedger           PromotionLedger\n \tNow              clock.NowFunc\n \tMaxProdAge       time.Duration\n \tMaxBodyBytes     int64\n \tGatePolicies     []GatePolicy\n \tArtifactPolicies []ArtifactPolicy\n }\n \n // PromoteResult holds the gate decision for a promotion request, along with the\n // committed Receipt and post-write Audit when the promotion was allowed.\n type PromoteResult struct {\n \tDecision domain.GateDecision\n \tReceipt  *domain.PromotionReceipt\n \tAudit    *domain.PromotionAudit\n }\n \n // Service coordinates author resolution, artifact loading, policy evaluation,\n // and promotion recording across the Release Gatekeeper use cases.\n type Service struct {\n \tauthors      *AuthorResolver\n \tartifacts    *ArtifactLoader\n \tevaluator    *PolicyEvaluator\n \tpromoter     *Promoter\n \tticketRouter TicketRouter\n \tfreezeReader FreezeWindowReader\n \tnow          clock.NowFunc\n \tmaxBodyBytes int64\n }\n \n // NewService builds a Service with default policies when none are overridden.\n func NewService(cfg Config) *Service {\n+\tauthors := NewAuthorResolver(cfg.Directory, cfg.Directory, cfg.GitRepo)\n \treturn \u0026Service{\n-\t\tauthors:      NewAuthorResolver(cfg.Directory, cfg.Directory, cfg.GitRepo),\n-\t\tartifacts:    NewArtifactLoader(cfg.Artifacts, cfg.Keystore),\n+\t\tauthors:      authors,\n+\t\tartifacts:    NewArtifactLoader(cfg.Artifacts, cfg.Keystore, authors),\n \t\tevaluator:    NewPolicyEvaluator(cfg.GatePolicies, cfg.ArtifactPolicies, cfg.MaxProdAge),\n \t\tpromoter:     NewPromoter(cfg.Ledger, cfg.Now),\n \t\tticketRouter: cfg.Directory,\n \t\tfreezeReader: cfg.PolicyFile,\n \t\tnow:          cfg.Now,\n \t\tmaxBodyBytes: cfg.MaxBodyBytes,\n \t}\n }\n \n // DryRun evaluates release policies without writing to the promotion ledger.\n func (s *Service) DryRun(ctx context.Context, req DryRunRequest) (domain.GateDecision, error) {\n \teval, err := s.evaluateGate(ctx, gateRequest{\n \t\tartifacts: req.Artifacts,\n-\t\tresolveAuthor: func(ctx context.Context) (AuthorStanding, error) {\n-\t\t\treturn s.authors.ResolveByHandle(ctx, req.Author)\n+\t\tresolveAuthor: func(ctx context.Context, authors *AuthorScope) (AuthorStanding, error) {\n+\t\t\treturn authors.ResolveByHandle(ctx, req.Author)\n \t\t},\n \t\tresolveEnv: func(context.Context) (domain.Environment, error) {\n \t\t\treturn req.Env, nil\n \t\t},\n \t})\n \tif err != nil {\n \t\treturn domain.GateDecision{}, err\n \t}\n \treturn eval.decision, nil\n }\n \n // Promote evaluates release policies for a ticketed release, commits allowed\n // promotions to the ledger, and returns the post-write audit summary.\n func (s *Service) Promote(ctx context.Context, req PromoteRequest) (PromoteResult, error) {\n \treturn s.evaluateAndCommit(ctx, gateRequest{\n \t\tartifacts: req.Artifacts,\n-\t\tresolveAuthor: func(ctx context.Context) (AuthorStanding, error) {\n-\t\t\treturn s.authors.ResolveByHandle(ctx, req.Author)\n+\t\tresolveAuthor: func(ctx context.Context, authors *AuthorScope) (AuthorStanding, error) {\n+\t\t\treturn authors.ResolveByHandle(ctx, req.Author)\n \t\t},\n \t\tresolveEnv: func(ctx context.Context) (domain.Environment, error) {\n \t\t\tif req.ExplicitEnv != \"\" {\n \t\t\t\treturn req.ExplicitEnv, nil\n \t\t\t}\n \t\t\treturn s.ticketRouter.LookupTicketEnv(ctx, req.TicketID)\n \t\t},\n \t}, func() (domain.TicketID, error) {\n \t\treturn req.TicketID, nil\n \t})\n }\n \n // CommitPromote resolves the release author from a git commit, evaluates\n // release policies, and commits allowed promotions under the webhook delivery ID.\n func (s *Service) CommitPromote(ctx context.Context, req CommitPromoteRequest) (PromoteResult, error) {\n \treturn s.evaluateAndCommit(ctx, gateRequest{\n \t\tartifacts: req.Artifacts,\n-\t\tresolveAuthor: func(ctx context.Context) (AuthorStanding, error) {\n-\t\t\treturn s.authors.ResolveByCommit(ctx, req.CommitSHA)\n+\t\tresolveAuthor: func(ctx context.Context, authors *AuthorScope) (AuthorStanding, error) {\n+\t\t\treturn authors.ResolveByCommit(ctx, req.CommitSHA)\n \t\t},\n \t\tresolveEnv: func(context.Context) (domain.Environment, error) {\n \t\t\treturn req.Env, nil\n \t\t},\n \t}, func() (domain.TicketID, error) {\n \t\treturn ParseWebhookDeliveryID(req.DeliveryID)\n \t})\n }\n \n // BatchCheck evaluates per-artifact policies across multiple deployment targets\n-// while sharing one author lookup and deduplicated artifact loading.\n+// while sharing deduplicated author lookups and artifact loading.\n func (s *Service) BatchCheck(ctx context.Context, req BatchCheckRequest) (domain.BatchCheckResult, error) {\n \tcaller, err := auth.CallerFromContext(ctx)\n \tif err != nil {\n \t\treturn domain.BatchCheckResult{}, err\n \t}\n \tnow := s.now()\n \n \tvar (\n \t\tstanding  AuthorStanding\n \t\tsnapshots map[domain.ArtifactID]ArtifactSnapshot\n \t)\n \n \tg := newErrGroup(ctx)\n+\tauthors := s.authors.NewScope(g.ctx)\n+\tdefer authors.Wait()\n+\tartifacts := s.artifacts.withAuthors(authors)\n+\n \tg.Go(func(ctx context.Context) error {\n-\t\tst, err := s.authors.ResolveByHandle(ctx, req.Author)\n+\t\tst, err := authors.ResolveByHandle(ctx, req.Author)\n \t\tif err != nil {\n \t\t\treturn err\n \t\t}\n \t\tstanding = st\n \t\treturn nil\n \t})\n \tg.Go(func(ctx context.Context) error {\n-\t\tloaded, err := s.artifacts.LoadMany(ctx, collectDeploymentArtifacts(req.Deployments))\n+\t\tloaded, err := artifacts.LoadMany(ctx, collectDeploymentArtifacts(req.Deployments))\n \t\tif err != nil {\n \t\t\treturn err\n \t\t}\n \t\tsnapshots = loaded\n \t\treturn nil\n \t})\n \tif err := g.Wait(); err != nil {\n \t\treturn domain.BatchCheckResult{}, err\n \t}\n \n \treturn s.evaluator.EvaluateBatch(BatchEvalInput{\n \t\tAuthor:      standing.Handle,\n \t\tTrust:       standing.Trust,\n \t\tCaller:      caller,\n \t\tNow:         now,\n \t\tDeployments: req.Deployments,\n \t\tSnapshots:   snapshots,\n \t}), nil\n }\n \n type gateRequest struct {\n \tartifacts     []domain.ArtifactID\n-\tresolveAuthor func(context.Context) (AuthorStanding, error)\n+\tresolveAuthor func(context.Context, *AuthorScope) (AuthorStanding, error)\n \tresolveEnv    func(context.Context) (domain.Environment, error)\n }\n \n type gateEvalResult struct {\n \tdecision  domain.GateDecision\n \trisk      domain.AuthorRiskScore\n \tfreeze    domain.FreezeWindow\n \tartifacts []domain.ArtifactRecord\n }\n \n func (s *Service) evaluateAndCommit(\n \tctx context.Context,\n \treq gateRequest,\n \tresolveTicket func() (domain.TicketID, error),\n ) (PromoteResult, error) {\n \teval, err := s.evaluateGate(ctx, req)\n \tif err != nil {\n \t\treturn PromoteResult{}, err\n \t}\n \tif !eval.decision.Allowed {\n \t\treturn PromoteResult{Decision: eval.decision}, nil\n \t}\n \tticketID, err := resolveTicket()\n \tif err != nil {\n \t\treturn PromoteResult{}, err\n \t}\n \treceipt, audit, err := s.promoter.Commit(ctx, PromotionCommitInput{\n \t\tDecision:  eval.decision,\n \t\tTicketID:  ticketID,\n \t\tRisk:      eval.risk,\n \t\tFreeze:    eval.freeze,\n \t\tArtifacts: eval.artifacts,\n \t})\n \tif err != nil {\n \t\treturn PromoteResult{}, err\n \t}\n \treturn PromoteResult{\n \t\tDecision: eval.decision,\n \t\tReceipt:  \u0026receipt,\n \t\tAudit:    \u0026audit,\n \t}, nil\n }\n \n func (s *Service) evaluateGate(ctx context.Context, req gateRequest) (gateEvalResult, error) {\n \tcaller, err := auth.CallerFromContext(ctx)\n \tif err != nil {\n \t\treturn gateEvalResult{}, err\n \t}\n \tnow := s.now()\n \n \tvar (\n \t\tstanding  AuthorStanding\n \t\tenv       domain.Environment\n \t\tfreeze    domain.FreezeWindow\n \t\tsnapshots map[domain.ArtifactID]ArtifactSnapshot\n \t)\n \n \tg := newErrGroup(ctx)\n+\tauthors := s.authors.NewScope(g.ctx)\n+\tdefer authors.Wait()\n+\tartifacts := s.artifacts.withAuthors(authors)\n+\n \tg.Go(func(ctx context.Context) error {\n-\t\tst, err := req.resolveAuthor(ctx)\n+\t\tst, err := req.resolveAuthor(ctx, authors)\n \t\tif err != nil {\n \t\t\treturn err\n \t\t}\n \t\tstanding = st\n \t\treturn nil\n \t})\n \tg.Go(func(ctx context.Context) error {\n \t\tresolved, err := req.resolveEnv(ctx)\n \t\tif err != nil {\n \t\t\treturn err\n \t\t}\n \t\tenv = resolved\n \t\treturn nil\n \t})\n \tg.Go(func(ctx context.Context) error {\n \t\tw, err := s.freezeReader.ReadFreezeWindow(ctx)\n \t\tif err != nil {\n \t\t\treturn fmt.Errorf(\"reading freeze window: %w\", err)\n \t\t}\n \t\tfreeze = w\n \t\treturn nil\n \t})\n \tg.Go(func(ctx context.Context) error {\n-\t\tloaded, err := s.artifacts.LoadMany(ctx, req.artifacts)\n+\t\tloaded, err := artifacts.LoadMany(ctx, req.artifacts)\n \t\tif err != nil {\n \t\t\treturn err\n \t\t}\n \t\tsnapshots = loaded\n \t\treturn nil\n \t})\n \tif err := g.Wait(); err != nil {\n \t\treturn gateEvalResult{}, err\n \t}\n \n \tordered := make([]ArtifactSnapshot, len(req.artifacts))\n \trecords := make([]domain.ArtifactRecord, len(req.artifacts))\n \tfor i, id := range req.artifacts {\n \t\tsnap := snapshots[id]\n \t\tordered[i] = snap\n \t\trecords[i] = snap.Record\n \t}\n \n \tdecision := s.evaluator.EvaluateGate(GateEvalInput{\n \t\tAuthor: standing.Handle,\n \t\tRisk:   standing.Risk,\n \t\tTrust:  standing.Trust,\n \t\tEnv:    env,\n \t\tFreeze: freeze,\n \t\tCaller: caller,\n \t\tNow:    now,\n \t}, ordered)\n \n \treturn gateEvalResult{\n \t\tdecision:  decision,\n \t\trisk:      standing.Risk,\n \t\tfreeze:    freeze,\n \t\tartifacts: records,\n \t}, nil\n }\n \n func collectDeploymentArtifacts(deployments []DeploymentTarget) []domain.ArtifactID {\n \tvar ids []domain.ArtifactID\n \tfor _, dep := range deployments {\n \t\tids = append(ids, dep.Artifacts...)\n \t}\n \treturn ids\n }\n"
+          },
+          {
+            "path": "demo/conventional/artifact_loader_test.go",
+            "name": "artifact_loader_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "modified",
+            "added": 90,
+            "removed": 25,
+            "lines": 397,
+            "diff": "diff --git a/demo/conventional/artifact_loader_test.go b/demo/conventional/artifact_loader_test.go\nindex fde0174..61edf59 100644\n--- a/demo/conventional/artifact_loader_test.go\n+++ b/demo/conventional/artifact_loader_test.go\n@@ -1,332 +1,397 @@\n package conventional\n \n import (\n \t\"context\"\n \t\"errors\"\n \t\"sync\"\n \t\"testing\"\n \t\"time\"\n \n \t\"github.com/google/go-cmp/cmp\"\n \n \t\"github.com/dustinheestand/godi/demo/collab/keystore\"\n \t\"github.com/dustinheestand/godi/demo/domain\"\n )\n \n type fakeArtifactCatalog struct {\n \tmu           sync.Mutex\n \tartifacts    map[domain.ArtifactID]domain.ArtifactRecord\n \tvulns        map[string]domain.VulnReport\n \tartCalls     map[domain.ArtifactID]int\n \tvulnCalls    map[string]int\n \tartErr       error\n \tvulnErr      error\n \tonLookupArt  func(ctx context.Context, id domain.ArtifactID)\n \tonLookupVuln func(ctx context.Context, digest string)\n }\n \n func newFakeArtifactCatalog() *fakeArtifactCatalog {\n \treturn \u0026fakeArtifactCatalog{\n \t\tartifacts: make(map[domain.ArtifactID]domain.ArtifactRecord),\n \t\tvulns:     make(map[string]domain.VulnReport),\n \t\tartCalls:  make(map[domain.ArtifactID]int),\n \t\tvulnCalls: make(map[string]int),\n \t}\n }\n \n func (f *fakeArtifactCatalog) LookupArtifact(ctx context.Context, id domain.ArtifactID) (domain.ArtifactRecord, error) {\n \tf.mu.Lock()\n \tf.artCalls[id]++\n \tart, ok := f.artifacts[id]\n \terr := f.artErr\n \thook := f.onLookupArt\n \tf.mu.Unlock()\n \n \tif hook != nil {\n \t\thook(ctx, id)\n \t}\n \tif err != nil {\n \t\treturn domain.ArtifactRecord{}, err\n \t}\n \tif !ok {\n \t\treturn domain.ArtifactRecord{}, domain.ErrNotFound\n \t}\n \treturn art, nil\n }\n \n func (f *fakeArtifactCatalog) LookupVulnReport(ctx context.Context, digest string) (domain.VulnReport, error) {\n \tf.mu.Lock()\n \tf.vulnCalls[digest]++\n \trep, ok := f.vulns[digest]\n \terr := f.vulnErr\n \thook := f.onLookupVuln\n \tf.mu.Unlock()\n \n \tif hook != nil {\n \t\thook(ctx, digest)\n \t}\n \tif err != nil {\n \t\treturn domain.VulnReport{}, err\n \t}\n \tif !ok {\n \t\treturn domain.VulnReport{}, domain.ErrNotFound\n \t}\n \treturn rep, nil\n }\n \n type fakeDigestVerifier struct {\n \tmu       sync.Mutex\n \tcalls    int\n \tvalid    map[string]bool // key: keyID + \":\" + digest + \":\" + sig\n \tkeys     map[string]bool\n \terr      error\n \tonVerify func(ctx context.Context, keyID string)\n }\n \n func newFakeDigestVerifier() *fakeDigestVerifier {\n \treturn \u0026fakeDigestVerifier{\n \t\tvalid: make(map[string]bool),\n \t\tkeys:  make(map[string]bool),\n \t}\n }\n \n func (f *fakeDigestVerifier) VerifyDigest(ctx context.Context, keyID, digest, sig string) (bool, error) {\n \tf.mu.Lock()\n \tf.calls++\n \terr := f.err\n \tknown := f.keys[keyID]\n \tok := f.valid[keyID+\":\"+digest+\":\"+sig]\n \thook := f.onVerify\n \tf.mu.Unlock()\n \n \tif hook != nil {\n \t\thook(ctx, keyID)\n \t}\n \tif err != nil {\n \t\treturn false, err\n \t}\n \tif !known {\n \t\treturn false, keystore.ErrUnknownKey\n \t}\n \treturn ok, nil\n }\n \n func TestArtifactLoader_VerifySignature(t *testing.T) {\n \tt.Run(\"unsigned artifact skips verifier\", func(t *testing.T) {\n \t\tv := newFakeDigestVerifier()\n-\t\tloader := NewArtifactLoader(nil, v)\n+\t\tloader := NewArtifactLoader(nil, v, nil)\n \n \t\tfor _, art := range []domain.ArtifactRecord{\n \t\t\t{ID: \"a@v1\", Digest: \"sha256:a\"},\n \t\t\t{ID: \"b@v1\", Digest: \"sha256:b\", KeyID: \"k1\"},\n \t\t\t{ID: \"c@v1\", Digest: \"sha256:c\", Signature: \"sig\"},\n \t\t} {\n \t\t\tgot, err := loader.VerifySignature(context.Background(), art)\n \t\t\tif err != nil {\n \t\t\t\tt.Fatalf(\"VerifySignature(%s): %v\", art.ID, err)\n \t\t\t}\n \t\t\twant := domain.SignatureCheck{State: domain.SignatureUnsigned}\n \t\t\tif diff := cmp.Diff(want, got); diff != \"\" {\n \t\t\t\tt.Fatalf(\"mismatch (-want +got):\\n%s\", diff)\n \t\t\t}\n \t\t}\n \t\tif v.calls != 0 {\n \t\t\tt.Fatalf(\"expected 0 verifier calls for unsigned artifacts, got %d\", v.calls)\n \t\t}\n \t})\n \n \tt.Run(\"classifies valid, invalid, untrusted key, and backend errors\", func(t *testing.T) {\n \t\tv := newFakeDigestVerifier()\n \t\tv.keys[\"releng\"] = true\n \t\tv.valid[\"releng:sha256:ok:goodsig\"] = true\n-\t\tloader := NewArtifactLoader(nil, v)\n+\t\tloader := NewArtifactLoader(nil, v, nil)\n \n \t\tgotValid, err := loader.VerifySignature(context.Background(), domain.ArtifactRecord{\n \t\t\tID: \"ok@v1\", Digest: \"sha256:ok\", KeyID: \"releng\", Signature: \"goodsig\",\n \t\t})\n \t\tif err != nil {\n \t\t\tt.Fatalf(\"valid: %v\", err)\n \t\t}\n \t\tif diff := cmp.Diff(domain.SignatureCheck{KeyID: \"releng\", State: domain.SignatureValid}, gotValid); diff != \"\" {\n \t\t\tt.Fatalf(\"valid mismatch (-want +got):\\n%s\", diff)\n \t\t}\n \n \t\tgotInvalid, err := loader.VerifySignature(context.Background(), domain.ArtifactRecord{\n \t\t\tID: \"bad@v1\", Digest: \"sha256:ok\", KeyID: \"releng\", Signature: \"badsig\",\n \t\t})\n \t\tif err != nil {\n \t\t\tt.Fatalf(\"invalid: %v\", err)\n \t\t}\n \t\tif diff := cmp.Diff(domain.SignatureCheck{KeyID: \"releng\", State: domain.SignatureInvalid}, gotInvalid); diff != \"\" {\n \t\t\tt.Fatalf(\"invalid mismatch (-want +got):\\n%s\", diff)\n \t\t}\n \n \t\tgotUntrusted, err := loader.VerifySignature(context.Background(), domain.ArtifactRecord{\n \t\t\tID: \"rogue@v1\", Digest: \"sha256:ok\", KeyID: \"rogue\", Signature: \"sig\",\n \t\t})\n \t\tif err != nil {\n \t\t\tt.Fatalf(\"untrusted: %v\", err)\n \t\t}\n \t\tif diff := cmp.Diff(domain.SignatureCheck{KeyID: \"rogue\", State: domain.SignatureUntrustedKey}, gotUntrusted); diff != \"\" {\n \t\t\tt.Fatalf(\"untrusted mismatch (-want +got):\\n%s\", diff)\n \t\t}\n \n \t\tboom := errors.New(\"corrupt pem\")\n \t\tv.err = boom\n \t\tif _, err := loader.VerifySignature(context.Background(), domain.ArtifactRecord{\n \t\t\tID: \"err@v1\", Digest: \"sha256:ok\", KeyID: \"releng\", Signature: \"sig\",\n \t\t}); !errors.Is(err, boom) {\n \t\t\tt.Fatalf(\"err = %v, want %v\", err, boom)\n \t\t}\n \t})\n }\n \n-func TestArtifactLoader_Load_runsVerifyAndVulnInParallel(t *testing.T) {\n+func TestArtifactLoader_Load_runsVerifyVulnAndBuilderInParallel(t *testing.T) {\n \tcat := newFakeArtifactCatalog()\n \tv := newFakeDigestVerifier()\n+\tauthors := \u0026stubAuthorLookup{\n+\t\tprofiles: map[domain.AuthorHandle]domain.AuthorProfile{\n+\t\t\t\"bob\": {Handle: \"bob\", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1},\n+\t\t},\n+\t}\n \tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n \n \trec := domain.ArtifactRecord{\n-\t\tID: \"api@v1\", Digest: \"sha256:api\", CommitSHA: \"abc\", KeyID: \"releng\", Signature: \"sig\", CreatedAt: now,\n+\t\tID: \"api@v1\", Digest: \"sha256:api\", CommitSHA: \"abc\", BuiltBy: \"bob\", KeyID: \"releng\", Signature: \"sig\", CreatedAt: now,\n \t}\n \trep := domain.VulnReport{ArtifactID: \"api@v1\", High: 1}\n \tcat.artifacts[\"api@v1\"] = rec\n \tcat.vulns[\"sha256:api\"] = rep\n \tv.keys[\"releng\"] = true\n \tv.valid[\"releng:sha256:api:sig\"] = true\n \n-\t// Rendezvous barrier proves VerifyDigest and LookupVulnReport overlap concurrently.\n+\t// 3-way rendezvous barrier proves VerifyDigest, LookupVulnReport, and LookupAuthor overlap concurrently.\n \tverifyEntered := make(chan struct{})\n \tvulnEntered := make(chan struct{})\n+\tauthorEntered := make(chan struct{})\n+\twaitAll := func(ctx context.Context) {\n+\t\tfor _, ch := range []chan struct{}{verifyEntered, vulnEntered, authorEntered} {\n+\t\t\tselect {\n+\t\t\tcase \u003c-ch:\n+\t\t\tcase \u003c-ctx.Done():\n+\t\t\t\treturn\n+\t\t\t}\n+\t\t}\n+\t}\n \tv.onVerify = func(ctx context.Context, _ string) {\n \t\tclose(verifyEntered)\n-\t\tselect {\n-\t\tcase \u003c-vulnEntered:\n-\t\tcase \u003c-ctx.Done():\n-\t\t}\n+\t\twaitAll(ctx)\n \t}\n \tcat.onLookupVuln = func(ctx context.Context, _ string) {\n \t\tclose(vulnEntered)\n-\t\tselect {\n-\t\tcase \u003c-verifyEntered:\n-\t\tcase \u003c-ctx.Done():\n-\t\t}\n+\t\twaitAll(ctx)\n+\t}\n+\tauthors.onLookup = func(ctx context.Context, _ domain.AuthorHandle) {\n+\t\tclose(authorEntered)\n+\t\twaitAll(ctx)\n \t}\n \n-\tloader := NewArtifactLoader(cat, v)\n+\tloader := NewArtifactLoader(cat, v, NewAuthorResolver(authors, nil, nil))\n \tctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)\n \tdefer cancel()\n \n \tgot, err := loader.Load(ctx, \"api@v1\")\n \tif err != nil {\n \t\tt.Fatalf(\"Load: %v\", err)\n \t}\n \twant := ArtifactSnapshot{\n-\t\tRecord:   rec,\n-\t\tSigCheck: domain.SignatureCheck{KeyID: \"releng\", State: domain.SignatureValid},\n-\t\tVulns:    rep,\n+\t\tRecord:      rec,\n+\t\tSigCheck:    domain.SignatureCheck{KeyID: \"releng\", State: domain.SignatureValid},\n+\t\tVulns:       rep,\n+\t\tBuilderRisk: 75,\n \t}\n \tif diff := cmp.Diff(want, got); diff != \"\" {\n \t\tt.Fatalf(\"snapshot mismatch (-want +got):\\n%s\", diff)\n \t}\n }\n \n func TestArtifactLoader_Load_errorHandling(t *testing.T) {\n-\tt.Run(\"missing artifact skips verify and vuln lookup\", func(t *testing.T) {\n+\tt.Run(\"missing artifact skips verify, vuln, and builder lookup\", func(t *testing.T) {\n \t\tcat := newFakeArtifactCatalog()\n \t\tv := newFakeDigestVerifier()\n-\t\tloader := NewArtifactLoader(cat, v)\n+\t\tauthors := \u0026stubAuthorLookup{}\n+\t\tloader := NewArtifactLoader(cat, v, NewAuthorResolver(authors, nil, nil))\n \n \t\tif _, err := loader.Load(context.Background(), \"missing@v1\"); !errors.Is(err, domain.ErrNotFound) {\n \t\t\tt.Fatalf(\"err = %v, want ErrNotFound\", err)\n \t\t}\n-\t\tif v.calls != 0 || len(cat.vulnCalls) != 0 {\n-\t\t\tt.Fatalf(\"expected 0 downstream calls, got verify=%d vulns=%v\", v.calls, cat.vulnCalls)\n+\t\tif v.calls != 0 || len(cat.vulnCalls) != 0 || authors.calls != 0 {\n+\t\t\tt.Fatalf(\"expected 0 downstream calls, got verify=%d vulns=%v authors=%d\", v.calls, cat.vulnCalls, authors.calls)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"empty BuiltBy skips author lookup\", func(t *testing.T) {\n+\t\tcat := newFakeArtifactCatalog()\n+\t\tcat.artifacts[\"api@v1\"] = domain.ArtifactRecord{ID: \"api@v1\", Digest: \"sha256:api\"}\n+\t\tcat.vulns[\"sha256:api\"] = domain.VulnReport{ArtifactID: \"api@v1\"}\n+\t\tauthors := \u0026stubAuthorLookup{}\n+\t\tloader := NewArtifactLoader(cat, newFakeDigestVerifier(), NewAuthorResolver(authors, nil, nil))\n+\n+\t\tsnap, err := loader.Load(context.Background(), \"api@v1\")\n+\t\tif err != nil {\n+\t\t\tt.Fatalf(\"Load: %v\", err)\n+\t\t}\n+\t\tif snap.BuilderRisk != 0 || authors.calls != 0 {\n+\t\t\tt.Fatalf(\"expected BuilderRisk=0 and 0 author lookups, got risk=%d calls=%d\", snap.BuilderRisk, authors.calls)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"propagates missing builder ErrNotFound\", func(t *testing.T) {\n+\t\tcat := newFakeArtifactCatalog()\n+\t\tcat.artifacts[\"api@v1\"] = domain.ArtifactRecord{ID: \"api@v1\", Digest: \"sha256:api\", BuiltBy: \"ghost\"}\n+\t\tcat.vulns[\"sha256:api\"] = domain.VulnReport{ArtifactID: \"api@v1\"}\n+\t\tloader := NewArtifactLoader(cat, newFakeDigestVerifier(), NewAuthorResolver(\u0026stubAuthorLookup{}, nil, nil))\n+\n+\t\tif _, err := loader.Load(context.Background(), \"api@v1\"); !errors.Is(err, domain.ErrNotFound) {\n+\t\t\tt.Fatalf(\"err = %v, want ErrNotFound\", err)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"propagates builder lookup backend error\", func(t *testing.T) {\n+\t\tboom := errors.New(\"directory unavailable\")\n+\t\tcat := newFakeArtifactCatalog()\n+\t\tcat.artifacts[\"api@v1\"] = domain.ArtifactRecord{ID: \"api@v1\", Digest: \"sha256:api\", BuiltBy: \"bob\"}\n+\t\tcat.vulns[\"sha256:api\"] = domain.VulnReport{ArtifactID: \"api@v1\"}\n+\t\tloader := NewArtifactLoader(cat, newFakeDigestVerifier(), NewAuthorResolver(\u0026stubAuthorLookup{err: boom}, nil, nil))\n+\n+\t\tif _, err := loader.Load(context.Background(), \"api@v1\"); !errors.Is(err, boom) {\n+\t\t\tt.Fatalf(\"err = %v, want %v\", err, boom)\n \t\t}\n \t})\n \n \tt.Run(\"propagates vuln lookup error\", func(t *testing.T) {\n \t\tboom := errors.New(\"scanner down\")\n \t\tcat := newFakeArtifactCatalog()\n \t\tcat.artifacts[\"api@v1\"] = domain.ArtifactRecord{ID: \"api@v1\", Digest: \"sha256:api\"}\n \t\tcat.vulnErr = boom\n-\t\tloader := NewArtifactLoader(cat, newFakeDigestVerifier())\n+\t\tloader := NewArtifactLoader(cat, newFakeDigestVerifier(), nil)\n \n \t\tif _, err := loader.Load(context.Background(), \"api@v1\"); !errors.Is(err, boom) {\n \t\t\tt.Fatalf(\"err = %v, want %v\", err, boom)\n \t\t}\n \t})\n \n \tt.Run(\"propagates verifier error\", func(t *testing.T) {\n \t\tboom := errors.New(\"keystore IO error\")\n \t\tcat := newFakeArtifactCatalog()\n \t\tcat.artifacts[\"api@v1\"] = domain.ArtifactRecord{\n \t\t\tID: \"api@v1\", Digest: \"sha256:api\", KeyID: \"releng\", Signature: \"sig\",\n \t\t}\n \t\tcat.vulns[\"sha256:api\"] = domain.VulnReport{ArtifactID: \"api@v1\"}\n \t\tv := newFakeDigestVerifier()\n \t\tv.err = boom\n-\t\tloader := NewArtifactLoader(cat, v)\n+\t\tloader := NewArtifactLoader(cat, v, nil)\n \n \t\tif _, err := loader.Load(context.Background(), \"api@v1\"); !errors.Is(err, boom) {\n \t\t\tt.Fatalf(\"err = %v, want %v\", err, boom)\n \t\t}\n \t})\n }\n \n func TestArtifactLoader_LoadMany_deduplicatesAndRunsConcurrently(t *testing.T) {\n \tcat := newFakeArtifactCatalog()\n \tv := newFakeDigestVerifier()\n+\tauthors := \u0026stubAuthorLookup{\n+\t\tprofiles: map[domain.AuthorHandle]domain.AuthorProfile{\n+\t\t\t\"bob\": {Handle: \"bob\", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1},\n+\t\t},\n+\t}\n \tv.keys[\"releng\"] = true\n \tfor _, id := range []domain.ArtifactID{\"api@v1\", \"worker@v1\"} {\n \t\td := \"sha256:\" + string(id)\n \t\tcat.artifacts[id] = domain.ArtifactRecord{\n-\t\t\tID: id, Digest: d, KeyID: \"releng\", Signature: \"sig-\" + string(id),\n+\t\t\tID: id, Digest: d, BuiltBy: \"bob\", KeyID: \"releng\", Signature: \"sig-\" + string(id),\n \t\t}\n \t\tcat.vulns[d] = domain.VulnReport{ArtifactID: id}\n \t\tv.valid[\"releng:\"+d+\":sig-\"+string(id)] = true\n \t}\n \n \t// Barrier proves the two unique artifacts are fetched concurrently.\n \tvar entered sync.WaitGroup\n \tentered.Add(2)\n \tcat.onLookupArt = func(ctx context.Context, _ domain.ArtifactID) {\n \t\tentered.Done()\n \t\tdone := make(chan struct{})\n \t\tgo func() {\n \t\t\tentered.Wait()\n \t\t\tclose(done)\n \t\t}()\n \t\tselect {\n \t\tcase \u003c-done:\n \t\tcase \u003c-ctx.Done():\n \t\t}\n \t}\n \n-\tloader := NewArtifactLoader(cat, v)\n+\tloader := NewArtifactLoader(cat, v, NewAuthorResolver(authors, nil, nil))\n \tctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)\n \tdefer cancel()\n \n \tgot, err := loader.LoadMany(ctx, []domain.ArtifactID{\"api@v1\", \"worker@v1\", \"api@v1\", \"worker@v1\"})\n \tif err != nil {\n \t\tt.Fatalf(\"LoadMany: %v\", err)\n \t}\n \tif len(got) != 2 {\n \t\tt.Fatalf(\"len(got) = %d, want 2\", len(got))\n \t}\n+\tif got[\"api@v1\"].BuilderRisk != 75 || got[\"worker@v1\"].BuilderRisk != 75 {\n+\t\tt.Fatalf(\"unexpected builder risks: api=%d worker=%d\", got[\"api@v1\"].BuilderRisk, got[\"worker@v1\"].BuilderRisk)\n+\t}\n \tif cat.artCalls[\"api@v1\"] != 1 || cat.artCalls[\"worker@v1\"] != 1 {\n \t\tt.Fatalf(\"expected 1 artifact lookup each, got %v\", cat.artCalls)\n \t}\n \tif cat.vulnCalls[\"sha256:api@v1\"] != 1 || cat.vulnCalls[\"sha256:worker@v1\"] != 1 {\n \t\tt.Fatalf(\"expected 1 vuln lookup each, got %v\", cat.vulnCalls)\n \t}\n \tif v.calls != 2 {\n \t\tt.Fatalf(\"expected 2 signature verifications total, got %d\", v.calls)\n \t}\n+\tif authors.byHandle[\"bob\"] != 1 {\n+\t\tt.Fatalf(\"expected 1 deduplicated builder lookup for bob across 2 artifacts, got %d\", authors.byHandle[\"bob\"])\n+\t}\n \n \t// Propagates errors from any unique artifact.\n \tcat.onLookupArt = nil\n \tif _, err := loader.LoadMany(context.Background(), []domain.ArtifactID{\"api@v1\", \"missing@v1\"}); !errors.Is(err, domain.ErrNotFound) {\n \t\tt.Fatalf(\"LoadMany missing err = %v, want ErrNotFound\", err)\n \t}\n }\n"
+          },
+          {
+            "path": "demo/conventional/author_test.go",
+            "name": "author_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "modified",
+            "added": 159,
+            "removed": 3,
+            "lines": 392,
+            "diff": "diff --git a/demo/conventional/author_test.go b/demo/conventional/author_test.go\nindex eea01fe..fc3a3f7 100644\n--- a/demo/conventional/author_test.go\n+++ b/demo/conventional/author_test.go\n@@ -1,236 +1,392 @@\n package conventional\n \n import (\n \t\"context\"\n \t\"errors\"\n+\t\"sync\"\n \t\"testing\"\n+\t\"time\"\n \n \t\"github.com/google/go-cmp/cmp\"\n \n \t\"github.com/dustinheestand/godi/demo/domain\"\n )\n \n type stubAuthorLookup struct {\n+\tmu       sync.Mutex\n \tprofiles map[domain.AuthorHandle]domain.AuthorProfile\n \terr      error\n \tcalls    int\n+\tbyHandle map[domain.AuthorHandle]int\n+\tonLookup func(ctx context.Context, handle domain.AuthorHandle)\n }\n \n-func (s *stubAuthorLookup) LookupAuthor(_ context.Context, handle domain.AuthorHandle) (domain.AuthorProfile, error) {\n+func (s *stubAuthorLookup) LookupAuthor(ctx context.Context, handle domain.AuthorHandle) (domain.AuthorProfile, error) {\n+\ts.mu.Lock()\n \ts.calls++\n-\tif s.err != nil {\n-\t\treturn domain.AuthorProfile{}, s.err\n+\tif s.byHandle == nil {\n+\t\ts.byHandle = make(map[domain.AuthorHandle]int)\n \t}\n+\ts.byHandle[handle]++\n \tp, ok := s.profiles[handle]\n+\terr := s.err\n+\thook := s.onLookup\n+\ts.mu.Unlock()\n+\n+\tif hook != nil {\n+\t\thook(ctx, handle)\n+\t}\n+\tif err != nil {\n+\t\treturn domain.AuthorProfile{}, err\n+\t}\n \tif !ok {\n \t\treturn domain.AuthorProfile{}, domain.ErrNotFound\n \t}\n \treturn p, nil\n }\n \n type stubEmailLookup struct {\n \temails map[string]domain.AuthorHandle\n \terr    error\n \tcalls  int\n }\n \n func (s *stubEmailLookup) LookupAuthorByEmail(_ context.Context, email string) (domain.AuthorHandle, error) {\n \ts.calls++\n \tif s.err != nil {\n \t\treturn \"\", s.err\n \t}\n \th, ok := s.emails[email]\n \tif !ok {\n \t\treturn \"\", domain.ErrNotFound\n \t}\n \treturn h, nil\n }\n \n type stubCommitLookup struct {\n \tcommits map[domain.CommitSHA]domain.CommitRecord\n \terr     error\n \tcalls   int\n }\n \n func (s *stubCommitLookup) LookupCommit(_ context.Context, sha domain.CommitSHA) (domain.CommitRecord, error) {\n \ts.calls++\n \tif s.err != nil {\n \t\treturn domain.CommitRecord{}, s.err\n \t}\n \trec, ok := s.commits[sha]\n \tif !ok {\n \t\treturn domain.CommitRecord{}, domain.ErrNotFound\n \t}\n \treturn rec, nil\n }\n \n func TestComputeAuthorRiskScore_boundaries(t *testing.T) {\n \tcases := []struct {\n \t\tname    string\n \t\tprofile domain.AuthorProfile\n \t\twant    domain.AuthorRiskScore\n \t}{\n \t\t{\n \t\t\tname:    \"veteran trained no incidents\",\n \t\t\tprofile: domain.AuthorProfile{TenureDays: 365, SecurityTrained: true},\n \t\t\twant:    0,\n \t\t},\n \t\t{\n \t\t\tname:    \"mid tenure just under 1 year\",\n \t\t\tprofile: domain.AuthorProfile{TenureDays: 364, SecurityTrained: true},\n \t\t\twant:    10,\n \t\t},\n \t\t{\n \t\t\tname:    \"mid tenure lower bound 90 days\",\n \t\t\tprofile: domain.AuthorProfile{TenureDays: 90, SecurityTrained: true},\n \t\t\twant:    10,\n \t\t},\n \t\t{\n \t\t\tname:    \"new hire under 90 days\",\n \t\t\tprofile: domain.AuthorProfile{TenureDays: 89, SecurityTrained: true},\n \t\t\twant:    20,\n \t\t},\n \t\t{\n \t\t\tname:    \"untrained veteran\",\n \t\t\tprofile: domain.AuthorProfile{TenureDays: 400, SecurityTrained: false},\n \t\t\twant:    30,\n \t\t},\n \t\t{\n \t\t\tname:    \"untrained veteran with one incident\",\n \t\t\tprofile: domain.AuthorProfile{TenureDays: 400, SecurityTrained: false, RecentIncidents: 1},\n \t\t\twant:    75,\n \t\t},\n \t\t{\n \t\t\tname:    \"capped at 100\",\n \t\t\tprofile: domain.AuthorProfile{TenureDays: 10, SecurityTrained: false, RecentIncidents: 3},\n \t\t\twant:    100,\n \t\t},\n \t}\n \n \tfor _, tc := range cases {\n \t\tt.Run(tc.name, func(t *testing.T) {\n \t\t\tif got := ComputeAuthorRiskScore(tc.profile); got != tc.want {\n \t\t\t\tt.Fatalf(\"ComputeAuthorRiskScore(%+v) = %d, want %d\", tc.profile, got, tc.want)\n \t\t\t}\n \t\t})\n \t}\n }\n \n func TestDeriveTrustLevel_boundaries(t *testing.T) {\n \tcases := []struct {\n \t\trisk domain.AuthorRiskScore\n \t\twant domain.TrustLevel\n \t}{\n \t\t{0, domain.TrustMaintainer},\n \t\t{1, domain.TrustTrusted},\n \t\t{15, domain.TrustTrusted},\n \t\t{16, domain.TrustStandard},\n \t\t{50, domain.TrustStandard},\n \t\t{79, domain.TrustStandard},\n \t\t{80, domain.TrustUntrusted},\n \t\t{100, domain.TrustUntrusted},\n \t}\n \n \tfor _, tc := range cases {\n \t\tif got := DeriveTrustLevel(tc.risk); got != tc.want {\n \t\t\tt.Fatalf(\"DeriveTrustLevel(%d) = %s, want %s\", tc.risk, got, tc.want)\n \t\t}\n \t}\n }\n \n func TestAuthorResolver_ResolveByHandle(t *testing.T) {\n \tauthors := \u0026stubAuthorLookup{\n \t\tprofiles: map[domain.AuthorHandle]domain.AuthorProfile{\n \t\t\t\"alice\": {Handle: \"alice\", TenureDays: 500, SecurityTrained: true},\n \t\t\t\"bob\":   {TenureDays: 200, SecurityTrained: true}, // empty Handle in profile should still resolve to requested handle\n \t\t},\n \t}\n \tresolver := NewAuthorResolver(authors, nil, nil)\n \n \tgot, err := resolver.ResolveByHandle(context.Background(), \"bob\")\n \tif err != nil {\n \t\tt.Fatalf(\"ResolveByHandle: %v\", err)\n \t}\n \twant := AuthorStanding{Handle: \"bob\", Risk: 10, Trust: domain.TrustTrusted}\n \tif diff := cmp.Diff(want, got); diff != \"\" {\n \t\tt.Fatalf(\"standing mismatch (-want +got):\\n%s\", diff)\n \t}\n \n \tif _, err := resolver.ResolveByHandle(context.Background(), \"missing\"); !errors.Is(err, domain.ErrNotFound) {\n \t\tt.Fatalf(\"missing handle err = %v, want ErrNotFound\", err)\n \t}\n }\n \n func TestAuthorResolver_ResolveByCommit(t *testing.T) {\n \tt.Run(\"resolves commit to email to author standing\", func(t *testing.T) {\n \t\tauthors := \u0026stubAuthorLookup{\n \t\t\tprofiles: map[domain.AuthorHandle]domain.AuthorProfile{\n \t\t\t\t\"alice\": {Handle: \"alice\", TenureDays: 500, SecurityTrained: true},\n \t\t\t},\n \t\t}\n \t\temails := \u0026stubEmailLookup{emails: map[string]domain.AuthorHandle{\"alice@example.com\": \"alice\"}}\n \t\tcommits := \u0026stubCommitLookup{\n \t\t\tcommits: map[domain.CommitSHA]domain.CommitRecord{\n \t\t\t\t\"abc123\": {SHA: \"abc123\", AuthorEmail: \"alice@example.com\"},\n \t\t\t},\n \t\t}\n \t\tresolver := NewAuthorResolver(authors, emails, commits)\n \n \t\tgot, err := resolver.ResolveByCommit(context.Background(), \"abc123\")\n \t\tif err != nil {\n \t\t\tt.Fatalf(\"ResolveByCommit: %v\", err)\n \t\t}\n \t\twant := AuthorStanding{Handle: \"alice\", Risk: 0, Trust: domain.TrustMaintainer}\n \t\tif diff := cmp.Diff(want, got); diff != \"\" {\n \t\t\tt.Fatalf(\"standing mismatch (-want +got):\\n%s\", diff)\n \t\t}\n \t})\n \n \tt.Run(\"missing commit short-circuits before email and author lookup\", func(t *testing.T) {\n \t\tauthors := \u0026stubAuthorLookup{}\n \t\temails := \u0026stubEmailLookup{}\n \t\tcommits := \u0026stubCommitLookup{}\n \t\tresolver := NewAuthorResolver(authors, emails, commits)\n \n \t\tif _, err := resolver.ResolveByCommit(context.Background(), \"000000\"); !errors.Is(err, domain.ErrNotFound) {\n \t\t\tt.Fatalf(\"err = %v, want ErrNotFound\", err)\n \t\t}\n \t\tif emails.calls != 0 || authors.calls != 0 {\n \t\t\tt.Fatalf(\"expected 0 downstream lookups, got emails=%d authors=%d\", emails.calls, authors.calls)\n \t\t}\n \t})\n \n \tt.Run(\"missing email short-circuits before author lookup\", func(t *testing.T) {\n \t\tauthors := \u0026stubAuthorLookup{}\n \t\temails := \u0026stubEmailLookup{}\n \t\tcommits := \u0026stubCommitLookup{\n \t\t\tcommits: map[domain.CommitSHA]domain.CommitRecord{\n \t\t\t\t\"abc123\": {SHA: \"abc123\", AuthorEmail: \"ghost@example.com\"},\n \t\t\t},\n \t\t}\n \t\tresolver := NewAuthorResolver(authors, emails, commits)\n \n \t\tif _, err := resolver.ResolveByCommit(context.Background(), \"abc123\"); !errors.Is(err, domain.ErrNotFound) {\n \t\t\tt.Fatalf(\"err = %v, want ErrNotFound\", err)\n \t\t}\n \t\tif authors.calls != 0 {\n \t\t\tt.Fatalf(\"expected 0 author lookups, got %d\", authors.calls)\n \t\t}\n \t})\n \n \tt.Run(\"propagates author lookup failure after commit and email resolve\", func(t *testing.T) {\n \t\tboom := errors.New(\"directory unavailable\")\n \t\tauthors := \u0026stubAuthorLookup{err: boom}\n \t\temails := \u0026stubEmailLookup{emails: map[string]domain.AuthorHandle{\"alice@example.com\": \"alice\"}}\n \t\tcommits := \u0026stubCommitLookup{\n \t\t\tcommits: map[domain.CommitSHA]domain.CommitRecord{\n \t\t\t\t\"abc123\": {SHA: \"abc123\", AuthorEmail: \"alice@example.com\"},\n \t\t\t},\n \t\t}\n \t\tresolver := NewAuthorResolver(authors, emails, commits)\n \n \t\tif _, err := resolver.ResolveByCommit(context.Background(), \"abc123\"); !errors.Is(err, boom) {\n \t\t\tt.Fatalf(\"err = %v, want %v\", err, boom)\n \t\t}\n \t})\n }\n+\n+func TestAuthorScope_deduplicatesConcurrentlyAndIsolatesWaiterCancellation(t *testing.T) {\n+\tt.Run(\"coalesces concurrent and repeated lookups including ResolveByCommit\", func(t *testing.T) {\n+\t\tentered := make(chan struct{})\n+\t\trelease := make(chan struct{})\n+\t\tauthors := \u0026stubAuthorLookup{\n+\t\t\tprofiles: map[domain.AuthorHandle]domain.AuthorProfile{\n+\t\t\t\t\"alice\": {Handle: \"alice\", TenureDays: 500, SecurityTrained: true},\n+\t\t\t},\n+\t\t\tonLookup: func(ctx context.Context, _ domain.AuthorHandle) {\n+\t\t\t\tclose(entered)\n+\t\t\t\tselect {\n+\t\t\t\tcase \u003c-release:\n+\t\t\t\tcase \u003c-ctx.Done():\n+\t\t\t\t}\n+\t\t\t},\n+\t\t}\n+\t\temails := \u0026stubEmailLookup{emails: map[string]domain.AuthorHandle{\"alice@example.com\": \"alice\"}}\n+\t\tcommits := \u0026stubCommitLookup{\n+\t\t\tcommits: map[domain.CommitSHA]domain.CommitRecord{\n+\t\t\t\t\"sha-1\": {SHA: \"sha-1\", AuthorEmail: \"alice@example.com\"},\n+\t\t\t},\n+\t\t}\n+\t\tresolver := NewAuthorResolver(authors, emails, commits)\n+\t\tscope := resolver.NewScope(context.Background())\n+\t\tdefer scope.Wait()\n+\n+\t\tvar wg sync.WaitGroup\n+\t\tresults := make([]AuthorStanding, 3)\n+\t\terrs := make([]error, 3)\n+\n+\t\twg.Go(func() {\n+\t\t\tresults[0], errs[0] = scope.ResolveByHandle(context.Background(), \"alice\")\n+\t\t})\n+\t\t\u003c-entered\n+\t\twg.Go(func() {\n+\t\t\tresults[1], errs[1] = scope.ResolveByHandle(context.Background(), \"alice\")\n+\t\t})\n+\t\twg.Go(func() {\n+\t\t\tresults[2], errs[2] = scope.ResolveByCommit(context.Background(), \"sha-1\")\n+\t\t})\n+\t\tclose(release)\n+\t\twg.Wait()\n+\n+\t\twant := AuthorStanding{Handle: \"alice\", Risk: 0, Trust: domain.TrustMaintainer}\n+\t\tfor i := range results {\n+\t\t\tif errs[i] != nil {\n+\t\t\t\tt.Fatalf(\"caller %d err = %v\", i, errs[i])\n+\t\t\t}\n+\t\t\tif diff := cmp.Diff(want, results[i]); diff != \"\" {\n+\t\t\t\tt.Fatalf(\"caller %d mismatch (-want +got):\\n%s\", i, diff)\n+\t\t\t}\n+\t\t}\n+\t\t// Repeated post-completion lookup also hits cache.\n+\t\tcached, err := scope.ResolveByHandle(context.Background(), \"alice\")\n+\t\tif err != nil || cached != want {\n+\t\t\tt.Fatalf(\"cached = (%+v, %v), want (%+v, nil)\", cached, err, want)\n+\t\t}\n+\t\tif authors.byHandle[\"alice\"] != 1 {\n+\t\t\tt.Fatalf(\"expected 1 LookupAuthor call for alice, got %d\", authors.byHandle[\"alice\"])\n+\t\t}\n+\t})\n+\n+\tt.Run(\"distinct handles run concurrently and waiter cancellation does not poison siblings\", func(t *testing.T) {\n+\t\taliceEntered := make(chan struct{})\n+\t\tbobEntered := make(chan struct{})\n+\t\treleaseAlice := make(chan struct{})\n+\t\tauthors := \u0026stubAuthorLookup{\n+\t\t\tprofiles: map[domain.AuthorHandle]domain.AuthorProfile{\n+\t\t\t\t\"alice\": {Handle: \"alice\", TenureDays: 500, SecurityTrained: true},\n+\t\t\t\t\"bob\":   {Handle: \"bob\", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1},\n+\t\t\t},\n+\t\t\tonLookup: func(ctx context.Context, h domain.AuthorHandle) {\n+\t\t\t\tif h == \"alice\" {\n+\t\t\t\t\tclose(aliceEntered)\n+\t\t\t\t\tselect {\n+\t\t\t\t\tcase \u003c-releaseAlice:\n+\t\t\t\t\tcase \u003c-ctx.Done():\n+\t\t\t\t\t}\n+\t\t\t\t\treturn\n+\t\t\t\t}\n+\t\t\t\tclose(bobEntered)\n+\t\t\t\tselect {\n+\t\t\t\tcase \u003c-aliceEntered:\n+\t\t\t\tcase \u003c-ctx.Done():\n+\t\t\t\t}\n+\t\t\t},\n+\t\t}\n+\t\tresolver := NewAuthorResolver(authors, nil, nil)\n+\t\tbaseCtx, baseCancel := context.WithTimeout(context.Background(), 2*time.Second)\n+\t\tdefer baseCancel()\n+\t\tscope := resolver.NewScope(baseCtx)\n+\t\tdefer scope.Wait()\n+\n+\t\twaiterCtx, waiterCancel := context.WithCancel(context.Background())\n+\t\tcanceledErrCh := make(chan error, 1)\n+\t\tgo func() {\n+\t\t\t_, err := scope.ResolveByHandle(waiterCtx, \"alice\")\n+\t\t\tcanceledErrCh \u003c- err\n+\t\t}()\n+\t\t\u003c-aliceEntered\n+\n+\t\t// Start bob concurrently with alice; bob completes once alice has entered.\n+\t\tbobStanding, err := scope.ResolveByHandle(baseCtx, \"bob\")\n+\t\tif err != nil || bobStanding.Risk != 75 {\n+\t\t\tt.Fatalf(\"bob = (%+v, %v), want risk 75\", bobStanding, err)\n+\t\t}\n+\n+\t\t// Cancel only the first waiter while a second waiter shares the same alice lookup.\n+\t\tsiblingRes := make(chan AuthorStanding, 1)\n+\t\tsiblingErr := make(chan error, 1)\n+\t\tgo func() {\n+\t\t\tst, err := scope.ResolveByHandle(baseCtx, \"alice\")\n+\t\t\tsiblingRes \u003c- st\n+\t\t\tsiblingErr \u003c- err\n+\t\t}()\n+\t\twaiterCancel()\n+\t\tif err := \u003c-canceledErrCh; !errors.Is(err, context.Canceled) {\n+\t\t\tt.Fatalf(\"canceled waiter err = %v, want context.Canceled\", err)\n+\t\t}\n+\n+\t\tclose(releaseAlice)\n+\t\tif err := \u003c-siblingErr; err != nil {\n+\t\t\tt.Fatalf(\"sibling waiter err = %v, want nil\", err)\n+\t\t}\n+\t\tif st := \u003c-siblingRes; st.Handle != \"alice\" || st.Risk != 0 {\n+\t\t\tt.Fatalf(\"unexpected sibling standing: %+v\", st)\n+\t\t}\n+\t})\n+\n+\tt.Run(\"ResolveByCommit propagates commit lookup error\", func(t *testing.T) {\n+\t\tresolver := NewAuthorResolver(\u0026stubAuthorLookup{}, \u0026stubEmailLookup{}, \u0026stubCommitLookup{})\n+\t\tscope := resolver.NewScope(context.Background())\n+\t\tdefer scope.Wait()\n+\t\tif _, err := scope.ResolveByCommit(context.Background(), \"missing\"); !errors.Is(err, domain.ErrNotFound) {\n+\t\t\tt.Fatalf(\"err = %v, want ErrNotFound\", err)\n+\t\t}\n+\t})\n+}\n"
+          },
+          {
+            "path": "demo/conventional/evaluator_test.go",
+            "name": "evaluator_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "modified",
+            "added": 50,
+            "removed": 2,
+            "lines": 197,
+            "diff": "diff --git a/demo/conventional/evaluator_test.go b/demo/conventional/evaluator_test.go\nindex 2156aca..85a2059 100644\n--- a/demo/conventional/evaluator_test.go\n+++ b/demo/conventional/evaluator_test.go\n@@ -1,149 +1,197 @@\n package conventional\n \n import (\n \t\"testing\"\n \t\"time\"\n \n \t\"github.com/google/go-cmp/cmp\"\n \n \t\"github.com/dustinheestand/godi/demo/domain\"\n )\n \n func TestPolicyEvaluator_defaultsAndExplicitEmptySlices(t *testing.T) {\n \tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n \n \tt.Run(\"nil slices apply default policies\", func(t *testing.T) {\n \t\teval := NewPolicyEvaluator(nil, nil, 24*time.Hour)\n \t\tdecision := eval.EvaluateGate(GateEvalInput{\n \t\t\tAuthor: \"alice\",\n \t\t\tTrust:  domain.TrustMaintainer,\n \t\t\tEnv:    domain.EnvDev,\n \t\t\tCaller: domain.Caller{Subject: \"ci\"},\n \t\t\tNow:    now,\n \t\t}, []ArtifactSnapshot{\n \t\t\t{Record: domain.ArtifactRecord{ID: \"api@v1\", Digest: \"sha256:api\", CommitSHA: \"abc\", CreatedAt: now}},\n \t\t})\n \t\tif len(decision.GateVerdicts) != 3 {\n \t\t\tt.Fatalf(\"got %d gate verdicts, want 3\", len(decision.GateVerdicts))\n \t\t}\n-\t\tif len(decision.Assessments[0].Verdicts) != 5 {\n-\t\t\tt.Fatalf(\"got %d artifact verdicts, want 5\", len(decision.Assessments[0].Verdicts))\n+\t\tif len(decision.Assessments[0].Verdicts) != 6 {\n+\t\t\tt.Fatalf(\"got %d artifact verdicts, want 6\", len(decision.Assessments[0].Verdicts))\n \t\t}\n \t})\n \n \tt.Run(\"explicit empty slices evaluate zero policies and clone inputs\", func(t *testing.T) {\n \t\tgatePolicies := []GatePolicy{}\n \t\tartPolicies := []ArtifactPolicy{}\n \t\teval := NewPolicyEvaluator(gatePolicies, artPolicies, 24*time.Hour)\n \n \t\tdecision := eval.EvaluateGate(GateEvalInput{\n \t\t\tAuthor: \"eve\",\n \t\t\tRisk:   100,\n \t\t\tTrust:  domain.TrustUntrusted,\n \t\t\tEnv:    domain.EnvProd,\n \t\t\tNow:    now,\n \t\t}, []ArtifactSnapshot{\n \t\t\t{Record: domain.ArtifactRecord{ID: \"bad@v1-dev\", Digest: \"sha256:bad\"}},\n \t\t})\n \t\tif !decision.Allowed {\n \t\t\tt.Fatalf(\"expected decision Allowed=true with empty policy slices: %+v\", decision)\n \t\t}\n \t\tif len(decision.GateVerdicts) != 0 || len(decision.Assessments[0].Verdicts) != 0 {\n \t\t\tt.Fatalf(\"expected 0 verdicts, got gate=%d art=%d\", len(decision.GateVerdicts), len(decision.Assessments[0].Verdicts))\n \t\t}\n \t})\n }\n \n func TestPolicyEvaluator_EvaluateGate_sortsVerdictsAndOrdersBlockers(t *testing.T) {\n \teval := NewPolicyEvaluator(\n \t\t[]GatePolicy{\n \t\t\tfunc(GateEvalInput) domain.PolicyVerdict {\n \t\t\t\treturn domain.PolicyVerdict{Policy: \"z-gate\", Passed: false, Reason: \"z fail\"}\n \t\t\t},\n \t\t\tfunc(GateEvalInput) domain.PolicyVerdict {\n \t\t\t\treturn domain.PolicyVerdict{Policy: \"a-gate\", Passed: false, Reason: \"a fail\"}\n \t\t\t},\n \t\t\tfunc(GateEvalInput) domain.PolicyVerdict {\n \t\t\t\treturn domain.PolicyVerdict{Policy: \"m-gate\", Passed: true, Reason: \"ok\"}\n \t\t\t},\n \t\t},\n \t\t[]ArtifactPolicy{\n \t\t\tfunc(in ArtifactEvalInput) domain.PolicyVerdict {\n \t\t\t\treturn domain.PolicyVerdict{Policy: \"z-art\", Passed: in.Artifact.ID == \"good@v1\", Reason: \"z art fail\"}\n \t\t\t},\n \t\t\tfunc(in ArtifactEvalInput) domain.PolicyVerdict {\n \t\t\t\treturn domain.PolicyVerdict{Policy: \"a-art\", Passed: in.Artifact.ID == \"good@v1\", Reason: \"a art fail\"}\n \t\t\t},\n \t\t},\n \t\t0,\n \t)\n \n \tdecision := eval.EvaluateGate(GateEvalInput{\n \t\tAuthor: \"alice\",\n \t\tTrust:  domain.TrustMaintainer,\n \t\tEnv:    domain.EnvProd,\n \t\tCaller: domain.Caller{Subject: \"ci\"},\n \t}, []ArtifactSnapshot{\n \t\t{Record: domain.ArtifactRecord{ID: \"good@v1\", Digest: \"sha256:good\"}},\n \t\t{Record: domain.ArtifactRecord{ID: \"bad@v1\", Digest: \"sha256:bad\"}},\n \t})\n \n \tif decision.Allowed {\n \t\tt.Fatal(\"expected decision to be blocked\")\n \t}\n \tif !decision.Assessments[0].Allowed || decision.Assessments[1].Allowed {\n \t\tt.Fatalf(\"unexpected assessment allowed flags: good=%v bad=%v\",\n \t\t\tdecision.Assessments[0].Allowed, decision.Assessments[1].Allowed)\n \t}\n \twantReasons := []string{\n \t\t\"[a-gate]: a fail\",\n \t\t\"[z-gate]: z fail\",\n \t\t\"bad@v1 [a-art]: a art fail\",\n \t\t\"bad@v1 [z-art]: z art fail\",\n \t}\n \tif diff := cmp.Diff(wantReasons, decision.BlockingReasons); diff != \"\" {\n \t\tt.Fatalf(\"BlockingReasons mismatch (-want +got):\\n%s\", diff)\n \t}\n }\n \n func TestPolicyEvaluator_EvaluateBatch_reusesSnapshotsPerTargetEnv(t *testing.T) {\n \tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n \teval := NewPolicyEvaluator(nil, nil, 24*time.Hour)\n \n \tsnapshots := map[domain.ArtifactID]ArtifactSnapshot{\n \t\t\"signed@v1\": {\n \t\t\tRecord:   domain.ArtifactRecord{ID: \"signed@v1\", Digest: \"sha256:signed\", CommitSHA: \"abc\", CreatedAt: now.Add(-time.Hour)},\n \t\t\tSigCheck: domain.SignatureCheck{KeyID: \"releng\", State: domain.SignatureValid},\n \t\t},\n \t\t\"unsigned@v1\": {\n \t\t\tRecord:   domain.ArtifactRecord{ID: \"unsigned@v1\", Digest: \"sha256:unsigned\", CommitSHA: \"def\", CreatedAt: now.Add(-time.Hour)},\n \t\t\tSigCheck: domain.SignatureCheck{State: domain.SignatureUnsigned},\n \t\t},\n \t}\n \n \tgot := eval.EvaluateBatch(BatchEvalInput{\n \t\tAuthor: \"alice\",\n \t\tTrust:  domain.TrustMaintainer,\n \t\tCaller: domain.Caller{Subject: \"dashboard\", Team: \"platform\"},\n \t\tNow:    now,\n \t\tDeployments: []DeploymentTarget{\n \t\t\t{Env: domain.EnvStaging, Artifacts: []domain.ArtifactID{\"signed@v1\", \"unsigned@v1\"}},\n \t\t\t{Env: domain.EnvProd, Artifacts: []domain.ArtifactID{\"signed@v1\", \"unsigned@v1\"}},\n \t\t},\n \t\tSnapshots: snapshots,\n \t})\n \n \tif got.Allowed {\n \t\tt.Fatal(\"expected overall batch to be blocked because prod requires signed artifacts\")\n \t}\n \tif !got.Deployments[0].Allowed || got.Deployments[0].BlockingReasons != nil {\n \t\tt.Fatalf(\"expected staging deployment allowed without blockers, got %+v\", got.Deployments[0])\n \t}\n \tif got.Deployments[1].Allowed {\n \t\tt.Fatalf(\"expected prod deployment blocked, got %+v\", got.Deployments[1])\n \t}\n \twantBlockers := []string{\"unsigned@v1 [signature]: prod requires signed artifacts\"}\n \tif diff := cmp.Diff(wantBlockers, got.Deployments[1].BlockingReasons); diff != \"\" {\n \t\tt.Fatalf(\"prod blockers mismatch (-want +got):\\n%s\", diff)\n \t}\n }\n+\n+func TestPolicyEvaluator_artifactBuilderRiskBlocksProdOnly(t *testing.T) {\n+\tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n+\teval := NewPolicyEvaluator(nil, nil, 24*time.Hour)\n+\n+\tsafeSnap := ArtifactSnapshot{\n+\t\tRecord:      domain.ArtifactRecord{ID: \"safe@v1\", Digest: \"sha256:safe\", CommitSHA: \"abc\", BuiltBy: \"alice\", CreatedAt: now.Add(-time.Hour)},\n+\t\tSigCheck:    domain.SignatureCheck{KeyID: \"releng\", State: domain.SignatureValid},\n+\t\tBuilderRisk: 45,\n+\t}\n+\triskySnap := ArtifactSnapshot{\n+\t\tRecord:      domain.ArtifactRecord{ID: \"risky@v1\", Digest: \"sha256:risky\", CommitSHA: \"def\", BuiltBy: \"bob\", CreatedAt: now.Add(-time.Hour)},\n+\t\tSigCheck:    domain.SignatureCheck{KeyID: \"releng\", State: domain.SignatureValid},\n+\t\tBuilderRisk: 75,\n+\t}\n+\n+\t// Gate evaluation blocks prod when any artifact builder has risk \u003e= 50, while passing safe artifacts.\n+\tprodGate := eval.EvaluateGate(GateEvalInput{\n+\t\tAuthor: \"alice\", Risk: 0, Trust: domain.TrustMaintainer, Env: domain.EnvProd,\n+\t\tCaller: domain.Caller{Subject: \"ci\"}, Now: now,\n+\t}, []ArtifactSnapshot{safeSnap, riskySnap})\n+\tif prodGate.Allowed || !prodGate.Assessments[0].Allowed || prodGate.Assessments[1].Allowed {\n+\t\tt.Fatalf(\"unexpected prod gate decision: %+v\", prodGate)\n+\t}\n+\twantReasons := []string{`risky@v1 [artifact-builder-risk]: artifact builder \"bob\" risk score 75 meets or exceeds prod limit 50`}\n+\tif diff := cmp.Diff(wantReasons, prodGate.BlockingReasons); diff != \"\" {\n+\t\tt.Fatalf(\"prod gate blockers mismatch (-want +got):\\n%s\", diff)\n+\t}\n+\n+\t// Batch evaluation allows staging and blocks only prod for riskySnap.\n+\tbatch := eval.EvaluateBatch(BatchEvalInput{\n+\t\tAuthor: \"alice\", Trust: domain.TrustMaintainer, Caller: domain.Caller{Subject: \"dash\"}, Now: now,\n+\t\tDeployments: []DeploymentTarget{\n+\t\t\t{Env: domain.EnvStaging, Artifacts: []domain.ArtifactID{\"safe@v1\", \"risky@v1\"}},\n+\t\t\t{Env: domain.EnvProd, Artifacts: []domain.ArtifactID{\"safe@v1\", \"risky@v1\"}},\n+\t\t},\n+\t\tSnapshots: map[domain.ArtifactID]ArtifactSnapshot{\n+\t\t\t\"safe@v1\":  safeSnap,\n+\t\t\t\"risky@v1\": riskySnap,\n+\t\t},\n+\t})\n+\tif batch.Allowed || !batch.Deployments[0].Allowed || batch.Deployments[1].Allowed {\n+\t\tt.Fatalf(\"unexpected batch result: %+v\", batch)\n+\t}\n+\tif diff := cmp.Diff(wantReasons, batch.Deployments[1].BlockingReasons); diff != \"\" {\n+\t\tt.Fatalf(\"prod batch blockers mismatch (-want +got):\\n%s\", diff)\n+\t}\n+}\n"
+          },
+          {
+            "path": "demo/conventional/policies_test.go",
+            "name": "policies_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "modified",
+            "added": 42,
+            "removed": 0,
+            "lines": 260,
+            "diff": "diff --git a/demo/conventional/policies_test.go b/demo/conventional/policies_test.go\nindex 6bd6cf3..db3edd8 100644\n--- a/demo/conventional/policies_test.go\n+++ b/demo/conventional/policies_test.go\n@@ -1,218 +1,260 @@\n package conventional\n \n import (\n \t\"regexp\"\n \t\"testing\"\n \t\"time\"\n \n \t\"github.com/google/go-cmp/cmp\"\n \n \t\"github.com/dustinheestand/godi/demo/domain\"\n )\n \n func TestFreezeWindowPolicy_cases(t *testing.T) {\n \tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n \tactiveWindow := domain.FreezeWindow{\n \t\tStart:  now.Add(-time.Hour),\n \t\tEnd:    now.Add(time.Hour),\n \t\tReason: \"holiday freeze\",\n \t}\n \n \tcases := []struct {\n \t\tname string\n \t\tin   GateEvalInput\n \t\twant domain.PolicyVerdict\n \t}{\n \t\t{\n \t\t\tname: \"non-prod ignores active freeze\",\n \t\t\tin:   GateEvalInput{Env: domain.EnvStaging, Freeze: activeWindow, Now: now},\n \t\t\twant: domain.PolicyVerdict{Policy: \"freeze-window\", Passed: true, Reason: \"no active prod freeze\"},\n \t\t},\n \t\t{\n \t\t\tname: \"zero freeze window passes\",\n \t\t\tin:   GateEvalInput{Env: domain.EnvProd, Now: now},\n \t\t\twant: domain.PolicyVerdict{Policy: \"freeze-window\", Passed: true, Reason: \"no active prod freeze\"},\n \t\t},\n \t\t{\n \t\t\tname: \"before start passes\",\n \t\t\tin:   GateEvalInput{Env: domain.EnvProd, Freeze: activeWindow, Now: activeWindow.Start.Add(-time.Second)},\n \t\t\twant: domain.PolicyVerdict{Policy: \"freeze-window\", Passed: true, Reason: \"no active prod freeze\"},\n \t\t},\n \t\t{\n \t\t\tname: \"exactly at end passes\",\n \t\t\tin:   GateEvalInput{Env: domain.EnvProd, Freeze: activeWindow, Now: activeWindow.End},\n \t\t\twant: domain.PolicyVerdict{Policy: \"freeze-window\", Passed: true, Reason: \"no active prod freeze\"},\n \t\t},\n \t\t{\n \t\t\tname: \"exactly at start blocks\",\n \t\t\tin: GateEvalInput{\n \t\t\t\tEnv: domain.EnvProd, Freeze: activeWindow, Now: activeWindow.Start,\n \t\t\t\tTrust: domain.TrustMaintainer, Caller: domain.Caller{Team: \"platform\"},\n \t\t\t},\n \t\t\twant: domain.PolicyVerdict{\n \t\t\t\tPolicy: \"freeze-window\",\n \t\t\t\tPassed: false,\n \t\t\t\tReason: \"holiday freeze (requires maintainer trust and oncall caller, got maintainer/platform)\",\n \t\t\t},\n \t\t},\n \t\t{\n \t\t\tname: \"oncall non-maintainer is blocked\",\n \t\t\tin: GateEvalInput{\n \t\t\t\tEnv: domain.EnvProd, Freeze: activeWindow, Now: now,\n \t\t\t\tTrust: domain.TrustTrusted, Caller: domain.Caller{Team: \"oncall\"},\n \t\t\t},\n \t\t\twant: domain.PolicyVerdict{\n \t\t\t\tPolicy: \"freeze-window\",\n \t\t\t\tPassed: false,\n \t\t\t\tReason: \"holiday freeze (requires maintainer trust and oncall caller, got trusted/oncall)\",\n \t\t\t},\n \t\t},\n \t\t{\n \t\t\tname: \"oncall maintainer overrides active freeze\",\n \t\t\tin: GateEvalInput{\n \t\t\t\tEnv: domain.EnvProd, Freeze: activeWindow, Now: now,\n \t\t\t\tTrust: domain.TrustMaintainer, Caller: domain.Caller{Team: \"oncall\"},\n \t\t\t},\n \t\t\twant: domain.PolicyVerdict{\n \t\t\t\tPolicy: \"freeze-window\",\n \t\t\t\tPassed: true,\n \t\t\t\tReason: \"emergency freeze override granted for oncall maintainer\",\n \t\t\t},\n \t\t},\n \t\t{\n \t\t\tname: \"empty reason uses default message\",\n \t\t\tin: GateEvalInput{\n \t\t\t\tEnv:    domain.EnvProd,\n \t\t\t\tFreeze: domain.FreezeWindow{Start: now.Add(-time.Hour), End: now.Add(time.Hour)},\n \t\t\t\tNow:    now,\n \t\t\t\tTrust:  domain.TrustStandard,\n \t\t\t\tCaller: domain.Caller{Team: \"eng\"},\n \t\t\t},\n \t\t\twant: domain.PolicyVerdict{\n \t\t\t\tPolicy: \"freeze-window\",\n \t\t\t\tPassed: false,\n \t\t\t\tReason: \"production freeze active (requires maintainer trust and oncall caller, got standard/eng)\",\n \t\t\t},\n \t\t},\n \t}\n \n \tfor _, tc := range cases {\n \t\tt.Run(tc.name, func(t *testing.T) {\n \t\t\tif diff := cmp.Diff(tc.want, FreezeWindowPolicy(tc.in)); diff != \"\" {\n \t\t\t\tt.Fatalf(\"verdict mismatch (-want +got):\\n%s\", diff)\n \t\t\t}\n \t\t})\n \t}\n }\n \n func TestAuthorPolicies_cases(t *testing.T) {\n \tt.Run(\"AuthorRiskPolicy\", func(t *testing.T) {\n \t\tif v := AuthorRiskPolicy(GateEvalInput{Env: domain.EnvDev, Risk: 100}); !v.Passed {\n \t\t\tt.Fatalf(\"dev should pass: %+v\", v)\n \t\t}\n \t\tif v := AuthorRiskPolicy(GateEvalInput{Env: domain.EnvProd, Risk: 49}); !v.Passed {\n \t\t\tt.Fatalf(\"prod risk 49 should pass: %+v\", v)\n \t\t}\n \t\tif v := AuthorRiskPolicy(GateEvalInput{Env: domain.EnvProd, Risk: 50}); v.Passed {\n \t\t\tt.Fatalf(\"prod risk 50 should fail: %+v\", v)\n \t\t}\n \t})\n \n \tt.Run(\"AuthorTrustPolicy\", func(t *testing.T) {\n \t\tif v := AuthorTrustPolicy(GateEvalInput{Env: domain.EnvStaging, Author: \"eve\", Trust: domain.TrustUntrusted}); !v.Passed {\n \t\t\tt.Fatalf(\"staging untrusted should pass: %+v\", v)\n \t\t}\n \t\tif v := AuthorTrustPolicy(GateEvalInput{Env: domain.EnvProd, Author: \"bob\", Trust: domain.TrustStandard}); !v.Passed {\n \t\t\tt.Fatalf(\"prod standard should pass: %+v\", v)\n \t\t}\n \t\tgot := AuthorTrustPolicy(GateEvalInput{Env: domain.EnvProd, Author: \"eve\", Trust: domain.TrustUntrusted})\n \t\twant := domain.PolicyVerdict{\n \t\t\tPolicy: \"author-trust\",\n \t\t\tPassed: false,\n \t\t\tReason: `author \"eve\" has untrusted standing for prod`,\n \t\t}\n \t\tif diff := cmp.Diff(want, got); diff != \"\" {\n \t\t\tt.Fatalf(\"mismatch (-want +got):\\n%s\", diff)\n \t\t}\n \t})\n }\n \n func TestArtifactPolicies_cases(t *testing.T) {\n \tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n \n \tt.Run(\"SignaturePolicy\", func(t *testing.T) {\n \t\tcases := []struct {\n \t\t\tname   string\n \t\t\tin     ArtifactEvalInput\n \t\t\tpassed bool\n \t\t}{\n \t\t\t{\"valid\", ArtifactEvalInput{Env: domain.EnvProd, SigCheck: domain.SignatureCheck{KeyID: \"k\", State: domain.SignatureValid}}, true},\n \t\t\t{\"untrusted in dev\", ArtifactEvalInput{Env: domain.EnvDev, SigCheck: domain.SignatureCheck{KeyID: \"k\", State: domain.SignatureUntrustedKey}}, false},\n \t\t\t{\"invalid in dev\", ArtifactEvalInput{Env: domain.EnvDev, SigCheck: domain.SignatureCheck{KeyID: \"k\", State: domain.SignatureInvalid}}, false},\n \t\t\t{\"unsigned prod\", ArtifactEvalInput{Env: domain.EnvProd, Trust: domain.TrustMaintainer}, false},\n \t\t\t{\"unsigned staging trusted\", ArtifactEvalInput{Env: domain.EnvStaging, Trust: domain.TrustTrusted}, false},\n \t\t\t{\"unsigned staging maintainer\", ArtifactEvalInput{Env: domain.EnvStaging, Trust: domain.TrustMaintainer}, true},\n \t\t\t{\"unsigned dev untrusted\", ArtifactEvalInput{Env: domain.EnvDev, Trust: domain.TrustUntrusted}, true},\n \t\t}\n \t\tfor _, tc := range cases {\n \t\t\tt.Run(tc.name, func(t *testing.T) {\n \t\t\t\tif got := SignaturePolicy(tc.in); got.Passed != tc.passed {\n \t\t\t\t\tt.Fatalf(\"Passed = %v, want %v (%+v)\", got.Passed, tc.passed, got)\n \t\t\t\t}\n \t\t\t})\n \t\t}\n \t})\n \n \tt.Run(\"VulnPolicy\", func(t *testing.T) {\n \t\tcases := []struct {\n \t\t\tname   string\n \t\t\tin     ArtifactEvalInput\n \t\t\tpassed bool\n \t\t}{\n \t\t\t{\"critical in dev blocked\", ArtifactEvalInput{Env: domain.EnvDev, Vulns: domain.VulnReport{Critical: 1}}, false},\n \t\t\t{\"high in staging allowed\", ArtifactEvalInput{Env: domain.EnvStaging, Vulns: domain.VulnReport{High: 5}}, true},\n \t\t\t{\"prod maintainer allows 1 high\", ArtifactEvalInput{Env: domain.EnvProd, Trust: domain.TrustMaintainer, Vulns: domain.VulnReport{High: 1}}, true},\n \t\t\t{\"prod maintainer blocks 2 high\", ArtifactEvalInput{Env: domain.EnvProd, Trust: domain.TrustMaintainer, Vulns: domain.VulnReport{High: 2}}, false},\n \t\t\t{\"prod trusted allows 0 high\", ArtifactEvalInput{Env: domain.EnvProd, Trust: domain.TrustTrusted, Vulns: domain.VulnReport{High: 0}}, true},\n \t\t\t{\"prod trusted blocks 1 high\", ArtifactEvalInput{Env: domain.EnvProd, Trust: domain.TrustTrusted, Vulns: domain.VulnReport{High: 1}}, false},\n \t\t}\n \t\tfor _, tc := range cases {\n \t\t\tt.Run(tc.name, func(t *testing.T) {\n \t\t\t\tif got := VulnPolicy(tc.in); got.Passed != tc.passed {\n \t\t\t\t\tt.Fatalf(\"Passed = %v, want %v (%+v)\", got.Passed, tc.passed, got)\n \t\t\t\t}\n \t\t\t})\n \t\t}\n \t})\n \n \tt.Run(\"FreshnessPolicy\", func(t *testing.T) {\n \t\tp := FreshnessPolicy(24 * time.Hour)\n \t\tif v := p(ArtifactEvalInput{Env: domain.EnvStaging, Now: now, Artifact: domain.ArtifactRecord{CreatedAt: now.Add(-72 * time.Hour)}}); !v.Passed {\n \t\t\tt.Fatalf(\"staging should ignore age: %+v\", v)\n \t\t}\n \t\tif v := p(ArtifactEvalInput{Env: domain.EnvProd, Now: now, Artifact: domain.ArtifactRecord{CreatedAt: now.Add(-24 * time.Hour)}}); !v.Passed {\n \t\t\tt.Fatalf(\"exact boundary age should pass: %+v\", v)\n \t\t}\n \t\tgot := p(ArtifactEvalInput{Env: domain.EnvProd, Now: now, Artifact: domain.ArtifactRecord{CreatedAt: now.Add(-25 * time.Hour)}})\n \t\twant := domain.PolicyVerdict{\n \t\t\tPolicy: \"freshness\",\n \t\t\tPassed: false,\n \t\t\tReason: \"artifact age 25h0m0s exceeds max 24h0m0s\",\n \t\t}\n \t\tif diff := cmp.Diff(want, got); diff != \"\" {\n \t\t\tt.Fatalf(\"mismatch (-want +got):\\n%s\", diff)\n \t\t}\n \t})\n \n+\tt.Run(\"ArtifactBuilderRiskPolicy\", func(t *testing.T) {\n+\t\tif v := ArtifactBuilderRiskPolicy(ArtifactEvalInput{\n+\t\t\tEnv:         domain.EnvDev,\n+\t\t\tArtifact:    domain.ArtifactRecord{BuiltBy: \"eve\"},\n+\t\t\tBuilderRisk: 100,\n+\t\t}); !v.Passed {\n+\t\t\tt.Fatalf(\"dev should pass: %+v\", v)\n+\t\t}\n+\t\tif v := ArtifactBuilderRiskPolicy(ArtifactEvalInput{\n+\t\t\tEnv:         domain.EnvStaging,\n+\t\t\tArtifact:    domain.ArtifactRecord{BuiltBy: \"bob\"},\n+\t\t\tBuilderRisk: 75,\n+\t\t}); !v.Passed {\n+\t\t\tt.Fatalf(\"staging should pass: %+v\", v)\n+\t\t}\n+\t\tif v := ArtifactBuilderRiskPolicy(ArtifactEvalInput{\n+\t\t\tEnv: domain.EnvProd,\n+\t\t}); !v.Passed || v.Reason != \"no artifact builder recorded\" {\n+\t\t\tt.Fatalf(\"prod empty builder should pass: %+v\", v)\n+\t\t}\n+\t\tif v := ArtifactBuilderRiskPolicy(ArtifactEvalInput{\n+\t\t\tEnv:         domain.EnvProd,\n+\t\t\tArtifact:    domain.ArtifactRecord{BuiltBy: \"carol\"},\n+\t\t\tBuilderRisk: 49,\n+\t\t}); !v.Passed {\n+\t\t\tt.Fatalf(\"prod builder risk 49 should pass: %+v\", v)\n+\t\t}\n+\t\tgot := ArtifactBuilderRiskPolicy(ArtifactEvalInput{\n+\t\t\tEnv:         domain.EnvProd,\n+\t\t\tArtifact:    domain.ArtifactRecord{BuiltBy: \"bob\"},\n+\t\t\tBuilderRisk: 50,\n+\t\t})\n+\t\twant := domain.PolicyVerdict{\n+\t\t\tPolicy: \"artifact-builder-risk\",\n+\t\t\tPassed: false,\n+\t\t\tReason: `artifact builder \"bob\" risk score 50 meets or exceeds prod limit 50`,\n+\t\t}\n+\t\tif diff := cmp.Diff(want, got); diff != \"\" {\n+\t\t\tt.Fatalf(\"mismatch (-want +got):\\n%s\", diff)\n+\t\t}\n+\t})\n+\n \tt.Run(\"RegexPolicy\", func(t *testing.T) {\n \t\tp := RegexPolicy(\"no-wip\", func(a domain.ArtifactRecord) string { return string(a.CommitSHA) }, regexp.MustCompile(`^wip-`), \"wip disallowed\")\n \t\tif v := p(ArtifactEvalInput{Artifact: domain.ArtifactRecord{CommitSHA: \"abc123\"}}); !v.Passed {\n \t\t\tt.Fatalf(\"expected clean commit to pass: %+v\", v)\n \t\t}\n \t\tgot := p(ArtifactEvalInput{Artifact: domain.ArtifactRecord{CommitSHA: \"wip-123\"}})\n \t\twant := domain.PolicyVerdict{Policy: \"no-wip\", Passed: false, Reason: \"wip disallowed\"}\n \t\tif diff := cmp.Diff(want, got); diff != \"\" {\n \t\t\tt.Fatalf(\"mismatch (-want +got):\\n%s\", diff)\n \t\t}\n \t})\n }\n"
+          },
+          {
+            "path": "demo/conventional/service_unit_test.go",
+            "name": "service_unit_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "modified",
+            "added": 130,
+            "removed": 0,
+            "lines": 587,
+            "diff": "diff --git a/demo/conventional/service_unit_test.go b/demo/conventional/service_unit_test.go\nindex db2e9ed..4a274ef 100644\n--- a/demo/conventional/service_unit_test.go\n+++ b/demo/conventional/service_unit_test.go\n@@ -1,457 +1,587 @@\n package conventional\n \n import (\n \t\"context\"\n \t\"errors\"\n \t\"sync\"\n \t\"testing\"\n \t\"time\"\n \n \t\"github.com/google/go-cmp/cmp\"\n \n \t\"github.com/dustinheestand/godi/demo/collab/artifacts\"\n \t\"github.com/dustinheestand/godi/demo/collab/auth\"\n \t\"github.com/dustinheestand/godi/demo/collab/directory\"\n \t\"github.com/dustinheestand/godi/demo/collab/gitrepo\"\n \t\"github.com/dustinheestand/godi/demo/collab/keystore\"\n \t\"github.com/dustinheestand/godi/demo/collab/ledger\"\n \t\"github.com/dustinheestand/godi/demo/collab/policyfile\"\n \t\"github.com/dustinheestand/godi/demo/domain\"\n \t\"github.com/dustinheestand/godi/demo/wire\"\n )\n \n // Compile-time assertions that every production collaborator satisfies its\n // narrow gatekeeper interface.\n var (\n \t_ ArtifactCatalog    = (*artifacts.Client)(nil)\n \t_ Directory          = (*directory.Client)(nil)\n \t_ CommitLookup       = (*gitrepo.Client)(nil)\n \t_ DigestVerifier     = (*keystore.Store)(nil)\n \t_ FreezeWindowReader = (*policyfile.Store)(nil)\n \t_ PromotionLedger    = (*ledger.Ledger)(nil)\n )\n \n type fakeDirectory struct {\n \tmu           sync.Mutex\n \tauthors      map[domain.AuthorHandle]domain.AuthorProfile\n \temails       map[string]domain.AuthorHandle\n \tticketRoutes map[domain.TicketID]domain.Environment\n \tauthorCalls  map[domain.AuthorHandle]int\n \temailCalls   map[string]int\n \tticketCalls  map[domain.TicketID]int\n \tauthorErr    error\n \tonAuthor     func(ctx context.Context, handle domain.AuthorHandle)\n }\n \n func newFakeDirectory() *fakeDirectory {\n \treturn \u0026fakeDirectory{\n \t\tauthors:      make(map[domain.AuthorHandle]domain.AuthorProfile),\n \t\temails:       make(map[string]domain.AuthorHandle),\n \t\tticketRoutes: make(map[domain.TicketID]domain.Environment),\n \t\tauthorCalls:  make(map[domain.AuthorHandle]int),\n \t\temailCalls:   make(map[string]int),\n \t\tticketCalls:  make(map[domain.TicketID]int),\n \t}\n }\n \n func (f *fakeDirectory) LookupAuthor(ctx context.Context, handle domain.AuthorHandle) (domain.AuthorProfile, error) {\n \tf.mu.Lock()\n \tf.authorCalls[handle]++\n \tp, ok := f.authors[handle]\n \terr := f.authorErr\n \thook := f.onAuthor\n \tf.mu.Unlock()\n \tif hook != nil {\n \t\thook(ctx, handle)\n \t}\n \tif err != nil {\n \t\treturn domain.AuthorProfile{}, err\n \t}\n \tif !ok {\n \t\treturn domain.AuthorProfile{}, domain.ErrNotFound\n \t}\n \treturn p, nil\n }\n \n func (f *fakeDirectory) LookupAuthorByEmail(_ context.Context, email string) (domain.AuthorHandle, error) {\n \tf.mu.Lock()\n \tdefer f.mu.Unlock()\n \tf.emailCalls[email]++\n \th, ok := f.emails[email]\n \tif !ok {\n \t\treturn \"\", domain.ErrNotFound\n \t}\n \treturn h, nil\n }\n \n func (f *fakeDirectory) LookupTicketEnv(_ context.Context, ticketID domain.TicketID) (domain.Environment, error) {\n \tf.mu.Lock()\n \tdefer f.mu.Unlock()\n \tf.ticketCalls[ticketID]++\n \tenv, ok := f.ticketRoutes[ticketID]\n \tif !ok {\n \t\treturn \"\", domain.ErrNotFound\n \t}\n \treturn env, nil\n }\n \n type fakeFreezeReader struct {\n \tmu     sync.Mutex\n \twindow domain.FreezeWindow\n \terr    error\n \tcalls  int\n }\n \n func (f *fakeFreezeReader) ReadFreezeWindow(_ context.Context) (domain.FreezeWindow, error) {\n \tf.mu.Lock()\n \tdefer f.mu.Unlock()\n \tf.calls++\n \tif f.err != nil {\n \t\treturn domain.FreezeWindow{}, f.err\n \t}\n \treturn f.window, nil\n }\n \n type unitFixture struct {\n \tnow      time.Time\n \tcatalog  *fakeArtifactCatalog\n \tdir      *fakeDirectory\n \tcommits  *stubCommitLookup\n \tverifier *fakeDigestVerifier\n \tfreeze   *fakeFreezeReader\n \tledger   *fakePromotionLedger\n \tsvc      *Service\n }\n \n func newUnitFixture() *unitFixture {\n \tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n \tf := \u0026unitFixture{\n \t\tnow:      now,\n \t\tcatalog:  newFakeArtifactCatalog(),\n \t\tdir:      newFakeDirectory(),\n \t\tcommits:  \u0026stubCommitLookup{commits: make(map[domain.CommitSHA]domain.CommitRecord)},\n \t\tverifier: newFakeDigestVerifier(),\n \t\tfreeze:   \u0026fakeFreezeReader{},\n \t\tledger:   \u0026fakePromotionLedger{},\n \t}\n \tf.verifier.keys[\"releng\"] = true\n \tf.dir.authors[\"alice\"] = domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true}\n \tf.svc = NewService(Config{\n \t\tArtifacts:    f.catalog,\n \t\tDirectory:    f.dir,\n \t\tGitRepo:      f.commits,\n \t\tKeystore:     f.verifier,\n \t\tPolicyFile:   f.freeze,\n \t\tLedger:       f.ledger,\n \t\tNow:          func() time.Time { return f.now },\n \t\tMaxProdAge:   24 * time.Hour,\n \t\tMaxBodyBytes: wire.DefaultMaxBodyBytes,\n \t})\n \treturn f\n }\n \n func (f *unitFixture) seedSigned(ids ...domain.ArtifactID) {\n \tfor _, id := range ids {\n \t\td := \"sha256:\" + string(id)\n \t\tsig := \"sig-\" + string(id)\n \t\tf.catalog.artifacts[id] = domain.ArtifactRecord{\n \t\t\tID:        id,\n \t\t\tDigest:    d,\n \t\t\tCommitSHA: \"abc123\",\n \t\t\tBuiltBy:   \"alice\",\n \t\t\tKeyID:     \"releng\",\n \t\t\tSignature: sig,\n \t\t\tCreatedAt: f.now.Add(-time.Hour),\n \t\t}\n \t\tf.catalog.vulns[d] = domain.VulnReport{ArtifactID: id}\n \t\tf.verifier.valid[\"releng:\"+d+\":\"+sig] = true\n \t}\n }\n \n func TestService_DryRun_inMemoryIsolation(t *testing.T) {\n \tf := newUnitFixture()\n \tf.seedSigned(\"api@v1\", \"web@v1\")\n \tctx := auth.WithCaller(context.Background(), domain.Caller{Subject: \"ci\", Team: \"platform\", IsBot: true})\n \n \t// Repeated artifact IDs are deduplicated at fetch time while preserving output order/length.\n \tdecision, err := f.svc.DryRun(ctx, DryRunRequest{\n \t\tAuthor:    \"alice\",\n \t\tArtifacts: []domain.ArtifactID{\"api@v1\", \"web@v1\", \"api@v1\"},\n \t\tEnv:       domain.EnvProd,\n \t})\n \tif err != nil {\n \t\tt.Fatalf(\"DryRun: %v\", err)\n \t}\n \tif !decision.Allowed || len(decision.Assessments) != 3 {\n \t\tt.Fatalf(\"unexpected decision: %+v\", decision)\n \t}\n \tif f.dir.authorCalls[\"alice\"] != 1 || f.freeze.calls != 1 {\n \t\tt.Fatalf(\"expected 1 author \u0026 1 freeze lookup, got author=%d freeze=%d\", f.dir.authorCalls[\"alice\"], f.freeze.calls)\n \t}\n \tif f.catalog.artCalls[\"api@v1\"] != 1 || f.catalog.artCalls[\"web@v1\"] != 1 {\n \t\tt.Fatalf(\"expected deduplicated artifact lookups, got %v\", f.catalog.artCalls)\n \t}\n \tif len(f.ledger.recorded) != 0 {\n \t\tt.Fatalf(\"expected 0 ledger writes on DryRun, got %d\", len(f.ledger.recorded))\n \t}\n \n \t// Unauthenticated context returns ErrUnauthenticated before any collaborator call.\n \tif _, err := f.svc.DryRun(context.Background(), DryRunRequest{\n \t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"api@v1\"}, Env: domain.EnvProd,\n \t}); !errors.Is(err, auth.ErrUnauthenticated) {\n \t\tt.Fatalf(\"unauthenticated err = %v, want ErrUnauthenticated\", err)\n \t}\n \n \t// Collaborator error propagation across author, freeze, and artifact branches.\n \tf.freeze.err = errors.New(\"freeze read failed\")\n \tif _, err := f.svc.DryRun(ctx, DryRunRequest{\n \t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"api@v1\"}, Env: domain.EnvProd,\n \t}); err == nil {\n \t\tt.Fatal(\"expected freeze read error\")\n \t}\n \tf.freeze.err = nil\n \n \tf.dir.authorErr = errors.New(\"directory failed\")\n \tif _, err := f.svc.DryRun(ctx, DryRunRequest{\n \t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"api@v1\"}, Env: domain.EnvProd,\n \t}); err == nil {\n \t\tt.Fatal(\"expected author lookup error\")\n \t}\n \tf.dir.authorErr = nil\n \n \tif _, err := f.svc.DryRun(ctx, DryRunRequest{\n \t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"missing@v1\"}, Env: domain.EnvProd,\n \t}); !errors.Is(err, domain.ErrNotFound) {\n \t\tt.Fatalf(\"missing artifact err = %v, want ErrNotFound\", err)\n \t}\n }\n \n func TestService_Promote_errorPropagation(t *testing.T) {\n \tctx := auth.WithCaller(context.Background(), domain.Caller{Subject: \"ci\", Team: \"platform\"})\n \n \tt.Run(\"missing ticket route propagates ErrNotFound\", func(t *testing.T) {\n \t\tf := newUnitFixture()\n \t\tf.seedSigned(\"api@v1\")\n \t\tif _, err := f.svc.Promote(ctx, PromoteRequest{\n \t\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"api@v1\"}, TicketID: \"REL-MISSING\",\n \t\t}); !errors.Is(err, domain.ErrNotFound) {\n \t\t\tt.Fatalf(\"err = %v, want ErrNotFound\", err)\n \t\t}\n \t})\n \n \tt.Run(\"ledger error propagates from Promote\", func(t *testing.T) {\n \t\tf := newUnitFixture()\n \t\tf.seedSigned(\"api@v1\")\n \t\tf.ledger.err = ledger.ErrAlreadyPromoted\n \t\tif _, err := f.svc.Promote(ctx, PromoteRequest{\n \t\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"api@v1\"}, TicketID: \"REL-DUP\", ExplicitEnv: domain.EnvProd,\n \t\t}); !errors.Is(err, ledger.ErrAlreadyPromoted) {\n \t\t\tt.Fatalf(\"err = %v, want ErrAlreadyPromoted\", err)\n \t\t}\n \t})\n }\n \n func TestService_Promote_explicitAndRoutedEnvAndAuditReuse(t *testing.T) {\n \tf := newUnitFixture()\n \tf.seedSigned(\"api@v1\")\n \tf.dir.ticketRoutes[\"REL-ROUTE\"] = domain.EnvProd\n \tctx := auth.WithCaller(context.Background(), domain.Caller{Subject: \"releng\", Team: \"oncall\"})\n \n \t// Explicit env skips ticket routing.\n \tres1, err := f.svc.Promote(ctx, PromoteRequest{\n \t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"api@v1\"}, TicketID: \"REL-EXP\", ExplicitEnv: domain.EnvStaging,\n \t})\n \tif err != nil {\n \t\tt.Fatalf(\"explicit Promote: %v\", err)\n \t}\n \tif !res1.Decision.Allowed || res1.Receipt == nil || res1.Audit == nil {\n \t\tt.Fatalf(\"expected committed promotion: %+v\", res1)\n \t}\n \tif f.dir.ticketCalls[\"REL-EXP\"] != 0 {\n \t\tt.Fatalf(\"expected 0 ticket lookups for explicit env, got %d\", f.dir.ticketCalls[\"REL-EXP\"])\n \t}\n \n \t// Omitted env routes lazily once, commits during freeze override, and builds audit without extra upstream calls.\n \tf.freeze.window = domain.FreezeWindow{Start: f.now.Add(-time.Hour), End: f.now.Add(time.Hour), Reason: \"freeze\"}\n \tres2, err := f.svc.Promote(ctx, PromoteRequest{\n \t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"api@v1\"}, TicketID: \"REL-ROUTE\",\n \t})\n \tif err != nil {\n \t\tt.Fatalf(\"routed Promote: %v\", err)\n \t}\n \tif f.dir.ticketCalls[\"REL-ROUTE\"] != 1 {\n \t\tt.Fatalf(\"expected 1 ticket lookup, got %d\", f.dir.ticketCalls[\"REL-ROUTE\"])\n \t}\n \tif !res2.Audit.EmergencyOverride || res2.Audit.EnvPromotionCount != 1 {\n \t\tt.Fatalf(\"unexpected audit: %+v\", res2.Audit)\n \t}\n \tif f.dir.authorCalls[\"alice\"] != 2 || f.freeze.calls != 2 || f.catalog.artCalls[\"api@v1\"] != 2 {\n \t\tt.Fatalf(\"expected no extra post-write lookups: author=%d freeze=%d art=%d\",\n \t\t\tf.dir.authorCalls[\"alice\"], f.freeze.calls, f.catalog.artCalls[\"api@v1\"])\n \t}\n \n \t// Blocked promotion skips ledger commit completely.\n \tnonOncall := auth.WithCaller(context.Background(), domain.Caller{Subject: \"ci\", Team: \"platform\"})\n \tblocked, err := f.svc.Promote(nonOncall, PromoteRequest{\n \t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"api@v1\"}, TicketID: \"REL-BLK\", ExplicitEnv: domain.EnvProd,\n \t})\n \tif err != nil {\n \t\tt.Fatalf(\"blocked Promote: %v\", err)\n \t}\n \tif blocked.Decision.Allowed || blocked.Receipt != nil || blocked.Audit != nil {\n \t\tt.Fatalf(\"expected blocked result with nil Receipt/Audit: %+v\", blocked)\n \t}\n \tif len(f.ledger.recorded) != 2 {\n \t\tt.Fatalf(\"expected no ledger write when blocked, got %d total writes\", len(f.ledger.recorded))\n \t}\n }\n \n func TestService_CommitPromote_parallelBranchesAndLazyDeliveryID(t *testing.T) {\n \tf := newUnitFixture()\n \tf.commits.commits[\"sha-1\"] = domain.CommitRecord{SHA: \"sha-1\", AuthorEmail: \"alice@example.com\"}\n \tf.dir.emails[\"alice@example.com\"] = \"alice\"\n \tf.seedSigned(\"api@v1\")\n \n \t// Rendezvous proves author resolution and artifact loading execute concurrently.\n \tauthorEntered := make(chan struct{})\n \tartifactEntered := make(chan struct{})\n \tf.dir.onAuthor = func(ctx context.Context, _ domain.AuthorHandle) {\n \t\tclose(authorEntered)\n \t\tselect {\n \t\tcase \u003c-artifactEntered:\n \t\tcase \u003c-ctx.Done():\n \t\t}\n \t}\n \tf.catalog.onLookupArt = func(ctx context.Context, _ domain.ArtifactID) {\n \t\tclose(artifactEntered)\n \t\tselect {\n \t\tcase \u003c-authorEntered:\n \t\tcase \u003c-ctx.Done():\n \t\t}\n \t}\n \n \tctx, cancel := context.WithTimeout(auth.WithCaller(context.Background(), domain.Caller{Subject: \"webhook\", Team: \"ci\"}), 2*time.Second)\n \tdefer cancel()\n \n \tres, err := f.svc.CommitPromote(ctx, CommitPromoteRequest{\n \t\tCommitSHA:  \"sha-1\",\n \t\tArtifacts:  []domain.ArtifactID{\"api@v1\"},\n \t\tEnv:        domain.EnvProd,\n \t\tDeliveryID: \"CI-77\",\n \t})\n \tif err != nil {\n \t\tt.Fatalf(\"CommitPromote: %v\", err)\n \t}\n \tif !res.Decision.Allowed || res.Receipt == nil || res.Receipt.TicketID != \"CI-77\" {\n \t\tt.Fatalf(\"unexpected result: %+v\", res)\n \t}\n \n \t// Clear hooks for subsequent deterministic checks.\n \tf.dir.onAuthor = nil\n \tf.catalog.onLookupArt = nil\n \n \t// Allowed webhook with missing DeliveryID fails with ErrInvalidRequest and skips ledger commit.\n \tif _, err := f.svc.CommitPromote(ctx, CommitPromoteRequest{\n \t\tCommitSHA: \"sha-1\",\n \t\tArtifacts: []domain.ArtifactID{\"api@v1\"},\n \t\tEnv:       domain.EnvProd,\n \t}); !errors.Is(err, domain.ErrInvalidRequest) {\n \t\tt.Fatalf(\"missing delivery ID err = %v, want ErrInvalidRequest\", err)\n \t}\n \tif len(f.ledger.recorded) != 1 {\n \t\tt.Fatalf(\"expected no ledger write when delivery ID missing, got %d\", len(f.ledger.recorded))\n \t}\n \n \t// Blocked webhook succeeds with Allowed=false even when DeliveryID is empty.\n \tf.freeze.window = domain.FreezeWindow{Start: f.now.Add(-time.Hour), End: f.now.Add(time.Hour)}\n \tblocked, err := f.svc.CommitPromote(ctx, CommitPromoteRequest{\n \t\tCommitSHA: \"sha-1\",\n \t\tArtifacts: []domain.ArtifactID{\"api@v1\"},\n \t\tEnv:       domain.EnvProd,\n \t})\n \tif err != nil {\n \t\tt.Fatalf(\"blocked CommitPromote: %v\", err)\n \t}\n \tif blocked.Decision.Allowed || blocked.Receipt != nil {\n \t\tt.Fatalf(\"expected blocked webhook result: %+v\", blocked)\n \t}\n }\n \n func TestService_BatchCheck_skipsFreezeAndDeduplicatesAcrossDeployments(t *testing.T) {\n \tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n \tcat := newFakeArtifactCatalog()\n \tdir := newFakeDirectory()\n \tver := newFakeDigestVerifier()\n \tdir.authors[\"alice\"] = domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true}\n \tver.keys[\"releng\"] = true\n \tcat.artifacts[\"api@v1\"] = domain.ArtifactRecord{\n \t\tID: \"api@v1\", Digest: \"sha256:api\", CommitSHA: \"abc\", KeyID: \"releng\", Signature: \"sig\", CreatedAt: now.Add(-time.Hour),\n \t}\n \tcat.vulns[\"sha256:api\"] = domain.VulnReport{ArtifactID: \"api@v1\"}\n \tver.valid[\"releng:sha256:api:sig\"] = true\n \tcat.artifacts[\"canary@v1\"] = domain.ArtifactRecord{\n \t\tID: \"canary@v1\", Digest: \"sha256:canary\", CommitSHA: \"def\", CreatedAt: now.Add(-time.Hour),\n \t}\n \tcat.vulns[\"sha256:canary\"] = domain.VulnReport{ArtifactID: \"canary@v1\"}\n \n \t// Notice PolicyFile, GitRepo, and Ledger are intentionally nil to prove BatchCheck does not depend on them.\n \tsvc := NewService(Config{\n \t\tArtifacts:  cat,\n \t\tDirectory:  dir,\n \t\tKeystore:   ver,\n \t\tNow:        func() time.Time { return now },\n \t\tMaxProdAge: 24 * time.Hour,\n \t})\n \n \tctx := auth.WithCaller(context.Background(), domain.Caller{Subject: \"dashboard\", Team: \"platform\"})\n \tgot, err := svc.BatchCheck(ctx, BatchCheckRequest{\n \t\tAuthor: \"alice\",\n \t\tDeployments: []DeploymentTarget{\n \t\t\t{Env: domain.EnvStaging, Artifacts: []domain.ArtifactID{\"api@v1\", \"canary@v1\"}},\n \t\t\t{Env: domain.EnvProd, Artifacts: []domain.ArtifactID{\"api@v1\", \"canary@v1\"}},\n \t\t},\n \t})\n \tif err != nil {\n \t\tt.Fatalf(\"BatchCheck: %v\", err)\n \t}\n \tif got.Allowed || !got.Deployments[0].Allowed || got.Deployments[1].Allowed {\n \t\tt.Fatalf(\"unexpected batch result: %+v\", got)\n \t}\n \tif diff := cmp.Diff([]string{\"canary@v1 [signature]: prod requires signed artifacts\"}, got.Deployments[1].BlockingReasons); diff != \"\" {\n \t\tt.Fatalf(\"prod blockers mismatch (-want +got):\\n%s\", diff)\n \t}\n \tif dir.authorCalls[\"alice\"] != 1 {\n \t\tt.Fatalf(\"expected 1 author lookup, got %d\", dir.authorCalls[\"alice\"])\n \t}\n \tif cat.artCalls[\"api@v1\"] != 1 || cat.artCalls[\"canary@v1\"] != 1 {\n \t\tt.Fatalf(\"expected 1 lookup per unique artifact, got %v\", cat.artCalls)\n \t}\n \tif cat.vulnCalls[\"sha256:api\"] != 1 || cat.vulnCalls[\"sha256:canary\"] != 1 {\n \t\tt.Fatalf(\"expected 1 vuln lookup per unique digest, got %v\", cat.vulnCalls)\n \t}\n \tif ver.calls != 1 {\n \t\tt.Fatalf(\"expected 1 signature verify total, got %d\", ver.calls)\n \t}\n \n \t// Unauthenticated, author error, and artifact error propagation.\n \tif _, err := svc.BatchCheck(context.Background(), BatchCheckRequest{\n \t\tAuthor:      \"alice\",\n \t\tDeployments: []DeploymentTarget{{Env: domain.EnvDev, Artifacts: []domain.ArtifactID{\"api@v1\"}}},\n \t}); !errors.Is(err, auth.ErrUnauthenticated) {\n \t\tt.Fatalf(\"unauthenticated err = %v, want ErrUnauthenticated\", err)\n \t}\n \tdir.authorErr = errors.New(\"dir down\")\n \tif _, err := svc.BatchCheck(ctx, BatchCheckRequest{\n \t\tAuthor:      \"alice\",\n \t\tDeployments: []DeploymentTarget{{Env: domain.EnvDev, Artifacts: []domain.ArtifactID{\"api@v1\"}}},\n \t}); err == nil {\n \t\tt.Fatal(\"expected author lookup error\")\n \t}\n \tdir.authorErr = nil\n \tif _, err := svc.BatchCheck(ctx, BatchCheckRequest{\n \t\tAuthor:      \"alice\",\n \t\tDeployments: []DeploymentTarget{{Env: domain.EnvDev, Artifacts: []domain.ArtifactID{\"missing@v1\"}}},\n \t}); !errors.Is(err, domain.ErrNotFound) {\n \t\tt.Fatalf(\"missing artifact err = %v, want ErrNotFound\", err)\n \t}\n }\n+\n+func TestService_ArtifactBuilderRisk_acrossAllUseCases(t *testing.T) {\n+\tf := newUnitFixture()\n+\tf.dir.authors[\"carol\"] = domain.AuthorProfile{Handle: \"carol\", TenureDays: 500, SecurityTrained: true, RecentIncidents: 1} // risk 45\n+\tf.dir.authors[\"dave\"] = domain.AuthorProfile{Handle: \"dave\", TenureDays: 30, SecurityTrained: false, RecentIncidents: 0}   // risk 50\n+\tf.dir.authors[\"bob\"] = domain.AuthorProfile{Handle: \"bob\", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1}    // risk 75\n+\tf.commits.commits[\"sha-alice\"] = domain.CommitRecord{SHA: \"sha-alice\", AuthorEmail: \"alice@example.com\"}\n+\tf.dir.emails[\"alice@example.com\"] = \"alice\"\n+\tf.dir.ticketRoutes[\"REL-PROD\"] = domain.EnvProd\n+\n+\tseedWithBuilder := func(id domain.ArtifactID, builder domain.AuthorHandle) {\n+\t\tf.seedSigned(id)\n+\t\tart := f.catalog.artifacts[id]\n+\t\tart.BuiltBy = builder\n+\t\tf.catalog.artifacts[id] = art\n+\t}\n+\tseedWithBuilder(\"safe@v1\", \"carol\")\n+\tseedWithBuilder(\"borderline@v1\", \"dave\")\n+\tseedWithBuilder(\"risky1@v1\", \"bob\")\n+\tseedWithBuilder(\"risky2@v1\", \"bob\")\n+\tseedWithBuilder(\"ghost@v1\", \"missing-builder\")\n+\n+\tctx := auth.WithCaller(context.Background(), domain.Caller{Subject: \"sre\", Team: \"oncall\"})\n+\n+\t// 1. DryRun: builder risk 45 passes prod; risk 50 and 75 block prod; duplicate builder looked up once.\n+\tif dec, err := f.svc.DryRun(ctx, DryRunRequest{\n+\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"safe@v1\"}, Env: domain.EnvProd,\n+\t}); err != nil || !dec.Allowed {\n+\t\tt.Fatalf(\"DryRun safe builder = (%+v, %v), want allowed\", dec, err)\n+\t}\n+\tdec, err := f.svc.DryRun(ctx, DryRunRequest{\n+\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"safe@v1\", \"borderline@v1\", \"risky1@v1\", \"risky2@v1\"}, Env: domain.EnvProd,\n+\t})\n+\tif err != nil {\n+\t\tt.Fatalf(\"DryRun risky builders: %v\", err)\n+\t}\n+\tif dec.Allowed || !dec.Assessments[0].Allowed || dec.Assessments[1].Allowed || dec.Assessments[2].Allowed || dec.Assessments[3].Allowed {\n+\t\tt.Fatalf(\"unexpected DryRun assessments: %+v\", dec)\n+\t}\n+\twantReasons := []string{\n+\t\t`borderline@v1 [artifact-builder-risk]: artifact builder \"dave\" risk score 50 meets or exceeds prod limit 50`,\n+\t\t`risky1@v1 [artifact-builder-risk]: artifact builder \"bob\" risk score 75 meets or exceeds prod limit 50`,\n+\t\t`risky2@v1 [artifact-builder-risk]: artifact builder \"bob\" risk score 75 meets or exceeds prod limit 50`,\n+\t}\n+\tif diff := cmp.Diff(wantReasons, dec.BlockingReasons); diff != \"\" {\n+\t\tt.Fatalf(\"DryRun blockers mismatch (-want +got):\\n%s\", diff)\n+\t}\n+\tif f.dir.authorCalls[\"bob\"] != 1 {\n+\t\tt.Fatalf(\"expected 1 deduplicated bob lookup across 2 risky artifacts, got %d\", f.dir.authorCalls[\"bob\"])\n+\t}\n+\n+\t// Staging allows high-risk builder.\n+\tif stagingDec, err := f.svc.DryRun(ctx, DryRunRequest{\n+\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"risky1@v1\"}, Env: domain.EnvStaging,\n+\t}); err != nil || !stagingDec.Allowed {\n+\t\tt.Fatalf(\"DryRun staging risky builder = (%+v, %v), want allowed\", stagingDec, err)\n+\t}\n+\n+\t// 2. Promote: blocks prod (via ticket route) with 0 ledger writes; allows staging.\n+\tpromBlk, err := f.svc.Promote(ctx, PromoteRequest{\n+\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"risky1@v1\"}, TicketID: \"REL-PROD\",\n+\t})\n+\tif err != nil {\n+\t\tt.Fatalf(\"Promote risky builder: %v\", err)\n+\t}\n+\tif promBlk.Decision.Allowed || promBlk.Receipt != nil || promBlk.Audit != nil || len(f.ledger.recorded) != 0 {\n+\t\tt.Fatalf(\"expected blocked Promote with no ledger write: %+v (writes=%d)\", promBlk, len(f.ledger.recorded))\n+\t}\n+\n+\t// 3. CommitPromote (git-tag): blocks prod with 0 ledger writes even without DeliveryID.\n+\twhBlk, err := f.svc.CommitPromote(ctx, CommitPromoteRequest{\n+\t\tCommitSHA: \"sha-alice\", Artifacts: []domain.ArtifactID{\"borderline@v1\"}, Env: domain.EnvProd,\n+\t})\n+\tif err != nil {\n+\t\tt.Fatalf(\"CommitPromote risky builder: %v\", err)\n+\t}\n+\tif whBlk.Decision.Allowed || whBlk.Receipt != nil || len(f.ledger.recorded) != 0 {\n+\t\tt.Fatalf(\"expected blocked CommitPromote: %+v (writes=%d)\", whBlk, len(f.ledger.recorded))\n+\t}\n+\n+\t// 4. BatchCheck: allows dev/staging, blocks prod, deduplicates builder lookup across deployments.\n+\tbobBefore := f.dir.authorCalls[\"bob\"]\n+\taliceBefore := f.dir.authorCalls[\"alice\"]\n+\tbatch, err := f.svc.BatchCheck(ctx, BatchCheckRequest{\n+\t\tAuthor: \"alice\",\n+\t\tDeployments: []DeploymentTarget{\n+\t\t\t{Env: domain.EnvDev, Artifacts: []domain.ArtifactID{\"safe@v1\", \"risky1@v1\"}},\n+\t\t\t{Env: domain.EnvStaging, Artifacts: []domain.ArtifactID{\"safe@v1\", \"risky1@v1\"}},\n+\t\t\t{Env: domain.EnvProd, Artifacts: []domain.ArtifactID{\"safe@v1\", \"risky1@v1\"}},\n+\t\t},\n+\t})\n+\tif err != nil {\n+\t\tt.Fatalf(\"BatchCheck: %v\", err)\n+\t}\n+\tif batch.Allowed || !batch.Deployments[0].Allowed || !batch.Deployments[1].Allowed || batch.Deployments[2].Allowed {\n+\t\tt.Fatalf(\"unexpected BatchCheck allowed flags: %+v\", batch)\n+\t}\n+\twantProdBlockers := []string{\n+\t\t`risky1@v1 [artifact-builder-risk]: artifact builder \"bob\" risk score 75 meets or exceeds prod limit 50`,\n+\t}\n+\tif diff := cmp.Diff(wantProdBlockers, batch.Deployments[2].BlockingReasons); diff != \"\" {\n+\t\tt.Fatalf(\"BatchCheck prod blockers mismatch (-want +got):\\n%s\", diff)\n+\t}\n+\tif f.dir.authorCalls[\"bob\"]-bobBefore != 1 || f.dir.authorCalls[\"alice\"]-aliceBefore != 1 {\n+\t\tt.Fatalf(\"expected 1 lookup each for bob \u0026 alice in batch-check, got bob=%d alice=%d\",\n+\t\t\tf.dir.authorCalls[\"bob\"]-bobBefore, f.dir.authorCalls[\"alice\"]-aliceBefore)\n+\t}\n+\n+\t// 5. Missing builder in Directory propagates ErrNotFound across all 4 use cases.\n+\tif _, err := f.svc.DryRun(ctx, DryRunRequest{\n+\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"ghost@v1\"}, Env: domain.EnvProd,\n+\t}); !errors.Is(err, domain.ErrNotFound) {\n+\t\tt.Fatalf(\"DryRun missing builder err = %v, want ErrNotFound\", err)\n+\t}\n+\tif _, err := f.svc.Promote(ctx, PromoteRequest{\n+\t\tAuthor: \"alice\", Artifacts: []domain.ArtifactID{\"ghost@v1\"}, TicketID: \"REL-1\", ExplicitEnv: domain.EnvProd,\n+\t}); !errors.Is(err, domain.ErrNotFound) {\n+\t\tt.Fatalf(\"Promote missing builder err = %v, want ErrNotFound\", err)\n+\t}\n+\tif _, err := f.svc.CommitPromote(ctx, CommitPromoteRequest{\n+\t\tCommitSHA: \"sha-alice\", Artifacts: []domain.ArtifactID{\"ghost@v1\"}, Env: domain.EnvProd, DeliveryID: \"CI-1\",\n+\t}); !errors.Is(err, domain.ErrNotFound) {\n+\t\tt.Fatalf(\"CommitPromote missing builder err = %v, want ErrNotFound\", err)\n+\t}\n+\tif _, err := f.svc.BatchCheck(ctx, BatchCheckRequest{\n+\t\tAuthor: \"alice\", Deployments: []DeploymentTarget{{Env: domain.EnvProd, Artifacts: []domain.ArtifactID{\"ghost@v1\"}}},\n+\t}); !errors.Is(err, domain.ErrNotFound) {\n+\t\tt.Fatalf(\"BatchCheck missing builder err = %v, want ErrNotFound\", err)\n+\t}\n+}\n"
+          },
+          {
+            "path": "demo/conventional/contract_test.go",
+            "name": "contract_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": true,
+            "status": "added",
+            "added": 26,
+            "removed": 0,
+            "lines": 26,
+            "diff": "diff --git a/demo/conventional/contract_test.go b/demo/conventional/contract_test.go\nnew file mode 100644\nindex 0000000..3f93203\n--- /dev/null\n+++ b/demo/conventional/contract_test.go\n@@ -0,0 +1,26 @@\n+package conventional_test\n+\n+import (\n+\t\"net/http\"\n+\t\"testing\"\n+\n+\t\"github.com/dustinheestand/godi/demo/contracttest\"\n+\t\"github.com/dustinheestand/godi/demo/conventional\"\n+)\n+\n+func TestContract_ConventionalImplementation(t *testing.T) {\n+\tcontracttest.Run(t, func(_ *testing.T, deps contracttest.Deps) http.Handler {\n+\t\tsvc := conventional.NewService(conventional.Config{\n+\t\t\tArtifacts:    deps.Artifacts,\n+\t\t\tDirectory:    deps.Directory,\n+\t\t\tGitRepo:      deps.GitRepo,\n+\t\t\tKeystore:     deps.Keystore,\n+\t\t\tPolicyFile:   deps.PolicyFile,\n+\t\t\tLedger:       deps.Ledger,\n+\t\t\tNow:          deps.Now,\n+\t\t\tMaxProdAge:   deps.MaxProdAge,\n+\t\t\tMaxBodyBytes: deps.MaxBodyBytes,\n+\t\t})\n+\t\treturn svc.HTTPHandler()\n+\t})\n+}\n"
+          },
+          {
+            "path": "demo/conventional/integration_test.go",
+            "name": "integration_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": true,
+            "status": "modified",
+            "added": 201,
+            "removed": 0,
+            "lines": 852,
+            "diff": "diff --git a/demo/conventional/integration_test.go b/demo/conventional/integration_test.go\nindex eccaff7..b0362ea 100644\n--- a/demo/conventional/integration_test.go\n+++ b/demo/conventional/integration_test.go\n@@ -1,651 +1,852 @@\n package conventional\n \n import (\n \t\"crypto/ed25519\"\n \t\"crypto/rand\"\n \t\"encoding/base64\"\n \t\"encoding/json\"\n \t\"net/http\"\n \t\"net/http/httptest\"\n \t\"os\"\n \t\"os/exec\"\n \t\"path/filepath\"\n \t\"strings\"\n \t\"sync\"\n \t\"testing\"\n \t\"time\"\n \n \t\"github.com/dustinheestand/godi/demo/collab/artifacts\"\n \t\"github.com/dustinheestand/godi/demo/collab/auth\"\n \t\"github.com/dustinheestand/godi/demo/collab/clock\"\n \t\"github.com/dustinheestand/godi/demo/collab/directory\"\n \t\"github.com/dustinheestand/godi/demo/collab/gitrepo\"\n \t\"github.com/dustinheestand/godi/demo/collab/keystore\"\n \t\"github.com/dustinheestand/godi/demo/collab/ledger\"\n \t\"github.com/dustinheestand/godi/demo/collab/policyfile\"\n \t\"github.com/dustinheestand/godi/demo/domain\"\n \t\"github.com/dustinheestand/godi/demo/wire\"\n )\n \n // integrationEnv wires an end-to-end test harness directly around\n // real production clients: inline httptest.Server HTTP servers for Artifacts\n // and Directory, real on-disk Ed25519 PEM keys and freeze.json in t.TempDir(),\n // a real git init/commit repo for gitrepo.Client, and a real JSONL Ledger.\n type integrationEnv struct {\n \tt         *testing.T\n \tnow       time.Time\n \tkeysDir   string\n \tconfigDir string\n \trepoDir   string\n \n \tmu              sync.Mutex\n \tartifacts       map[domain.ArtifactID]domain.ArtifactRecord\n \tvulns           map[string]domain.VulnReport\n \tauthors         map[domain.AuthorHandle]domain.AuthorProfile\n \temails          map[string]domain.AuthorHandle\n \tticketRoutes    map[domain.TicketID]domain.Environment\n \tsigningPrivs    map[string]ed25519.PrivateKey\n \tauthorLookups   map[domain.AuthorHandle]int\n \tticketLookups   map[domain.TicketID]int\n \temailLookups    map[string]int\n \tartifactLookups map[domain.ArtifactID]int\n \tvulnLookups     map[string]int\n \tfailVulns       bool\n \tfailAuthors     bool\n \n \tartifactsClient *artifacts.Client\n \tdirectoryClient *directory.Client\n \tgitRepoClient   *gitrepo.Client\n \tkeystoreStore   *keystore.Store\n \tpolicyStore     *policyfile.Store\n \tledger          *ledger.Ledger\n \tnowFn           clock.NowFunc\n \thandler         http.Handler\n }\n \n func newIntegrationEnv(t *testing.T) *integrationEnv {\n \tt.Helper()\n \tnow := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)\n \troot := t.TempDir()\n \tkeysDir := filepath.Join(root, \"keys\")\n \tconfigDir := filepath.Join(root, \"config\")\n \trepoDir := filepath.Join(root, \"repo\")\n \tfor _, dir := range []string{keysDir, configDir, repoDir} {\n \t\tif err := os.MkdirAll(dir, 0o755); err != nil {\n \t\t\tt.Fatalf(\"mkdir %s: %v\", dir, err)\n \t\t}\n \t}\n \n \tinitGitRepo(t, repoDir)\n \n \tled, err := ledger.Open(filepath.Join(root, \"promotions.jsonl\"))\n \tif err != nil {\n \t\tt.Fatalf(\"open ledger: %v\", err)\n \t}\n \n \tenv := \u0026integrationEnv{\n \t\tt:               t,\n \t\tnow:             now,\n \t\tkeysDir:         keysDir,\n \t\tconfigDir:       configDir,\n \t\trepoDir:         repoDir,\n \t\tartifacts:       make(map[domain.ArtifactID]domain.ArtifactRecord),\n \t\tvulns:           make(map[string]domain.VulnReport),\n \t\tauthors:         make(map[domain.AuthorHandle]domain.AuthorProfile),\n \t\temails:          make(map[string]domain.AuthorHandle),\n \t\tticketRoutes:    make(map[domain.TicketID]domain.Environment),\n \t\tsigningPrivs:    make(map[string]ed25519.PrivateKey),\n \t\tauthorLookups:   make(map[domain.AuthorHandle]int),\n \t\tticketLookups:   make(map[domain.TicketID]int),\n \t\temailLookups:    make(map[string]int),\n \t\tartifactLookups: make(map[domain.ArtifactID]int),\n \t\tvulnLookups:     make(map[string]int),\n \t\tkeystoreStore:   \u0026keystore.Store{FS: os.DirFS(keysDir)},\n \t\tpolicyStore:     \u0026policyfile.Store{FS: os.DirFS(configDir), FreezePath: policyfile.DefaultFreezePath},\n \t\tgitRepoClient:   \u0026gitrepo.Client{RepoDir: repoDir},\n \t\tledger:          led,\n \t\tnowFn:           func() time.Time { return now },\n \t}\n \n \tartSrv := httptest.NewServer(env.artifactsMux())\n \tt.Cleanup(artSrv.Close)\n \tdirSrv := httptest.NewServer(env.directoryMux())\n \tt.Cleanup(dirSrv.Close)\n \n \tenv.artifactsClient = \u0026artifacts.Client{\n \t\tBaseURL:    artSrv.URL,\n \t\tHTTPClient: artSrv.Client(),\n \t}\n \tenv.directoryClient = \u0026directory.Client{\n \t\tBaseURL:    dirSrv.URL,\n \t\tHTTPClient: dirSrv.Client(),\n \t}\n \tenv.handler = NewService(Config{\n \t\tArtifacts:    env.artifactsClient,\n \t\tDirectory:    env.directoryClient,\n \t\tGitRepo:      env.gitRepoClient,\n \t\tKeystore:     env.keystoreStore,\n \t\tPolicyFile:   env.policyStore,\n \t\tLedger:       env.ledger,\n \t\tNow:          env.nowFn,\n \t\tMaxProdAge:   24 * time.Hour,\n \t\tMaxBodyBytes: wire.DefaultMaxBodyBytes,\n \t}).HTTPHandler()\n \treturn env\n }\n \n func (e *integrationEnv) artifactsMux() http.Handler {\n \tmux := http.NewServeMux()\n \tmux.HandleFunc(\"GET /v1/artifacts/{id}\", func(w http.ResponseWriter, r *http.Request) {\n \t\tid := domain.ArtifactID(r.PathValue(\"id\"))\n \t\te.mu.Lock()\n \t\te.artifactLookups[id]++\n \t\tart, ok := e.artifacts[id]\n \t\te.mu.Unlock()\n \t\tif !ok {\n \t\t\thttp.NotFound(w, r)\n \t\t\treturn\n \t\t}\n \t\t_ = json.NewEncoder(w).Encode(map[string]any{\n \t\t\t\"id\":         art.ID,\n \t\t\t\"digest\":     art.Digest,\n \t\t\t\"commit_sha\": art.CommitSHA,\n \t\t\t\"built_by\":   art.BuiltBy,\n \t\t\t\"key_id\":     art.KeyID,\n \t\t\t\"signature\":  art.Signature,\n \t\t\t\"created_at\": art.CreatedAt,\n \t\t})\n \t})\n \tmux.HandleFunc(\"GET /v1/scans/{digest}\", func(w http.ResponseWriter, r *http.Request) {\n \t\tdigest := r.PathValue(\"digest\")\n \t\te.mu.Lock()\n \t\te.vulnLookups[digest]++\n \t\tfail := e.failVulns\n \t\trep, ok := e.vulns[digest]\n \t\te.mu.Unlock()\n \t\tif fail {\n \t\t\thttp.Error(w, \"scanner unavailable\", http.StatusInternalServerError)\n \t\t\treturn\n \t\t}\n \t\tif !ok {\n \t\t\thttp.NotFound(w, r)\n \t\t\treturn\n \t\t}\n \t\t_ = json.NewEncoder(w).Encode(map[string]any{\n \t\t\t\"artifact_id\": rep.ArtifactID,\n \t\t\t\"findings\": map[string]int{\n \t\t\t\t\"critical\": rep.Critical,\n \t\t\t\t\"high\":     rep.High,\n \t\t\t\t\"medium\":   rep.Medium,\n \t\t\t},\n \t\t})\n \t})\n \treturn mux\n }\n \n func (e *integrationEnv) directoryMux() http.Handler {\n \tmux := http.NewServeMux()\n \tmux.HandleFunc(\"GET /v1/authors/{handle}\", func(w http.ResponseWriter, r *http.Request) {\n \t\th := domain.AuthorHandle(r.PathValue(\"handle\"))\n \t\te.mu.Lock()\n \t\te.authorLookups[h]++\n \t\tfail := e.failAuthors\n \t\tprof, ok := e.authors[h]\n \t\te.mu.Unlock()\n \t\tif fail {\n \t\t\thttp.Error(w, \"directory unavailable\", http.StatusInternalServerError)\n \t\t\treturn\n \t\t}\n \t\tif !ok {\n \t\t\thttp.NotFound(w, r)\n \t\t\treturn\n \t\t}\n \t\t_ = json.NewEncoder(w).Encode(map[string]any{\n \t\t\t\"handle\":           prof.Handle,\n \t\t\t\"tenure_days\":      prof.TenureDays,\n \t\t\t\"recent_incidents\": prof.RecentIncidents,\n \t\t\t\"security_trained\": prof.SecurityTrained,\n \t\t})\n \t})\n \tmux.HandleFunc(\"GET /v1/users\", func(w http.ResponseWriter, r *http.Request) {\n \t\temail := r.URL.Query().Get(\"email\")\n \t\te.mu.Lock()\n \t\te.emailLookups[email]++\n \t\th, ok := e.emails[email]\n \t\te.mu.Unlock()\n \t\tif !ok {\n \t\t\thttp.NotFound(w, r)\n \t\t\treturn\n \t\t}\n \t\t_ = json.NewEncoder(w).Encode(map[string]string{\"handle\": string(h)})\n \t})\n \tmux.HandleFunc(\"GET /v1/tickets/{id}/route\", func(w http.ResponseWriter, r *http.Request) {\n \t\tid := domain.TicketID(r.PathValue(\"id\"))\n \t\te.mu.Lock()\n \t\te.ticketLookups[id]++\n \t\tenv, ok := e.ticketRoutes[id]\n \t\te.mu.Unlock()\n \t\tif !ok {\n \t\t\thttp.NotFound(w, r)\n \t\t\treturn\n \t\t}\n \t\t_ = json.NewEncoder(w).Encode(map[string]string{\"env\": string(env)})\n \t})\n \treturn mux\n }\n \n func (e *integrationEnv) sign(keyID, digest string) string {\n \te.t.Helper()\n \te.mu.Lock()\n \tpriv, ok := e.signingPrivs[keyID]\n \te.mu.Unlock()\n \tif !ok {\n \t\tpub, generated, err := ed25519.GenerateKey(rand.Reader)\n \t\tif err != nil {\n \t\t\te.t.Fatalf(\"generate ed25519 key: %v\", err)\n \t\t}\n \t\tpemBytes, err := keystore.EncodePublicKeyPEM(pub)\n \t\tif err != nil {\n \t\t\te.t.Fatalf(\"encode PEM: %v\", err)\n \t\t}\n \t\tif err := os.WriteFile(filepath.Join(e.keysDir, keyID+\".pub\"), pemBytes, 0o600); err != nil {\n \t\t\te.t.Fatalf(\"write pub key: %v\", err)\n \t\t}\n \t\te.mu.Lock()\n \t\te.signingPrivs[keyID] = generated\n \t\tpriv = generated\n \t\te.mu.Unlock()\n \t}\n \treturn base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(digest)))\n }\n \n func (e *integrationEnv) seedAuthor(p domain.AuthorProfile) {\n \te.mu.Lock()\n \te.authors[p.Handle] = p\n \te.mu.Unlock()\n }\n \n func (e *integrationEnv) seedEmail(email string, handle domain.AuthorHandle) {\n \te.mu.Lock()\n \te.emails[email] = handle\n \te.mu.Unlock()\n }\n \n func (e *integrationEnv) seedTicketRoute(id domain.TicketID, env domain.Environment) {\n \te.mu.Lock()\n \te.ticketRoutes[id] = env\n \te.mu.Unlock()\n }\n \n func (e *integrationEnv) seedArtifact(a domain.ArtifactRecord) {\n \te.mu.Lock()\n \te.artifacts[a.ID] = a\n \te.mu.Unlock()\n }\n \n func (e *integrationEnv) seedVuln(digest string, rep domain.VulnReport) {\n \te.mu.Lock()\n \te.vulns[digest] = rep\n \te.mu.Unlock()\n }\n \n func (e *integrationEnv) writeFreezeWindow(w domain.FreezeWindow) {\n \te.t.Helper()\n \traw, err := json.Marshal(map[string]any{\n \t\t\"start\":  w.Start.UTC().Format(time.RFC3339),\n \t\t\"end\":    w.End.UTC().Format(time.RFC3339),\n \t\t\"reason\": w.Reason,\n \t})\n \tif err != nil {\n \t\te.t.Fatalf(\"marshal freeze.json: %v\", err)\n \t}\n \tif err := os.WriteFile(filepath.Join(e.configDir, policyfile.DefaultFreezePath), raw, 0o600); err != nil {\n \t\te.t.Fatalf(\"write freeze.json: %v\", err)\n \t}\n }\n \n func (e *integrationEnv) clearFreezeWindow() {\n \t_ = os.Remove(filepath.Join(e.configDir, policyfile.DefaultFreezePath))\n }\n \n func (e *integrationEnv) createGitCommit(email, msg string) domain.CommitSHA {\n \te.t.Helper()\n \tcmd := exec.Command(\"git\", \"-C\", e.repoDir, \"-c\", \"commit.gpgsign=false\", \"commit\", \"--allow-empty\", \"-q\", \"-m\", msg)\n \tcmd.Env = append(os.Environ(),\n \t\t\"GIT_AUTHOR_NAME=Release Author\",\n \t\t\"GIT_AUTHOR_EMAIL=\"+email,\n \t\t\"GIT_COMMITTER_NAME=Release Author\",\n \t\t\"GIT_COMMITTER_EMAIL=\"+email,\n \t)\n \tif out, err := cmd.CombinedOutput(); err != nil {\n \t\te.t.Fatalf(\"git commit: %v\\n%s\", err, string(out))\n \t}\n \trev := exec.Command(\"git\", \"-C\", e.repoDir, \"rev-parse\", \"HEAD\")\n \tout, err := rev.CombinedOutput()\n \tif err != nil {\n \t\te.t.Fatalf(\"git rev-parse: %v\\n%s\", err, string(out))\n \t}\n \treturn domain.CommitSHA(strings.TrimSpace(string(out)))\n }\n \n func initGitRepo(t *testing.T, dir string) {\n \tt.Helper()\n \tcmd := exec.Command(\"git\", \"init\", \"-q\", \"-b\", \"main\", dir)\n \tif out, err := cmd.CombinedOutput(); err != nil {\n \t\tt.Fatalf(\"git init: %v\\n%s\", err, string(out))\n \t}\n }\n \n func (e *integrationEnv) post(path, body string, headers map[string]string) *httptest.ResponseRecorder {\n \treq := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))\n \tfor k, v := range headers {\n \t\treq.Header.Set(k, v)\n \t}\n \trec := httptest.NewRecorder()\n \te.handler.ServeHTTP(rec, req)\n \treturn rec\n }\n \n func TestIntegration_DryRunAndPromote(t *testing.T) {\n \tenv := newIntegrationEnv(t)\n \tenv.seedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})\n \tenv.seedAuthor(domain.AuthorProfile{Handle: \"eve\", TenureDays: 10, SecurityTrained: false, RecentIncidents: 2})\n \n \tfor _, id := range []domain.ArtifactID{\"api@v1\", \"worker@v1\", \"web@v1\"} {\n \t\td := \"sha256:\" + string(id)\n \t\tenv.seedArtifact(domain.ArtifactRecord{\n \t\t\tID: id, Digest: d, CommitSHA: \"abc1234\",\n \t\t\tKeyID: \"releng-2026\", Signature: env.sign(\"releng-2026\", d),\n \t\t\tCreatedAt: env.now.Add(-2 * time.Hour),\n \t\t})\n \t\tenv.seedVuln(d, domain.VulnReport{ArtifactID: id, High: 1})\n \t}\n \tenv.seedArtifact(domain.ArtifactRecord{\n \t\tID: \"bad@v1-dev\", Digest: \"sha256:bad\", CommitSHA: \"wip-001\", CreatedAt: env.now.Add(-48 * time.Hour),\n \t})\n \tenv.seedVuln(\"sha256:bad\", domain.VulnReport{ArtifactID: \"bad@v1-dev\", Critical: 1})\n \tenv.seedArtifact(domain.ArtifactRecord{\n \t\tID: \"tampered@v1\", Digest: \"sha256:tampered\", CommitSHA: \"abc\",\n \t\tKeyID: \"releng-2026\", Signature: env.sign(\"releng-2026\", \"sha256:other\"), CreatedAt: env.now,\n \t})\n \tenv.seedVuln(\"sha256:tampered\", domain.VulnReport{ArtifactID: \"tampered@v1\", High: 1})\n \tenv.seedArtifact(domain.ArtifactRecord{\n \t\tID: \"rogue@v1\", Digest: \"sha256:rogue\", CommitSHA: \"abc\",\n \t\tKeyID: \"rogue-key\", Signature: \"AAAA\", CreatedAt: env.now,\n \t})\n \tenv.seedVuln(\"sha256:rogue\", domain.VulnReport{ArtifactID: \"rogue@v1\"})\n \n \tauthed := map[string]string{auth.HeaderCallerSubject: \"ci-runner\", auth.HeaderCallerTeam: \"platform\"}\n \n \tdryRec := env.post(\"/v1/dry-run\", `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"api@v1\",\"worker@v1\",\"web@v1\"]},\"target_track\":\"prod\"}`, authed)\n \tif dryRec.Code != http.StatusOK {\n \t\tt.Fatalf(\"dry-run status = %d, body = %s\", dryRec.Code, dryRec.Body.String())\n \t}\n \tvar dryGot wire.DryRunResponse\n \tif err := json.Unmarshal(dryRec.Body.Bytes(), \u0026dryGot); err != nil {\n \t\tt.Fatalf(\"unmarshal: %v\", err)\n \t}\n \tif !dryGot.Decision.Allowed || env.authorLookups[\"alice\"] != 1 {\n \t\tt.Fatalf(\"allowed=%v lookups=%d\", dryGot.Decision.Allowed, env.authorLookups[\"alice\"])\n \t}\n \n \tdevRec := env.post(\"/v1/dry-run\", `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"api@v1\"]},\"target_track\":\"dev\"}`, authed)\n \tif devRec.Code != http.StatusOK {\n \t\tt.Fatalf(\"dev dry-run status = %d\", devRec.Code)\n \t}\n \n \tbadRec := env.post(\"/v1/dry-run\", `{\"change\":{\"author\":\"eve\",\"artifacts\":[\"bad@v1-dev\",\"tampered@v1\",\"rogue@v1\"]},\"target_track\":\"prod\"}`, authed)\n \tvar badGot wire.DryRunResponse\n \tif err := json.Unmarshal(badRec.Body.Bytes(), \u0026badGot); err != nil {\n \t\tt.Fatalf(\"unmarshal: %v\", err)\n \t}\n \tif badGot.Decision.Allowed || len(badGot.Decision.BlockingReasons) == 0 {\n \t\tt.Fatalf(\"expected bad bundle to be blocked: %+v\", badGot)\n \t}\n \n \tblockedProm := env.post(\"/v1/releases/REL-0/promote\", `{\"release\":{\"initiator\":\"eve\",\"bundle\":{\"refs\":[\"bad@v1-dev\"]}},\"destination\":{\"env\":\"prod\"}}`, authed)\n \tif blockedProm.Code != http.StatusOK || len(env.ledger.ListPromotions()) != 0 {\n \t\tt.Fatalf(\"blocked promote status=%d commits=%d\", blockedProm.Code, len(env.ledger.ListPromotions()))\n \t}\n \n \tokProm := env.post(\"/v1/releases/REL-1/promote\", `{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\"]}},\"destination\":{\"env\":\"prod\"}}`, authed)\n \tif okProm.Code != http.StatusOK || len(env.ledger.ListPromotions()) != 1 {\n \t\tt.Fatalf(\"promote status=%d commits=%d\", okProm.Code, len(env.ledger.ListPromotions()))\n \t}\n \n \tdupProm := env.post(\"/v1/releases/REL-2/promote\", `{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\"]}},\"destination\":{\"env\":\"prod\"}}`, authed)\n \tif dupProm.Code != http.StatusConflict {\n \t\tt.Fatalf(\"duplicate status = %d, want 409\", dupProm.Code)\n \t}\n }\n \n func TestIntegration_FreezeWindowLiveDiskReload(t *testing.T) {\n \tenv := newIntegrationEnv(t)\n \tenv.seedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})\n \tfor _, id := range []domain.ArtifactID{\"api@v1\", \"worker@v1\"} {\n \t\td := \"sha256:\" + string(id)\n \t\tenv.seedArtifact(domain.ArtifactRecord{\n \t\t\tID: id, Digest: d, CommitSHA: \"abc\", KeyID: \"releng-2026\",\n \t\t\tSignature: env.sign(\"releng-2026\", d), CreatedAt: env.now.Add(-time.Hour),\n \t\t})\n \t\tenv.seedVuln(d, domain.VulnReport{ArtifactID: id})\n \t}\n \tenv.writeFreezeWindow(domain.FreezeWindow{\n \t\tStart: env.now.Add(-time.Hour), End: env.now.Add(time.Hour), Reason: \"holiday freeze\",\n \t})\n \n \trec := env.post(\"/v1/dry-run\", `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"api@v1\",\"worker@v1\"]},\"target_track\":\"prod\"}`,\n \t\tmap[string]string{auth.HeaderCallerSubject: \"releng\", auth.HeaderCallerTeam: \"platform\"})\n \tvar got wire.DryRunResponse\n \tif err := json.Unmarshal(rec.Body.Bytes(), \u0026got); err != nil {\n \t\tt.Fatalf(\"unmarshal: %v\", err)\n \t}\n \tif got.Decision.Allowed {\n \t\tt.Fatalf(\"expected active freeze to block non-oncall caller\")\n \t}\n \n \tovRec := env.post(\"/v1/dry-run\", `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"api@v1\"]},\"target_track\":\"prod\"}`,\n \t\tmap[string]string{auth.HeaderCallerSubject: \"sre\", auth.HeaderCallerTeam: \"oncall\"})\n \tvar ovGot wire.DryRunResponse\n \tif err := json.Unmarshal(ovRec.Body.Bytes(), \u0026ovGot); err != nil {\n \t\tt.Fatalf(\"unmarshal: %v\", err)\n \t}\n \tif !ovGot.Decision.Allowed {\n \t\tt.Fatalf(\"expected oncall maintainer to override freeze: %+v\", ovGot)\n \t}\n \n \tenv.clearFreezeWindow()\n \tunblocked := env.post(\"/v1/dry-run\", `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"api@v1\"]},\"target_track\":\"prod\"}`,\n \t\tmap[string]string{auth.HeaderCallerSubject: \"releng\", auth.HeaderCallerTeam: \"platform\"})\n \tvar unGot wire.DryRunResponse\n \tif err := json.Unmarshal(unblocked.Body.Bytes(), \u0026unGot); err != nil {\n \t\tt.Fatalf(\"unmarshal: %v\", err)\n \t}\n \tif !unGot.Decision.Allowed {\n \t\tt.Fatalf(\"expected cleared freeze.json to unblock immediately\")\n \t}\n }\n \n func TestIntegration_AuthorRiskDiamond(t *testing.T) {\n \tenv := newIntegrationEnv(t)\n \tenv.seedAuthor(domain.AuthorProfile{Handle: \"bob\", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1})\n \tenv.seedArtifact(domain.ArtifactRecord{\n \t\tID: \"api@v1\", Digest: \"sha256:api\", CommitSHA: \"abc\", KeyID: \"releng-2026\",\n \t\tSignature: env.sign(\"releng-2026\", \"sha256:api\"), CreatedAt: env.now.Add(-time.Hour),\n \t})\n \tenv.seedVuln(\"sha256:api\", domain.VulnReport{ArtifactID: \"api@v1\", High: 1})\n \n \trec := env.post(\"/v1/dry-run\", `{\"change\":{\"author\":\"bob\",\"artifacts\":[\"api@v1\"]},\"target_track\":\"prod\"}`,\n \t\tmap[string]string{auth.HeaderCallerSubject: \"ci\", auth.HeaderCallerTeam: \"eng\"})\n \tvar got wire.DryRunResponse\n \tif err := json.Unmarshal(rec.Body.Bytes(), \u0026got); err != nil {\n \t\tt.Fatalf(\"unmarshal: %v\", err)\n \t}\n \tif got.Decision.Allowed || env.authorLookups[\"bob\"] != 1 {\n \t\tt.Fatalf(\"allowed=%v lookups=%d\", got.Decision.Allowed, env.authorLookups[\"bob\"])\n \t}\n }\n \n func TestIntegration_PromoteOptionalEnvRoutesLazily(t *testing.T) {\n \tenv := newIntegrationEnv(t)\n \tenv.seedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})\n \tenv.seedTicketRoute(\"REL-99\", domain.EnvProd)\n \tenv.seedArtifact(domain.ArtifactRecord{\n \t\tID: \"api@v1\", Digest: \"sha256:api\", CommitSHA: \"abc\", KeyID: \"releng-2026\",\n \t\tSignature: env.sign(\"releng-2026\", \"sha256:api\"), CreatedAt: env.now.Add(-time.Hour),\n \t})\n \tenv.seedVuln(\"sha256:api\", domain.VulnReport{ArtifactID: \"api@v1\"})\n \n \theaders := map[string]string{auth.HeaderCallerSubject: \"releng\", auth.HeaderCallerTeam: \"release\"}\n \n \texpRec := env.post(\"/v1/releases/REL-EXP/promote\",\n \t\t`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\"]}},\"destination\":{\"env\":\"staging\"}}`, headers)\n \tif expRec.Code != http.StatusOK || env.ticketLookups[\"REL-EXP\"] != 0 {\n \t\tt.Fatalf(\"explicit status=%d lookups=%d\", expRec.Code, env.ticketLookups[\"REL-EXP\"])\n \t}\n \n \trouteRec := env.post(\"/v1/releases/REL-99/promote\",\n \t\t`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\"]}}}`, headers)\n \tif routeRec.Code != http.StatusOK || env.ticketLookups[\"REL-99\"] != 1 {\n \t\tt.Fatalf(\"routed status=%d lookups=%d\", routeRec.Code, env.ticketLookups[\"REL-99\"])\n \t}\n \n \tmissRec := env.post(\"/v1/releases/REL-MISSING/promote\",\n \t\t`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\"]}}}`, headers)\n \tif missRec.Code != http.StatusNotFound {\n \t\tt.Fatalf(\"missing ticket status = %d, want 404\", missRec.Code)\n \t}\n }\n \n func TestIntegration_WebhookGitTagUsesRealGitRepoAndDirectory(t *testing.T) {\n \tenv := newIntegrationEnv(t)\n \tsha := env.createGitCommit(\"alice@example.com\", \"Release v2.4.0\")\n \tenv.seedEmail(\"alice@example.com\", \"alice\")\n \tenv.seedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})\n \tfor _, id := range []domain.ArtifactID{\"api@v1\", \"worker@v1\"} {\n \t\td := \"sha256:\" + string(id)\n \t\tenv.seedArtifact(domain.ArtifactRecord{\n \t\t\tID: id, Digest: d, CommitSHA: sha, KeyID: \"releng-2026\",\n \t\t\tSignature: env.sign(\"releng-2026\", d), CreatedAt: env.now.Add(-time.Hour),\n \t\t})\n \t\tenv.seedVuln(d, domain.VulnReport{ArtifactID: id})\n \t}\n \n \tbody := `{\"ref\":\"refs/tags/prod/v2.4.0\",\"head_commit\":{\"id\":\"` + string(sha) + `\"},\"artifacts\":[\"api@v1\",\"worker@v1\"],\"repository\":\"acme/payments\"}`\n \trec := env.post(\"/webhooks/git-tag\", body, map[string]string{\n \t\tauth.HeaderCallerSubject: \"git-webhook\",\n \t\tauth.HeaderCallerTeam:    \"ci\",\n \t\theaderWebhookDelivery:    \"CI-77\",\n \t})\n \tif rec.Code != http.StatusOK {\n \t\tt.Fatalf(\"webhook status = %d, body = %s\", rec.Code, rec.Body.String())\n \t}\n \tvar got wire.PromoteResponse\n \tif err := json.Unmarshal(rec.Body.Bytes(), \u0026got); err != nil {\n \t\tt.Fatalf(\"unmarshal: %v\", err)\n \t}\n \tif !got.Decision.Allowed || got.Decision.Initiator != \"alice\" || got.Receipt == nil || got.Receipt.TicketID != \"CI-77\" {\n \t\tt.Fatalf(\"unexpected webhook response: %+v\", got)\n \t}\n \tif env.emailLookups[\"alice@example.com\"] != 1 || env.authorLookups[\"alice\"] != 1 {\n \t\tt.Fatalf(\"expected 1 email \u0026 1 author lookup, got email=%d author=%d\",\n \t\t\tenv.emailLookups[\"alice@example.com\"], env.authorLookups[\"alice\"])\n \t}\n }\n \n func TestIntegration_BatchCheckSharesSingleAuthorLookup(t *testing.T) {\n \tenv := newIntegrationEnv(t)\n \tenv.writeFreezeWindow(domain.FreezeWindow{\n \t\tStart:  env.now.Add(-time.Hour),\n \t\tEnd:    env.now.Add(2 * time.Hour),\n \t\tReason: \"holiday freeze\",\n \t})\n \tenv.seedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})\n \tenv.seedArtifact(domain.ArtifactRecord{\n \t\tID: \"api@v1\", Digest: \"sha256:api\", CommitSHA: \"abc\", KeyID: \"releng-2026\",\n \t\tSignature: env.sign(\"releng-2026\", \"sha256:api\"), CreatedAt: env.now.Add(-time.Hour),\n \t})\n \tenv.seedVuln(\"sha256:api\", domain.VulnReport{ArtifactID: \"api@v1\", High: 1})\n \tenv.seedArtifact(domain.ArtifactRecord{\n \t\tID: \"canary@v1\", Digest: \"sha256:canary\", CommitSHA: \"def\", CreatedAt: env.now.Add(-time.Hour),\n \t})\n \tenv.seedVuln(\"sha256:canary\", domain.VulnReport{ArtifactID: \"canary@v1\"})\n \n \trec := env.post(\"/v1/deployments/batch-check\",\n \t\t`{\"author\":\"alice\",\"deployments\":[{\"env\":\"staging\",\"artifacts\":[\"api@v1\",\"canary@v1\"]},{\"env\":\"prod\",\"artifacts\":[\"api@v1\",\"canary@v1\"]}]}`,\n \t\tmap[string]string{auth.HeaderCallerSubject: \"release-dashboard\", auth.HeaderCallerTeam: \"platform\"},\n \t)\n \tif rec.Code != http.StatusOK {\n \t\tt.Fatalf(\"batch-check status = %d, body = %s\", rec.Code, rec.Body.String())\n \t}\n \tvar got wire.BatchCheckResponse\n \tif err := json.Unmarshal(rec.Body.Bytes(), \u0026got); err != nil {\n \t\tt.Fatalf(\"unmarshal: %v\", err)\n \t}\n \tif got.Result.Allowed || len(got.Result.Deployments) != 2 || !got.Result.Deployments[0].Allowed || got.Result.Deployments[1].Allowed {\n \t\tt.Fatalf(\"unexpected batch-check result: %+v\", got.Result)\n \t}\n \tif env.authorLookups[\"alice\"] != 1 {\n \t\tt.Fatalf(\"expected 1 author lookup across 2 deployments x 2 artifacts, got %d\", env.authorLookups[\"alice\"])\n \t}\n \tif env.artifactLookups[\"api@v1\"] != 1 || env.artifactLookups[\"canary@v1\"] != 1 {\n \t\tt.Fatalf(\"expected 1 artifact lookup per unique ID across staging+prod, got api=%d canary=%d\",\n \t\t\tenv.artifactLookups[\"api@v1\"], env.artifactLookups[\"canary@v1\"])\n \t}\n \tif env.vulnLookups[\"sha256:api\"] != 1 || env.vulnLookups[\"sha256:canary\"] != 1 {\n \t\tt.Fatalf(\"expected 1 vuln lookup per unique digest across staging+prod, got api=%d canary=%d\",\n \t\t\tenv.vulnLookups[\"sha256:api\"], env.vulnLookups[\"sha256:canary\"])\n \t}\n }\n \n func TestIntegration_PostWritePromotionAuditReusesPreWriteLookups(t *testing.T) {\n \tenv := newIntegrationEnv(t)\n \tenv.seedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})\n \tenv.writeFreezeWindow(domain.FreezeWindow{\n \t\tStart:  env.now.Add(-time.Hour),\n \t\tEnd:    env.now.Add(2 * time.Hour),\n \t\tReason: \"holiday freeze\",\n \t})\n \tfor _, id := range []domain.ArtifactID{\"api@v1\", \"worker@v1\"} {\n \t\td := \"sha256:\" + string(id)\n \t\tenv.seedArtifact(domain.ArtifactRecord{\n \t\t\tID: id, Digest: d, CommitSHA: domain.CommitSHA(\"sha-\" + string(id)), BuiltBy: \"alice\",\n \t\t\tKeyID: \"releng-2026\", Signature: env.sign(\"releng-2026\", d), CreatedAt: env.now.Add(-time.Hour),\n \t\t})\n \t\tenv.seedVuln(d, domain.VulnReport{ArtifactID: id})\n \t}\n \n \toncallHeaders := map[string]string{auth.HeaderCallerSubject: \"sre-alice\", auth.HeaderCallerTeam: \"oncall\"}\n \n \t// First prod promotion during active freeze (oncall maintainer override).\n \trec1 := env.post(\"/v1/releases/REL-EMG-1/promote\",\n \t\t`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"api@v1\"]}},\"destination\":{\"env\":\"prod\"}}`, oncallHeaders)\n \tif rec1.Code != http.StatusOK {\n \t\tt.Fatalf(\"status = %d, body = %s\", rec1.Code, rec1.Body.String())\n \t}\n \tvar got1 wire.PromoteResponse\n \tif err := json.Unmarshal(rec1.Body.Bytes(), \u0026got1); err != nil {\n \t\tt.Fatalf(\"unmarshal 1: %v\", err)\n \t}\n \tif got1.Audit == nil || !got1.Audit.EmergencyOverride || got1.Audit.EnvPromotionCount != 1 || len(got1.Audit.Artifacts) != 1 || got1.Audit.Artifacts[0].CommitSHA != \"sha-api@v1\" {\n \t\tt.Fatalf(\"unexpected emergency audit: %+v\", got1.Audit)\n \t}\n \tif env.authorLookups[\"alice\"] != 1 || env.artifactLookups[\"api@v1\"] != 1 {\n \t\tt.Fatalf(\"expected 1 author \u0026 1 artifact lookup, got author=%d artifact=%d\", env.authorLookups[\"alice\"], env.artifactLookups[\"api@v1\"])\n \t}\n \n \t// Second prod promotion after freeze clears increments EnvPromotionCount to 2.\n \tenv.writeFreezeWindow(domain.FreezeWindow{})\n \trec2 := env.post(\"/v1/releases/REL-2/promote\",\n \t\t`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"worker@v1\"]}},\"destination\":{\"env\":\"prod\"}}`, oncallHeaders)\n \tif rec2.Code != http.StatusOK {\n \t\tt.Fatalf(\"status = %d, body = %s\", rec2.Code, rec2.Body.String())\n \t}\n \tvar got2 wire.PromoteResponse\n \tif err := json.Unmarshal(rec2.Body.Bytes(), \u0026got2); err != nil {\n \t\tt.Fatalf(\"unmarshal 2: %v\", err)\n \t}\n \tif got2.Audit == nil || got2.Audit.EmergencyOverride || got2.Audit.EnvPromotionCount != 2 {\n \t\tt.Fatalf(\"unexpected second audit: %+v\", got2.Audit)\n \t}\n }\n+\n+func TestIntegration_ArtifactBuilderRiskAcrossAllEndpoints(t *testing.T) {\n+\tenv := newIntegrationEnv(t)\n+\tsha := env.createGitCommit(\"alice@example.com\", \"Release v3.0.0\")\n+\tenv.seedEmail(\"alice@example.com\", \"alice\")\n+\tenv.seedTicketRoute(\"REL-PROD\", domain.EnvProd)\n+\n+\tenv.seedAuthor(domain.AuthorProfile{Handle: \"alice\", TenureDays: 500, SecurityTrained: true})                     // risk 0\n+\tenv.seedAuthor(domain.AuthorProfile{Handle: \"carol\", TenureDays: 500, SecurityTrained: true, RecentIncidents: 1}) // risk 45\n+\tenv.seedAuthor(domain.AuthorProfile{Handle: \"dave\", TenureDays: 30, SecurityTrained: false, RecentIncidents: 0})  // risk 50\n+\tenv.seedAuthor(domain.AuthorProfile{Handle: \"bob\", TenureDays: 400, SecurityTrained: false, RecentIncidents: 1})  // risk 75\n+\n+\tseedBuilt := func(id domain.ArtifactID, builder domain.AuthorHandle) {\n+\t\td := \"sha256:\" + string(id)\n+\t\tenv.seedArtifact(domain.ArtifactRecord{\n+\t\t\tID:        id,\n+\t\t\tDigest:    d,\n+\t\t\tCommitSHA: sha,\n+\t\t\tBuiltBy:   builder,\n+\t\t\tKeyID:     \"releng-2026\",\n+\t\t\tSignature: env.sign(\"releng-2026\", d),\n+\t\t\tCreatedAt: env.now.Add(-time.Hour),\n+\t\t})\n+\t\tenv.seedVuln(d, domain.VulnReport{ArtifactID: id})\n+\t}\n+\tseedBuilt(\"safe@v1\", \"carol\")\n+\tseedBuilt(\"border@v1\", \"dave\")\n+\tseedBuilt(\"risky@v1\", \"bob\")\n+\tseedBuilt(\"risky2@v1\", \"bob\")\n+\tseedBuilt(\"ghost@v1\", \"ghost-builder\")\n+\n+\theaders := map[string]string{\n+\t\tauth.HeaderCallerSubject: \"sre-alice\",\n+\t\tauth.HeaderCallerTeam:    \"oncall\",\n+\t}\n+\n+\t// 1. Dry-run: builder risk 45 passes prod; risk 50 and 75 block prod; bob deduplicated across 2 artifacts.\n+\tsafeDry := env.post(\"/v1/dry-run\", `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"safe@v1\"]},\"target_track\":\"prod\"}`, headers)\n+\tif safeDry.Code != http.StatusOK {\n+\t\tt.Fatalf(\"safe dry-run status = %d, body = %s\", safeDry.Code, safeDry.Body.String())\n+\t}\n+\tvar safeDryGot wire.DryRunResponse\n+\tif err := json.Unmarshal(safeDry.Body.Bytes(), \u0026safeDryGot); err != nil {\n+\t\tt.Fatalf(\"unmarshal safe dry-run: %v\", err)\n+\t}\n+\tif !safeDryGot.Decision.Allowed {\n+\t\tt.Fatalf(\"expected risk-45 builder to pass prod, blockers=%v\", safeDryGot.Decision.BlockingReasons)\n+\t}\n+\n+\triskyDry := env.post(\"/v1/dry-run\", `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"safe@v1\",\"border@v1\",\"risky@v1\",\"risky2@v1\"]},\"target_track\":\"prod\"}`, headers)\n+\tif riskyDry.Code != http.StatusOK {\n+\t\tt.Fatalf(\"risky dry-run status = %d, body = %s\", riskyDry.Code, riskyDry.Body.String())\n+\t}\n+\tvar riskyDryGot wire.DryRunResponse\n+\tif err := json.Unmarshal(riskyDry.Body.Bytes(), \u0026riskyDryGot); err != nil {\n+\t\tt.Fatalf(\"unmarshal risky dry-run: %v\", err)\n+\t}\n+\tif riskyDryGot.Decision.Allowed {\n+\t\tt.Fatal(\"expected high-risk artifact builders to block prod dry-run\")\n+\t}\n+\tif !riskyDryGot.Decision.Assessments[0].Allowed || riskyDryGot.Decision.Assessments[1].Allowed || riskyDryGot.Decision.Assessments[2].Allowed || riskyDryGot.Decision.Assessments[3].Allowed {\n+\t\tt.Fatalf(\"unexpected assessments: %+v\", riskyDryGot.Decision.Assessments)\n+\t}\n+\tif env.authorLookups[\"bob\"] != 1 {\n+\t\tt.Fatalf(\"expected 1 deduplicated bob lookup across risky@v1 and risky2@v1, got %d\", env.authorLookups[\"bob\"])\n+\t}\n+\n+\tstagingDry := env.post(\"/v1/dry-run\", `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"risky@v1\"]},\"target_track\":\"staging\"}`, headers)\n+\tif stagingDry.Code != http.StatusOK {\n+\t\tt.Fatalf(\"staging dry-run status = %d, body = %s\", stagingDry.Code, stagingDry.Body.String())\n+\t}\n+\tvar stagingDryGot wire.DryRunResponse\n+\tif err := json.Unmarshal(stagingDry.Body.Bytes(), \u0026stagingDryGot); err != nil {\n+\t\tt.Fatalf(\"unmarshal staging dry-run: %v\", err)\n+\t}\n+\tif !stagingDryGot.Decision.Allowed {\n+\t\tt.Fatalf(\"expected staging dry-run to allow risk-75 builder, blockers=%v\", stagingDryGot.Decision.BlockingReasons)\n+\t}\n+\n+\t// 2. Promote: blocks prod (via ticket routing) with 0 commits; allows staging.\n+\tpromBlocked := env.post(\"/v1/releases/REL-PROD/promote\",\n+\t\t`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"risky@v1\"]}}}`, headers)\n+\tif promBlocked.Code != http.StatusOK {\n+\t\tt.Fatalf(\"blocked promote status = %d, body = %s\", promBlocked.Code, promBlocked.Body.String())\n+\t}\n+\tvar promBlockedGot wire.PromoteResponse\n+\tif err := json.Unmarshal(promBlocked.Body.Bytes(), \u0026promBlockedGot); err != nil {\n+\t\tt.Fatalf(\"unmarshal blocked promote: %v\", err)\n+\t}\n+\tif promBlockedGot.Decision.Allowed || promBlockedGot.Receipt != nil || promBlockedGot.Audit != nil {\n+\t\tt.Fatalf(\"expected blocked promote with nil Receipt/Audit: %+v\", promBlockedGot)\n+\t}\n+\tif len(env.ledger.ListPromotions()) != 0 {\n+\t\tt.Fatalf(\"expected 0 ledger commits on blocked promote, got %d\", len(env.ledger.ListPromotions()))\n+\t}\n+\n+\tpromStaging := env.post(\"/v1/releases/REL-STG/promote\",\n+\t\t`{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"risky@v1\"]}},\"destination\":{\"env\":\"staging\"}}`, headers)\n+\tif promStaging.Code != http.StatusOK {\n+\t\tt.Fatalf(\"staging promote status = %d, body = %s\", promStaging.Code, promStaging.Body.String())\n+\t}\n+\tif len(env.ledger.ListPromotions()) != 1 {\n+\t\tt.Fatalf(\"expected 1 ledger commit for staging promote, got %d\", len(env.ledger.ListPromotions()))\n+\t}\n+\n+\t// 3. Git-tag webhook: blocks prod for risk-50 builder without writing to ledger; allows risk-45 builder.\n+\twhHeaders := map[string]string{\n+\t\tauth.HeaderCallerSubject: \"git-webhook\",\n+\t\tauth.HeaderCallerTeam:    \"ci\",\n+\t\theaderWebhookDelivery:    \"CI-300\",\n+\t}\n+\twhBlocked := env.post(\"/webhooks/git-tag\",\n+\t\t`{\"ref\":\"refs/tags/prod/v3.0.0\",\"head_commit\":{\"id\":\"`+string(sha)+`\"},\"artifacts\":[\"border@v1\"]}`, whHeaders)\n+\tif whBlocked.Code != http.StatusOK {\n+\t\tt.Fatalf(\"blocked webhook status = %d, body = %s\", whBlocked.Code, whBlocked.Body.String())\n+\t}\n+\tvar whBlockedGot wire.PromoteResponse\n+\tif err := json.Unmarshal(whBlocked.Body.Bytes(), \u0026whBlockedGot); err != nil {\n+\t\tt.Fatalf(\"unmarshal blocked webhook: %v\", err)\n+\t}\n+\tif whBlockedGot.Decision.Allowed || whBlockedGot.Receipt != nil || len(env.ledger.ListPromotions()) != 1 {\n+\t\tt.Fatalf(\"expected blocked webhook without commit: %+v (commits=%d)\", whBlockedGot, len(env.ledger.ListPromotions()))\n+\t}\n+\n+\twhAllowed := env.post(\"/webhooks/git-tag\",\n+\t\t`{\"ref\":\"refs/tags/prod/v3.0.1\",\"head_commit\":{\"id\":\"`+string(sha)+`\"},\"artifacts\":[\"safe@v1\"]}`, whHeaders)\n+\tif whAllowed.Code != http.StatusOK {\n+\t\tt.Fatalf(\"allowed webhook status = %d, body = %s\", whAllowed.Code, whAllowed.Body.String())\n+\t}\n+\tvar whAllowedGot wire.PromoteResponse\n+\tif err := json.Unmarshal(whAllowed.Body.Bytes(), \u0026whAllowedGot); err != nil {\n+\t\tt.Fatalf(\"unmarshal allowed webhook: %v\", err)\n+\t}\n+\tif !whAllowedGot.Decision.Allowed || whAllowedGot.Receipt == nil || len(env.ledger.ListPromotions()) != 2 {\n+\t\tt.Fatalf(\"expected allowed webhook commit: %+v (commits=%d)\", whAllowedGot, len(env.ledger.ListPromotions()))\n+\t}\n+\n+\t// 4. Batch-check: allows dev \u0026 staging, blocks prod, deduplicates builder lookup across deployments.\n+\tbobBefore := env.authorLookups[\"bob\"]\n+\tbatchRec := env.post(\"/v1/deployments/batch-check\",\n+\t\t`{\"author\":\"alice\",\"deployments\":[{\"env\":\"dev\",\"artifacts\":[\"safe@v1\",\"risky@v1\"]},{\"env\":\"staging\",\"artifacts\":[\"safe@v1\",\"risky@v1\"]},{\"env\":\"prod\",\"artifacts\":[\"safe@v1\",\"risky@v1\"]}]}`,\n+\t\theaders,\n+\t)\n+\tif batchRec.Code != http.StatusOK {\n+\t\tt.Fatalf(\"batch-check status = %d, body = %s\", batchRec.Code, batchRec.Body.String())\n+\t}\n+\tvar batchGot wire.BatchCheckResponse\n+\tif err := json.Unmarshal(batchRec.Body.Bytes(), \u0026batchGot); err != nil {\n+\t\tt.Fatalf(\"unmarshal batch-check: %v\", err)\n+\t}\n+\tif batchGot.Result.Allowed || !batchGot.Result.Deployments[0].Allowed || !batchGot.Result.Deployments[1].Allowed || batchGot.Result.Deployments[2].Allowed {\n+\t\tt.Fatalf(\"unexpected batch-check result: %+v\", batchGot.Result)\n+\t}\n+\tif env.authorLookups[\"bob\"]-bobBefore != 1 {\n+\t\tt.Fatalf(\"expected 1 bob lookup across 3 batch deployments, got %d\", env.authorLookups[\"bob\"]-bobBefore)\n+\t}\n+\n+\t// 5. Missing builder in Directory returns 404 across all 4 endpoints with no ledger writes.\n+\tmissingCases := []struct {\n+\t\tname    string\n+\t\tpath    string\n+\t\tbody    string\n+\t\theaders map[string]string\n+\t}{\n+\t\t{\n+\t\t\tname:    \"dry-run missing builder -\u003e 404\",\n+\t\t\tpath:    \"/v1/dry-run\",\n+\t\t\tbody:    `{\"change\":{\"author\":\"alice\",\"artifacts\":[\"ghost@v1\"]},\"target_track\":\"prod\"}`,\n+\t\t\theaders: headers,\n+\t\t},\n+\t\t{\n+\t\t\tname:    \"promote missing builder -\u003e 404\",\n+\t\t\tpath:    \"/v1/releases/REL-GHOST/promote\",\n+\t\t\tbody:    `{\"release\":{\"initiator\":\"alice\",\"bundle\":{\"refs\":[\"ghost@v1\"]}},\"destination\":{\"env\":\"prod\"}}`,\n+\t\t\theaders: headers,\n+\t\t},\n+\t\t{\n+\t\t\tname:    \"git-tag missing builder -\u003e 404\",\n+\t\t\tpath:    \"/webhooks/git-tag\",\n+\t\t\tbody:    `{\"ref\":\"refs/tags/prod/v3.0.2\",\"head_commit\":{\"id\":\"` + string(sha) + `\"},\"artifacts\":[\"ghost@v1\"]}`,\n+\t\t\theaders: whHeaders,\n+\t\t},\n+\t\t{\n+\t\t\tname:    \"batch-check missing builder -\u003e 404\",\n+\t\t\tpath:    \"/v1/deployments/batch-check\",\n+\t\t\tbody:    `{\"author\":\"alice\",\"deployments\":[{\"env\":\"prod\",\"artifacts\":[\"ghost@v1\"]}]}`,\n+\t\t\theaders: headers,\n+\t\t},\n+\t}\n+\tfor _, tc := range missingCases {\n+\t\tt.Run(tc.name, func(t *testing.T) {\n+\t\t\trec := env.post(tc.path, tc.body, tc.headers)\n+\t\t\tif rec.Code != http.StatusNotFound {\n+\t\t\t\tt.Fatalf(\"status = %d, want 404 (body=%s)\", rec.Code, rec.Body.String())\n+\t\t\t}\n+\t\t})\n+\t}\n+\tif len(env.ledger.ListPromotions()) != 2 {\n+\t\tt.Fatalf(\"expected no additional ledger commits on 404s, got %d\", len(env.ledger.ListPromotions()))\n+\t}\n+}\n"
+          },
+          {
+            "path": "demo/conventional/deps.go",
+            "name": "deps.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 62
+          },
+          {
+            "path": "demo/conventional/errgroup.go",
+            "name": "errgroup.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 38
+          },
+          {
+            "path": "demo/conventional/handlers.go",
+            "name": "handlers.go",
+            "category": "boundary",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 148
+          },
+          {
+            "path": "demo/conventional/promoter.go",
+            "name": "promoter.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 104
+          },
+          {
+            "path": "demo/conventional/requests.go",
+            "name": "requests.go",
+            "category": "graph",
+            "isTest": false,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 259
+          },
+          {
+            "path": "demo/conventional/errgroup_test.go",
+            "name": "errgroup_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 66
+          },
+          {
+            "path": "demo/conventional/handlers_test.go",
+            "name": "handlers_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 290
+          },
+          {
+            "path": "demo/conventional/promoter_test.go",
+            "name": "promoter_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 186
+          },
+          {
+            "path": "demo/conventional/requests_test.go",
+            "name": "requests_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 206
+          },
+          {
+            "path": "demo/conventional/service_test.go",
+            "name": "service_test.go",
+            "category": "test",
+            "isTest": true,
+            "isIntegrationTest": false,
+            "status": "untouched",
+            "added": 0,
+            "removed": 0,
+            "lines": 302
+          }
+        ]
+      }
     }
   ],
   "traces": [
@@ -5702,7 +7943,7 @@ window.COMPARISON_DATA = {
       "label": "POST /webhooks/git-tag (git + directory ∥ artifacts)",
       "method": "POST",
       "path": "/webhooks/git-tag",
-      "requestBody": "{\"ref\":\"refs/tags/prod/v2.4.0\",\"head_commit\":{\"id\":\"e8a0c49f0cd9076e6fe85ddea3c0e47e28d681ec\"},\"artifacts\":[\"api@v1\",\"worker@v1\",\"web@v1\"],\"repository\":\"acme/payments\"}",
+      "requestBody": "{\"ref\":\"refs/tags/prod/v2.4.0\",\"head_commit\":{\"id\":\"df910a46e84e1349c967937915a35496bc9d00e1\"},\"artifacts\":[\"api@v1\",\"worker@v1\",\"web@v1\"],\"repository\":\"acme/payments\"}",
       "requestHeaders": {
         "X-Caller-Bot": "true",
         "X-Caller-Subject": "git-webhook",
@@ -5711,14 +7952,14 @@ window.COMPARISON_DATA = {
       },
       "description": "Permissive third-party webhook with no author field: git show -\u003e LookupAuthorByEmail -\u003e LookupAuthor runs in parallel with 3x artifact/Ed25519/vuln fan-out, appends a JSONL receipt, then enters PromotedScope to build PromotionAudit reusing pre-write singleflight caches (0 extra outbound RPCs).",
       "httpStatus": 200,
-      "responseBody": "{\n  \"decision\": {\n    \"allowed\": true,\n    \"target_env\": \"prod\",\n    \"initiator\": \"alice\",\n    \"initiator_trust\": \"maintainer\",\n    \"requested_by\": {\n      \"subject\": \"git-webhook\",\n      \"team\": \"ci\",\n      \"is_bot\": true\n    },\n    \"gate_verdicts\": [\n      {\n        \"policy\": \"author-risk\",\n        \"passed\": true,\n        \"reason\": \"author risk score within prod limit\"\n      },\n      {\n        \"policy\": \"author-trust\",\n        \"passed\": true,\n        \"reason\": \"author trust standing sufficient\"\n      },\n      {\n        \"policy\": \"freeze-window\",\n        \"passed\": true,\n        \"reason\": \"no active prod freeze\"\n      }\n    ],\n    \"assessments\": [\n      {\n        \"artifact_id\": \"api@v1\",\n        \"digest\": \"sha256:api@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      },\n      {\n        \"artifact_id\": \"worker@v1\",\n        \"digest\": \"sha256:worker@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      },\n      {\n        \"artifact_id\": \"web@v1\",\n        \"digest\": \"sha256:web@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      }\n    ]\n  },\n  \"receipt\": {\n    \"promotion_id\": \"promo-0001\",\n    \"env\": \"prod\",\n    \"artifact_ids\": [\n      \"api@v1\",\n      \"worker@v1\",\n      \"web@v1\"\n    ],\n    \"promoted_by\": \"alice\",\n    \"approved_by\": {\n      \"subject\": \"git-webhook\",\n      \"team\": \"ci\",\n      \"is_bot\": true\n    },\n    \"ticket_id\": \"CI-2026-88\",\n    \"recorded_at\": \"2026-11-28T12:00:00Z\",\n    \"ledger_version\": 1\n  },\n  \"audit\": {\n    \"promotion_id\": \"promo-0001\",\n    \"ledger_version\": 1,\n    \"ticket_id\": \"CI-2026-88\",\n    \"target_env\": \"prod\",\n    \"initiator\": \"alice\",\n    \"initiator_risk\": 0,\n    \"emergency_override\": false,\n    \"env_promotion_count\": 1,\n    \"artifacts\": [\n      {\n        \"artifact_id\": \"api@v1\",\n        \"digest\": \"sha256:api@v1\",\n        \"commit_sha\": \"e8a0c49f0cd9076e6fe85ddea3c0e47e28d681ec\",\n        \"built_by\": \"alice\"\n      },\n      {\n        \"artifact_id\": \"worker@v1\",\n        \"digest\": \"sha256:worker@v1\",\n        \"commit_sha\": \"e8a0c49f0cd9076e6fe85ddea3c0e47e28d681ec\",\n        \"built_by\": \"alice\"\n      },\n      {\n        \"artifact_id\": \"web@v1\",\n        \"digest\": \"sha256:web@v1\",\n        \"commit_sha\": \"e8a0c49f0cd9076e6fe85ddea3c0e47e28d681ec\",\n        \"built_by\": \"alice\"\n      }\n    ]\n  }\n}\n",
+      "responseBody": "{\n  \"decision\": {\n    \"allowed\": true,\n    \"target_env\": \"prod\",\n    \"initiator\": \"alice\",\n    \"initiator_trust\": \"maintainer\",\n    \"requested_by\": {\n      \"subject\": \"git-webhook\",\n      \"team\": \"ci\",\n      \"is_bot\": true\n    },\n    \"gate_verdicts\": [\n      {\n        \"policy\": \"author-risk\",\n        \"passed\": true,\n        \"reason\": \"author risk score within prod limit\"\n      },\n      {\n        \"policy\": \"author-trust\",\n        \"passed\": true,\n        \"reason\": \"author trust standing sufficient\"\n      },\n      {\n        \"policy\": \"freeze-window\",\n        \"passed\": true,\n        \"reason\": \"no active prod freeze\"\n      }\n    ],\n    \"assessments\": [\n      {\n        \"artifact_id\": \"api@v1\",\n        \"digest\": \"sha256:api@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"artifact-builder-risk\",\n            \"passed\": true,\n            \"reason\": \"artifact builder risk score within prod limit\"\n          },\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      },\n      {\n        \"artifact_id\": \"worker@v1\",\n        \"digest\": \"sha256:worker@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"artifact-builder-risk\",\n            \"passed\": true,\n            \"reason\": \"artifact builder risk score within prod limit\"\n          },\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      },\n      {\n        \"artifact_id\": \"web@v1\",\n        \"digest\": \"sha256:web@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"artifact-builder-risk\",\n            \"passed\": true,\n            \"reason\": \"artifact builder risk score within prod limit\"\n          },\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      }\n    ]\n  },\n  \"receipt\": {\n    \"promotion_id\": \"promo-0001\",\n    \"env\": \"prod\",\n    \"artifact_ids\": [\n      \"api@v1\",\n      \"worker@v1\",\n      \"web@v1\"\n    ],\n    \"promoted_by\": \"alice\",\n    \"approved_by\": {\n      \"subject\": \"git-webhook\",\n      \"team\": \"ci\",\n      \"is_bot\": true\n    },\n    \"ticket_id\": \"CI-2026-88\",\n    \"recorded_at\": \"2026-11-28T12:00:00Z\",\n    \"ledger_version\": 1\n  },\n  \"audit\": {\n    \"promotion_id\": \"promo-0001\",\n    \"ledger_version\": 1,\n    \"ticket_id\": \"CI-2026-88\",\n    \"target_env\": \"prod\",\n    \"initiator\": \"alice\",\n    \"initiator_risk\": 0,\n    \"emergency_override\": false,\n    \"env_promotion_count\": 1,\n    \"artifacts\": [\n      {\n        \"artifact_id\": \"api@v1\",\n        \"digest\": \"sha256:api@v1\",\n        \"commit_sha\": \"df910a46e84e1349c967937915a35496bc9d00e1\",\n        \"built_by\": \"alice\"\n      },\n      {\n        \"artifact_id\": \"worker@v1\",\n        \"digest\": \"sha256:worker@v1\",\n        \"commit_sha\": \"df910a46e84e1349c967937915a35496bc9d00e1\",\n        \"built_by\": \"alice\"\n      },\n      {\n        \"artifact_id\": \"web@v1\",\n        \"digest\": \"sha256:web@v1\",\n        \"commit_sha\": \"df910a46e84e1349c967937915a35496bc9d00e1\",\n        \"built_by\": \"alice\"\n      }\n    ]\n  }\n}\n",
       "stats": [
         {
           "scope": "gatekeeper.ArtifactEntityScope",
           "node": "artifactRecord",
           "computes": 3,
-          "cacheHits": 18,
-          "coalesced": 15,
+          "cacheHits": 21,
+          "coalesced": 18,
           "errors": 0
         },
         {
@@ -5740,6 +7981,14 @@ window.COMPARISON_DATA = {
         {
           "scope": "gatekeeper.ArtifactScope",
           "node": "artifactAssessment",
+          "computes": 3,
+          "cacheHits": 0,
+          "coalesced": 0,
+          "errors": 0
+        },
+        {
+          "scope": "gatekeeper.ArtifactScope",
+          "node": "plugin.artifact-builder-risk",
           "computes": 3,
           "cacheHits": 0,
           "coalesced": 0,
@@ -5786,15 +8035,7 @@ window.COMPARISON_DATA = {
           "errors": 0
         },
         {
-          "scope": "gatekeeper.CommitPromoteScope",
-          "node": "artifactAssessments",
-          "computes": 1,
-          "cacheHits": 0,
-          "coalesced": 0,
-          "errors": 0
-        },
-        {
-          "scope": "gatekeeper.CommitPromoteScope",
+          "scope": "gatekeeper.AuthorEntityScope",
           "node": "authorProfile",
           "computes": 1,
           "cacheHits": 0,
@@ -5802,11 +8043,19 @@ window.COMPARISON_DATA = {
           "errors": 0
         },
         {
-          "scope": "gatekeeper.CommitPromoteScope",
+          "scope": "gatekeeper.AuthorEntityScope",
           "node": "authorRiskScore",
           "computes": 1,
-          "cacheHits": 2,
-          "coalesced": 1,
+          "cacheHits": 3,
+          "coalesced": 2,
+          "errors": 0
+        },
+        {
+          "scope": "gatekeeper.CommitPromoteScope",
+          "node": "artifactAssessments",
+          "computes": 1,
+          "cacheHits": 0,
+          "coalesced": 0,
           "errors": 0
         },
         {
@@ -5837,7 +8086,7 @@ window.COMPARISON_DATA = {
           "scope": "gatekeeper.CommitPromoteScope",
           "node": "commitPromoteEnv",
           "computes": 1,
-          "cacheHits": 12,
+          "cacheHits": 15,
           "coalesced": 3,
           "errors": 0
         },
@@ -5879,6 +8128,14 @@ window.COMPARISON_DATA = {
           "computes": 1,
           "cacheHits": 0,
           "coalesced": 0,
+          "errors": 0
+        },
+        {
+          "scope": "gatekeeper.CommitPromoteScope",
+          "node": "initiatorRiskScore",
+          "computes": 1,
+          "cacheHits": 2,
+          "coalesced": 1,
           "errors": 0
         },
         {
@@ -5945,16 +8202,16 @@ window.COMPARISON_DATA = {
         "X-Caller-Subject": "releng-bot",
         "X-Caller-Team": "release"
       },
-      "description": "Omitted destination.env lazily calls Directory.LookupTicketEnv('REL-9001') once across all 3 artifacts and 8 policies, records to promotions.jsonl, then enters PromotedScope to derive PromotionAudit hitting pre-write authorRiskScore, freezeWindow, and artifactRecord caches.",
+      "description": "Omitted destination.env lazily calls Directory.LookupTicketEnv('REL-9001') once across all 3 artifacts and 9 policies, coalesces initiator + 3x builder 'alice' into 1 Directory.LookupAuthor RPC via AuthorEntityScope, records to promotions.jsonl, then enters PromotedScope to derive PromotionAudit hitting pre-write caches.",
       "httpStatus": 200,
-      "responseBody": "{\n  \"decision\": {\n    \"allowed\": true,\n    \"target_env\": \"prod\",\n    \"initiator\": \"alice\",\n    \"initiator_trust\": \"maintainer\",\n    \"requested_by\": {\n      \"subject\": \"releng-bot\",\n      \"team\": \"release\",\n      \"is_bot\": true\n    },\n    \"gate_verdicts\": [\n      {\n        \"policy\": \"author-risk\",\n        \"passed\": true,\n        \"reason\": \"author risk score within prod limit\"\n      },\n      {\n        \"policy\": \"author-trust\",\n        \"passed\": true,\n        \"reason\": \"author trust standing sufficient\"\n      },\n      {\n        \"policy\": \"freeze-window\",\n        \"passed\": true,\n        \"reason\": \"no active prod freeze\"\n      }\n    ],\n    \"assessments\": [\n      {\n        \"artifact_id\": \"api@v1\",\n        \"digest\": \"sha256:api@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      },\n      {\n        \"artifact_id\": \"worker@v1\",\n        \"digest\": \"sha256:worker@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      },\n      {\n        \"artifact_id\": \"web@v1\",\n        \"digest\": \"sha256:web@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      }\n    ]\n  },\n  \"receipt\": {\n    \"promotion_id\": \"promo-0001\",\n    \"env\": \"prod\",\n    \"artifact_ids\": [\n      \"api@v1\",\n      \"worker@v1\",\n      \"web@v1\"\n    ],\n    \"promoted_by\": \"alice\",\n    \"approved_by\": {\n      \"subject\": \"releng-bot\",\n      \"team\": \"release\",\n      \"is_bot\": true\n    },\n    \"ticket_id\": \"REL-9001\",\n    \"recorded_at\": \"2026-11-28T12:00:00Z\",\n    \"ledger_version\": 1\n  },\n  \"audit\": {\n    \"promotion_id\": \"promo-0001\",\n    \"ledger_version\": 1,\n    \"ticket_id\": \"REL-9001\",\n    \"target_env\": \"prod\",\n    \"initiator\": \"alice\",\n    \"initiator_risk\": 0,\n    \"emergency_override\": false,\n    \"env_promotion_count\": 1,\n    \"artifacts\": [\n      {\n        \"artifact_id\": \"api@v1\",\n        \"digest\": \"sha256:api@v1\",\n        \"commit_sha\": \"e8a0c49f0cd9076e6fe85ddea3c0e47e28d681ec\",\n        \"built_by\": \"alice\"\n      },\n      {\n        \"artifact_id\": \"worker@v1\",\n        \"digest\": \"sha256:worker@v1\",\n        \"commit_sha\": \"e8a0c49f0cd9076e6fe85ddea3c0e47e28d681ec\",\n        \"built_by\": \"alice\"\n      },\n      {\n        \"artifact_id\": \"web@v1\",\n        \"digest\": \"sha256:web@v1\",\n        \"commit_sha\": \"e8a0c49f0cd9076e6fe85ddea3c0e47e28d681ec\",\n        \"built_by\": \"alice\"\n      }\n    ]\n  }\n}\n",
+      "responseBody": "{\n  \"decision\": {\n    \"allowed\": true,\n    \"target_env\": \"prod\",\n    \"initiator\": \"alice\",\n    \"initiator_trust\": \"maintainer\",\n    \"requested_by\": {\n      \"subject\": \"releng-bot\",\n      \"team\": \"release\",\n      \"is_bot\": true\n    },\n    \"gate_verdicts\": [\n      {\n        \"policy\": \"author-risk\",\n        \"passed\": true,\n        \"reason\": \"author risk score within prod limit\"\n      },\n      {\n        \"policy\": \"author-trust\",\n        \"passed\": true,\n        \"reason\": \"author trust standing sufficient\"\n      },\n      {\n        \"policy\": \"freeze-window\",\n        \"passed\": true,\n        \"reason\": \"no active prod freeze\"\n      }\n    ],\n    \"assessments\": [\n      {\n        \"artifact_id\": \"api@v1\",\n        \"digest\": \"sha256:api@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"artifact-builder-risk\",\n            \"passed\": true,\n            \"reason\": \"artifact builder risk score within prod limit\"\n          },\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      },\n      {\n        \"artifact_id\": \"worker@v1\",\n        \"digest\": \"sha256:worker@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"artifact-builder-risk\",\n            \"passed\": true,\n            \"reason\": \"artifact builder risk score within prod limit\"\n          },\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      },\n      {\n        \"artifact_id\": \"web@v1\",\n        \"digest\": \"sha256:web@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"artifact-builder-risk\",\n            \"passed\": true,\n            \"reason\": \"artifact builder risk score within prod limit\"\n          },\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      }\n    ]\n  },\n  \"receipt\": {\n    \"promotion_id\": \"promo-0001\",\n    \"env\": \"prod\",\n    \"artifact_ids\": [\n      \"api@v1\",\n      \"worker@v1\",\n      \"web@v1\"\n    ],\n    \"promoted_by\": \"alice\",\n    \"approved_by\": {\n      \"subject\": \"releng-bot\",\n      \"team\": \"release\",\n      \"is_bot\": true\n    },\n    \"ticket_id\": \"REL-9001\",\n    \"recorded_at\": \"2026-11-28T12:00:00Z\",\n    \"ledger_version\": 1\n  },\n  \"audit\": {\n    \"promotion_id\": \"promo-0001\",\n    \"ledger_version\": 1,\n    \"ticket_id\": \"REL-9001\",\n    \"target_env\": \"prod\",\n    \"initiator\": \"alice\",\n    \"initiator_risk\": 0,\n    \"emergency_override\": false,\n    \"env_promotion_count\": 1,\n    \"artifacts\": [\n      {\n        \"artifact_id\": \"api@v1\",\n        \"digest\": \"sha256:api@v1\",\n        \"commit_sha\": \"df910a46e84e1349c967937915a35496bc9d00e1\",\n        \"built_by\": \"alice\"\n      },\n      {\n        \"artifact_id\": \"worker@v1\",\n        \"digest\": \"sha256:worker@v1\",\n        \"commit_sha\": \"df910a46e84e1349c967937915a35496bc9d00e1\",\n        \"built_by\": \"alice\"\n      },\n      {\n        \"artifact_id\": \"web@v1\",\n        \"digest\": \"sha256:web@v1\",\n        \"commit_sha\": \"df910a46e84e1349c967937915a35496bc9d00e1\",\n        \"built_by\": \"alice\"\n      }\n    ]\n  }\n}\n",
       "stats": [
         {
           "scope": "gatekeeper.ArtifactEntityScope",
           "node": "artifactRecord",
           "computes": 3,
-          "cacheHits": 18,
-          "coalesced": 15,
+          "cacheHits": 21,
+          "coalesced": 18,
           "errors": 0
         },
         {
@@ -5976,6 +8233,14 @@ window.COMPARISON_DATA = {
         {
           "scope": "gatekeeper.ArtifactScope",
           "node": "artifactAssessment",
+          "computes": 3,
+          "cacheHits": 0,
+          "coalesced": 0,
+          "errors": 0
+        },
+        {
+          "scope": "gatekeeper.ArtifactScope",
+          "node": "plugin.artifact-builder-risk",
           "computes": 3,
           "cacheHits": 0,
           "coalesced": 0,
@@ -6022,15 +8287,7 @@ window.COMPARISON_DATA = {
           "errors": 0
         },
         {
-          "scope": "gatekeeper.PromoteScope",
-          "node": "artifactAssessments",
-          "computes": 1,
-          "cacheHits": 0,
-          "coalesced": 0,
-          "errors": 0
-        },
-        {
-          "scope": "gatekeeper.PromoteScope",
+          "scope": "gatekeeper.AuthorEntityScope",
           "node": "authorProfile",
           "computes": 1,
           "cacheHits": 0,
@@ -6038,11 +8295,19 @@ window.COMPARISON_DATA = {
           "errors": 0
         },
         {
-          "scope": "gatekeeper.PromoteScope",
+          "scope": "gatekeeper.AuthorEntityScope",
           "node": "authorRiskScore",
           "computes": 1,
-          "cacheHits": 2,
-          "coalesced": 1,
+          "cacheHits": 3,
+          "coalesced": 3,
+          "errors": 0
+        },
+        {
+          "scope": "gatekeeper.PromoteScope",
+          "node": "artifactAssessments",
+          "computes": 1,
+          "cacheHits": 0,
+          "coalesced": 0,
           "errors": 0
         },
         {
@@ -6067,6 +8332,14 @@ window.COMPARISON_DATA = {
           "computes": 1,
           "cacheHits": 0,
           "coalesced": 0,
+          "errors": 0
+        },
+        {
+          "scope": "gatekeeper.PromoteScope",
+          "node": "initiatorRiskScore",
+          "computes": 1,
+          "cacheHits": 2,
+          "coalesced": 1,
           "errors": 0
         },
         {
@@ -6106,15 +8379,15 @@ window.COMPARISON_DATA = {
           "node": "promoteAuthor",
           "computes": 1,
           "cacheHits": 2,
-          "coalesced": 1,
+          "coalesced": 2,
           "errors": 0
         },
         {
           "scope": "gatekeeper.PromoteScope",
           "node": "promoteEnv",
           "computes": 1,
-          "cacheHits": 12,
-          "coalesced": 12,
+          "cacheHits": 15,
+          "coalesced": 15,
           "errors": 0
         },
         {
@@ -6181,16 +8454,16 @@ window.COMPARISON_DATA = {
         "X-Caller-Subject": "ci-runner",
         "X-Caller-Team": "platform"
       },
-      "description": "Strict JSON decode; 3 artifacts fan out concurrently while authorProfile, authorRiskScore, authorTrust, and freezeWindow execute once via singleflight (0 ledger writes).",
+      "description": "Strict JSON decode; 3 artifacts fan out concurrently while keyed AuthorEntityScope coalesces initiator 'alice' and all 3 artifact builders into 1 Directory.LookupAuthor RPC (0 ledger writes).",
       "httpStatus": 200,
-      "responseBody": "{\n  \"decision\": {\n    \"allowed\": true,\n    \"target_env\": \"prod\",\n    \"initiator\": \"alice\",\n    \"initiator_trust\": \"maintainer\",\n    \"requested_by\": {\n      \"subject\": \"ci-runner\",\n      \"team\": \"platform\",\n      \"is_bot\": true\n    },\n    \"gate_verdicts\": [\n      {\n        \"policy\": \"author-risk\",\n        \"passed\": true,\n        \"reason\": \"author risk score within prod limit\"\n      },\n      {\n        \"policy\": \"author-trust\",\n        \"passed\": true,\n        \"reason\": \"author trust standing sufficient\"\n      },\n      {\n        \"policy\": \"freeze-window\",\n        \"passed\": true,\n        \"reason\": \"no active prod freeze\"\n      }\n    ],\n    \"assessments\": [\n      {\n        \"artifact_id\": \"api@v1\",\n        \"digest\": \"sha256:api@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      },\n      {\n        \"artifact_id\": \"worker@v1\",\n        \"digest\": \"sha256:worker@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      },\n      {\n        \"artifact_id\": \"web@v1\",\n        \"digest\": \"sha256:web@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      }\n    ]\n  }\n}\n",
+      "responseBody": "{\n  \"decision\": {\n    \"allowed\": true,\n    \"target_env\": \"prod\",\n    \"initiator\": \"alice\",\n    \"initiator_trust\": \"maintainer\",\n    \"requested_by\": {\n      \"subject\": \"ci-runner\",\n      \"team\": \"platform\",\n      \"is_bot\": true\n    },\n    \"gate_verdicts\": [\n      {\n        \"policy\": \"author-risk\",\n        \"passed\": true,\n        \"reason\": \"author risk score within prod limit\"\n      },\n      {\n        \"policy\": \"author-trust\",\n        \"passed\": true,\n        \"reason\": \"author trust standing sufficient\"\n      },\n      {\n        \"policy\": \"freeze-window\",\n        \"passed\": true,\n        \"reason\": \"no active prod freeze\"\n      }\n    ],\n    \"assessments\": [\n      {\n        \"artifact_id\": \"api@v1\",\n        \"digest\": \"sha256:api@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"artifact-builder-risk\",\n            \"passed\": true,\n            \"reason\": \"artifact builder risk score within prod limit\"\n          },\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      },\n      {\n        \"artifact_id\": \"worker@v1\",\n        \"digest\": \"sha256:worker@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"artifact-builder-risk\",\n            \"passed\": true,\n            \"reason\": \"artifact builder risk score within prod limit\"\n          },\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      },\n      {\n        \"artifact_id\": \"web@v1\",\n        \"digest\": \"sha256:web@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"artifact-builder-risk\",\n            \"passed\": true,\n            \"reason\": \"artifact builder risk score within prod limit\"\n          },\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      }\n    ]\n  }\n}\n",
       "stats": [
         {
           "scope": "gatekeeper.ArtifactEntityScope",
           "node": "artifactRecord",
           "computes": 3,
-          "cacheHits": 15,
-          "coalesced": 15,
+          "cacheHits": 18,
+          "coalesced": 18,
           "errors": 0
         },
         {
@@ -6212,6 +8485,14 @@ window.COMPARISON_DATA = {
         {
           "scope": "gatekeeper.ArtifactScope",
           "node": "artifactAssessment",
+          "computes": 3,
+          "cacheHits": 0,
+          "coalesced": 0,
+          "errors": 0
+        },
+        {
+          "scope": "gatekeeper.ArtifactScope",
+          "node": "plugin.artifact-builder-risk",
           "computes": 3,
           "cacheHits": 0,
           "coalesced": 0,
@@ -6258,15 +8539,7 @@ window.COMPARISON_DATA = {
           "errors": 0
         },
         {
-          "scope": "gatekeeper.DryRunScope",
-          "node": "artifactAssessments",
-          "computes": 1,
-          "cacheHits": 0,
-          "coalesced": 0,
-          "errors": 0
-        },
-        {
-          "scope": "gatekeeper.DryRunScope",
+          "scope": "gatekeeper.AuthorEntityScope",
           "node": "authorProfile",
           "computes": 1,
           "cacheHits": 0,
@@ -6274,11 +8547,19 @@ window.COMPARISON_DATA = {
           "errors": 0
         },
         {
-          "scope": "gatekeeper.DryRunScope",
+          "scope": "gatekeeper.AuthorEntityScope",
           "node": "authorRiskScore",
           "computes": 1,
-          "cacheHits": 1,
-          "coalesced": 1,
+          "cacheHits": 3,
+          "coalesced": 0,
+          "errors": 0
+        },
+        {
+          "scope": "gatekeeper.DryRunScope",
+          "node": "artifactAssessments",
+          "computes": 1,
+          "cacheHits": 0,
+          "coalesced": 0,
           "errors": 0
         },
         {
@@ -6309,7 +8590,7 @@ window.COMPARISON_DATA = {
           "scope": "gatekeeper.DryRunScope",
           "node": "dryRunEnv",
           "computes": 1,
-          "cacheHits": 12,
+          "cacheHits": 15,
           "coalesced": 3,
           "errors": 0
         },
@@ -6335,6 +8616,14 @@ window.COMPARISON_DATA = {
           "computes": 1,
           "cacheHits": 0,
           "coalesced": 0,
+          "errors": 0
+        },
+        {
+          "scope": "gatekeeper.DryRunScope",
+          "node": "initiatorRiskScore",
+          "computes": 1,
+          "cacheHits": 1,
+          "coalesced": 1,
           "errors": 0
         },
         {
@@ -6384,16 +8673,16 @@ window.COMPARISON_DATA = {
         "X-Caller-Subject": "ci-runner",
         "X-Caller-Team": "platform"
       },
-      "description": "Active freeze.json + high-risk author 'bob' (score=75): gate_policies block once at GateScope (not repeated 3x per artifact), while authorRiskScore shares 1 Directory lookup with authorTrust.",
+      "description": "Active freeze.json + high-risk initiator 'bob' (score=75): gate_policies block once at GateScope while keyed AuthorEntityScope coalesces 'bob' (1 RPC) and shared artifact builder 'alice' across all 3 prod artifacts (1 RPC) — 2 Directory lookups total instead of 4.",
       "httpStatus": 200,
-      "responseBody": "{\n  \"decision\": {\n    \"allowed\": false,\n    \"target_env\": \"prod\",\n    \"initiator\": \"bob\",\n    \"initiator_trust\": \"standard\",\n    \"requested_by\": {\n      \"subject\": \"ci-runner\",\n      \"team\": \"platform\"\n    },\n    \"gate_verdicts\": [\n      {\n        \"policy\": \"author-risk\",\n        \"passed\": false,\n        \"reason\": \"author risk score 75 meets or exceeds prod limit 50\"\n      },\n      {\n        \"policy\": \"author-trust\",\n        \"passed\": true,\n        \"reason\": \"author trust standing sufficient\"\n      },\n      {\n        \"policy\": \"freeze-window\",\n        \"passed\": false,\n        \"reason\": \"holiday prod freeze (requires maintainer trust and oncall caller, got standard/platform)\"\n      }\n    ],\n    \"assessments\": [\n      {\n        \"artifact_id\": \"api@v1\",\n        \"digest\": \"sha256:api@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": false,\n            \"reason\": \"1 high vulnerabilities exceed prod limit 0 for standard\"\n          }\n        ],\n        \"allowed\": false\n      },\n      {\n        \"artifact_id\": \"worker@v1\",\n        \"digest\": \"sha256:worker@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": false,\n            \"reason\": \"1 high vulnerabilities exceed prod limit 0 for standard\"\n          }\n        ],\n        \"allowed\": false\n      },\n      {\n        \"artifact_id\": \"web@v1\",\n        \"digest\": \"sha256:web@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": false,\n            \"reason\": \"1 high vulnerabilities exceed prod limit 0 for standard\"\n          }\n        ],\n        \"allowed\": false\n      }\n    ],\n    \"blocking_reasons\": [\n      \"[author-risk]: author risk score 75 meets or exceeds prod limit 50\",\n      \"[freeze-window]: holiday prod freeze (requires maintainer trust and oncall caller, got standard/platform)\",\n      \"api@v1 [vulnerabilities]: 1 high vulnerabilities exceed prod limit 0 for standard\",\n      \"worker@v1 [vulnerabilities]: 1 high vulnerabilities exceed prod limit 0 for standard\",\n      \"web@v1 [vulnerabilities]: 1 high vulnerabilities exceed prod limit 0 for standard\"\n    ]\n  }\n}\n",
+      "responseBody": "{\n  \"decision\": {\n    \"allowed\": false,\n    \"target_env\": \"prod\",\n    \"initiator\": \"bob\",\n    \"initiator_trust\": \"standard\",\n    \"requested_by\": {\n      \"subject\": \"ci-runner\",\n      \"team\": \"platform\"\n    },\n    \"gate_verdicts\": [\n      {\n        \"policy\": \"author-risk\",\n        \"passed\": false,\n        \"reason\": \"author risk score 75 meets or exceeds prod limit 50\"\n      },\n      {\n        \"policy\": \"author-trust\",\n        \"passed\": true,\n        \"reason\": \"author trust standing sufficient\"\n      },\n      {\n        \"policy\": \"freeze-window\",\n        \"passed\": false,\n        \"reason\": \"holiday prod freeze (requires maintainer trust and oncall caller, got standard/platform)\"\n      }\n    ],\n    \"assessments\": [\n      {\n        \"artifact_id\": \"api@v1\",\n        \"digest\": \"sha256:api@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"artifact-builder-risk\",\n            \"passed\": true,\n            \"reason\": \"artifact builder risk score within prod limit\"\n          },\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": false,\n            \"reason\": \"1 high vulnerabilities exceed prod limit 0 for standard\"\n          }\n        ],\n        \"allowed\": false\n      },\n      {\n        \"artifact_id\": \"worker@v1\",\n        \"digest\": \"sha256:worker@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"artifact-builder-risk\",\n            \"passed\": true,\n            \"reason\": \"artifact builder risk score within prod limit\"\n          },\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": false,\n            \"reason\": \"1 high vulnerabilities exceed prod limit 0 for standard\"\n          }\n        ],\n        \"allowed\": false\n      },\n      {\n        \"artifact_id\": \"web@v1\",\n        \"digest\": \"sha256:web@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"artifact-builder-risk\",\n            \"passed\": true,\n            \"reason\": \"artifact builder risk score within prod limit\"\n          },\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": false,\n            \"reason\": \"1 high vulnerabilities exceed prod limit 0 for standard\"\n          }\n        ],\n        \"allowed\": false\n      }\n    ],\n    \"blocking_reasons\": [\n      \"[author-risk]: author risk score 75 meets or exceeds prod limit 50\",\n      \"[freeze-window]: holiday prod freeze (requires maintainer trust and oncall caller, got standard/platform)\",\n      \"api@v1 [vulnerabilities]: 1 high vulnerabilities exceed prod limit 0 for standard\",\n      \"worker@v1 [vulnerabilities]: 1 high vulnerabilities exceed prod limit 0 for standard\",\n      \"web@v1 [vulnerabilities]: 1 high vulnerabilities exceed prod limit 0 for standard\"\n    ]\n  }\n}\n",
       "stats": [
         {
           "scope": "gatekeeper.ArtifactEntityScope",
           "node": "artifactRecord",
           "computes": 3,
-          "cacheHits": 15,
-          "coalesced": 15,
+          "cacheHits": 18,
+          "coalesced": 18,
           "errors": 0
         },
         {
@@ -6415,6 +8704,14 @@ window.COMPARISON_DATA = {
         {
           "scope": "gatekeeper.ArtifactScope",
           "node": "artifactAssessment",
+          "computes": 3,
+          "cacheHits": 0,
+          "coalesced": 0,
+          "errors": 0
+        },
+        {
+          "scope": "gatekeeper.ArtifactScope",
+          "node": "plugin.artifact-builder-risk",
           "computes": 3,
           "cacheHits": 0,
           "coalesced": 0,
@@ -6461,27 +8758,27 @@ window.COMPARISON_DATA = {
           "errors": 0
         },
         {
+          "scope": "gatekeeper.AuthorEntityScope",
+          "node": "authorProfile",
+          "computes": 2,
+          "cacheHits": 0,
+          "coalesced": 0,
+          "errors": 0
+        },
+        {
+          "scope": "gatekeeper.AuthorEntityScope",
+          "node": "authorRiskScore",
+          "computes": 2,
+          "cacheHits": 2,
+          "coalesced": 2,
+          "errors": 0
+        },
+        {
           "scope": "gatekeeper.DryRunScope",
           "node": "artifactAssessments",
           "computes": 1,
           "cacheHits": 0,
           "coalesced": 0,
-          "errors": 0
-        },
-        {
-          "scope": "gatekeeper.DryRunScope",
-          "node": "authorProfile",
-          "computes": 1,
-          "cacheHits": 0,
-          "coalesced": 0,
-          "errors": 0
-        },
-        {
-          "scope": "gatekeeper.DryRunScope",
-          "node": "authorRiskScore",
-          "computes": 1,
-          "cacheHits": 1,
-          "coalesced": 1,
           "errors": 0
         },
         {
@@ -6512,8 +8809,8 @@ window.COMPARISON_DATA = {
           "scope": "gatekeeper.DryRunScope",
           "node": "dryRunEnv",
           "computes": 1,
-          "cacheHits": 12,
-          "coalesced": 3,
+          "cacheHits": 15,
+          "coalesced": 2,
           "errors": 0
         },
         {
@@ -6521,7 +8818,7 @@ window.COMPARISON_DATA = {
           "node": "dryRunPayload",
           "computes": 1,
           "cacheHits": 2,
-          "coalesced": 2,
+          "coalesced": 1,
           "errors": 0
         },
         {
@@ -6538,6 +8835,14 @@ window.COMPARISON_DATA = {
           "computes": 1,
           "cacheHits": 0,
           "coalesced": 0,
+          "errors": 0
+        },
+        {
+          "scope": "gatekeeper.DryRunScope",
+          "node": "initiatorRiskScore",
+          "computes": 1,
+          "cacheHits": 1,
+          "coalesced": 1,
           "errors": 0
         },
         {
@@ -6569,7 +8874,7 @@ window.COMPARISON_DATA = {
         "artifactsLookup": 3,
         "vulnLookup": 3,
         "keystoreVerify": 3,
-        "directoryAuthor": 1,
+        "directoryAuthor": 2,
         "directoryEmail": 0,
         "directoryTicket": 0,
         "gitCommit": 0,
@@ -6587,16 +8892,16 @@ window.COMPARISON_DATA = {
         "X-Caller-Subject": "release-dashboard",
         "X-Caller-Team": "platform"
       },
-      "description": "3-lifetime scope hierarchy + scope.EnterKeyed[ArtifactEntityScope]: authorProfile/authorTrust compute ONCE across 2 deployments, and shared api@v1 is fetched, scanned, and Ed25519-verified ONCE across staging + prod (3 unique entity calls for 4 evaluations, 0 freeze.json reads, 0 ledger writes).",
+      "description": "3-lifetime scope hierarchy + keyed ArtifactEntityScope \u0026 AuthorEntityScope: artifact-builder-risk lazily skips staging and shares initiator 'alice' in prod (1 Directory lookup total), and shared api@v1 is fetched, scanned, and Ed25519-verified ONCE across staging + prod (3 unique entity calls for 4 evaluations, 0 freeze.json reads, 0 ledger writes).",
       "httpStatus": 200,
-      "responseBody": "{\n  \"result\": {\n    \"allowed\": true,\n    \"initiator\": \"alice\",\n    \"initiator_trust\": \"maintainer\",\n    \"requested_by\": {\n      \"subject\": \"release-dashboard\",\n      \"team\": \"platform\"\n    },\n    \"deployments\": [\n      {\n        \"target_env\": \"staging\",\n        \"allowed\": true,\n        \"assessments\": [\n          {\n            \"artifact_id\": \"api@v1\",\n            \"digest\": \"sha256:api@v1\",\n            \"verdicts\": [\n              {\n                \"policy\": \"freshness\",\n                \"passed\": true,\n                \"reason\": \"freshness enforced in prod only\"\n              },\n              {\n                \"policy\": \"no-dev-artifacts\",\n                \"passed\": true,\n                \"reason\": \"matched no disallowed pattern\"\n              },\n              {\n                \"policy\": \"no-wip-commits\",\n                \"passed\": true,\n                \"reason\": \"matched no disallowed pattern\"\n              },\n              {\n                \"policy\": \"signature\",\n                \"passed\": true,\n                \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n              },\n              {\n                \"policy\": \"vulnerabilities\",\n                \"passed\": true,\n                \"reason\": \"within vulnerability threshold\"\n              }\n            ],\n            \"allowed\": true\n          },\n          {\n            \"artifact_id\": \"worker@v1\",\n            \"digest\": \"sha256:worker@v1\",\n            \"verdicts\": [\n              {\n                \"policy\": \"freshness\",\n                \"passed\": true,\n                \"reason\": \"freshness enforced in prod only\"\n              },\n              {\n                \"policy\": \"no-dev-artifacts\",\n                \"passed\": true,\n                \"reason\": \"matched no disallowed pattern\"\n              },\n              {\n                \"policy\": \"no-wip-commits\",\n                \"passed\": true,\n                \"reason\": \"matched no disallowed pattern\"\n              },\n              {\n                \"policy\": \"signature\",\n                \"passed\": true,\n                \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n              },\n              {\n                \"policy\": \"vulnerabilities\",\n                \"passed\": true,\n                \"reason\": \"within vulnerability threshold\"\n              }\n            ],\n            \"allowed\": true\n          }\n        ]\n      },\n      {\n        \"target_env\": \"prod\",\n        \"allowed\": true,\n        \"assessments\": [\n          {\n            \"artifact_id\": \"api@v1\",\n            \"digest\": \"sha256:api@v1\",\n            \"verdicts\": [\n              {\n                \"policy\": \"freshness\",\n                \"passed\": true,\n                \"reason\": \"artifact is fresh\"\n              },\n              {\n                \"policy\": \"no-dev-artifacts\",\n                \"passed\": true,\n                \"reason\": \"matched no disallowed pattern\"\n              },\n              {\n                \"policy\": \"no-wip-commits\",\n                \"passed\": true,\n                \"reason\": \"matched no disallowed pattern\"\n              },\n              {\n                \"policy\": \"signature\",\n                \"passed\": true,\n                \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n              },\n              {\n                \"policy\": \"vulnerabilities\",\n                \"passed\": true,\n                \"reason\": \"within vulnerability threshold\"\n              }\n            ],\n            \"allowed\": true\n          },\n          {\n            \"artifact_id\": \"web@v1\",\n            \"digest\": \"sha256:web@v1\",\n            \"verdicts\": [\n              {\n                \"policy\": \"freshness\",\n                \"passed\": true,\n                \"reason\": \"artifact is fresh\"\n              },\n              {\n                \"policy\": \"no-dev-artifacts\",\n                \"passed\": true,\n                \"reason\": \"matched no disallowed pattern\"\n              },\n              {\n                \"policy\": \"no-wip-commits\",\n                \"passed\": true,\n                \"reason\": \"matched no disallowed pattern\"\n              },\n              {\n                \"policy\": \"signature\",\n                \"passed\": true,\n                \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n              },\n              {\n                \"policy\": \"vulnerabilities\",\n                \"passed\": true,\n                \"reason\": \"within vulnerability threshold\"\n              }\n            ],\n            \"allowed\": true\n          }\n        ]\n      }\n    ]\n  }\n}\n",
+      "responseBody": "{\n  \"result\": {\n    \"allowed\": true,\n    \"initiator\": \"alice\",\n    \"initiator_trust\": \"maintainer\",\n    \"requested_by\": {\n      \"subject\": \"release-dashboard\",\n      \"team\": \"platform\"\n    },\n    \"deployments\": [\n      {\n        \"target_env\": \"staging\",\n        \"allowed\": true,\n        \"assessments\": [\n          {\n            \"artifact_id\": \"api@v1\",\n            \"digest\": \"sha256:api@v1\",\n            \"verdicts\": [\n              {\n                \"policy\": \"artifact-builder-risk\",\n                \"passed\": true,\n                \"reason\": \"artifact builder risk threshold enforced in prod only\"\n              },\n              {\n                \"policy\": \"freshness\",\n                \"passed\": true,\n                \"reason\": \"freshness enforced in prod only\"\n              },\n              {\n                \"policy\": \"no-dev-artifacts\",\n                \"passed\": true,\n                \"reason\": \"matched no disallowed pattern\"\n              },\n              {\n                \"policy\": \"no-wip-commits\",\n                \"passed\": true,\n                \"reason\": \"matched no disallowed pattern\"\n              },\n              {\n                \"policy\": \"signature\",\n                \"passed\": true,\n                \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n              },\n              {\n                \"policy\": \"vulnerabilities\",\n                \"passed\": true,\n                \"reason\": \"within vulnerability threshold\"\n              }\n            ],\n            \"allowed\": true\n          },\n          {\n            \"artifact_id\": \"worker@v1\",\n            \"digest\": \"sha256:worker@v1\",\n            \"verdicts\": [\n              {\n                \"policy\": \"artifact-builder-risk\",\n                \"passed\": true,\n                \"reason\": \"artifact builder risk threshold enforced in prod only\"\n              },\n              {\n                \"policy\": \"freshness\",\n                \"passed\": true,\n                \"reason\": \"freshness enforced in prod only\"\n              },\n              {\n                \"policy\": \"no-dev-artifacts\",\n                \"passed\": true,\n                \"reason\": \"matched no disallowed pattern\"\n              },\n              {\n                \"policy\": \"no-wip-commits\",\n                \"passed\": true,\n                \"reason\": \"matched no disallowed pattern\"\n              },\n              {\n                \"policy\": \"signature\",\n                \"passed\": true,\n                \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n              },\n              {\n                \"policy\": \"vulnerabilities\",\n                \"passed\": true,\n                \"reason\": \"within vulnerability threshold\"\n              }\n            ],\n            \"allowed\": true\n          }\n        ]\n      },\n      {\n        \"target_env\": \"prod\",\n        \"allowed\": true,\n        \"assessments\": [\n          {\n            \"artifact_id\": \"api@v1\",\n            \"digest\": \"sha256:api@v1\",\n            \"verdicts\": [\n              {\n                \"policy\": \"artifact-builder-risk\",\n                \"passed\": true,\n                \"reason\": \"artifact builder risk score within prod limit\"\n              },\n              {\n                \"policy\": \"freshness\",\n                \"passed\": true,\n                \"reason\": \"artifact is fresh\"\n              },\n              {\n                \"policy\": \"no-dev-artifacts\",\n                \"passed\": true,\n                \"reason\": \"matched no disallowed pattern\"\n              },\n              {\n                \"policy\": \"no-wip-commits\",\n                \"passed\": true,\n                \"reason\": \"matched no disallowed pattern\"\n              },\n              {\n                \"policy\": \"signature\",\n                \"passed\": true,\n                \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n              },\n              {\n                \"policy\": \"vulnerabilities\",\n                \"passed\": true,\n                \"reason\": \"within vulnerability threshold\"\n              }\n            ],\n            \"allowed\": true\n          },\n          {\n            \"artifact_id\": \"web@v1\",\n            \"digest\": \"sha256:web@v1\",\n            \"verdicts\": [\n              {\n                \"policy\": \"artifact-builder-risk\",\n                \"passed\": true,\n                \"reason\": \"artifact builder risk score within prod limit\"\n              },\n              {\n                \"policy\": \"freshness\",\n                \"passed\": true,\n                \"reason\": \"artifact is fresh\"\n              },\n              {\n                \"policy\": \"no-dev-artifacts\",\n                \"passed\": true,\n                \"reason\": \"matched no disallowed pattern\"\n              },\n              {\n                \"policy\": \"no-wip-commits\",\n                \"passed\": true,\n                \"reason\": \"matched no disallowed pattern\"\n              },\n              {\n                \"policy\": \"signature\",\n                \"passed\": true,\n                \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n              },\n              {\n                \"policy\": \"vulnerabilities\",\n                \"passed\": true,\n                \"reason\": \"within vulnerability threshold\"\n              }\n            ],\n            \"allowed\": true\n          }\n        ]\n      }\n    ]\n  }\n}\n",
       "stats": [
         {
           "scope": "gatekeeper.ArtifactEntityScope",
           "node": "artifactRecord",
           "computes": 3,
-          "cacheHits": 19,
-          "coalesced": 19,
+          "cacheHits": 23,
+          "coalesced": 23,
           "errors": 0
         },
         {
@@ -6618,6 +8923,14 @@ window.COMPARISON_DATA = {
         {
           "scope": "gatekeeper.ArtifactScope",
           "node": "artifactAssessment",
+          "computes": 4,
+          "cacheHits": 0,
+          "coalesced": 0,
+          "errors": 0
+        },
+        {
+          "scope": "gatekeeper.ArtifactScope",
+          "node": "plugin.artifact-builder-risk",
           "computes": 4,
           "cacheHits": 0,
           "coalesced": 0,
@@ -6664,7 +8977,7 @@ window.COMPARISON_DATA = {
           "errors": 0
         },
         {
-          "scope": "gatekeeper.BatchCheckScope",
+          "scope": "gatekeeper.AuthorEntityScope",
           "node": "authorProfile",
           "computes": 1,
           "cacheHits": 0,
@@ -6672,10 +8985,10 @@ window.COMPARISON_DATA = {
           "errors": 0
         },
         {
-          "scope": "gatekeeper.BatchCheckScope",
+          "scope": "gatekeeper.AuthorEntityScope",
           "node": "authorRiskScore",
           "computes": 1,
-          "cacheHits": 0,
+          "cacheHits": 2,
           "coalesced": 0,
           "errors": 0
         },
@@ -6720,6 +9033,14 @@ window.COMPARISON_DATA = {
           "errors": 0
         },
         {
+          "scope": "gatekeeper.BatchCheckScope",
+          "node": "initiatorRiskScore",
+          "computes": 1,
+          "cacheHits": 0,
+          "coalesced": 0,
+          "errors": 0
+        },
+        {
           "scope": "gatekeeper.DeploymentScope",
           "node": "deploymentArtifacts",
           "computes": 2,
@@ -6739,7 +9060,7 @@ window.COMPARISON_DATA = {
           "scope": "gatekeeper.DeploymentScope",
           "node": "deploymentEnv",
           "computes": 2,
-          "cacheHits": 12,
+          "cacheHits": 16,
           "coalesced": 0,
           "errors": 0
         }
@@ -6780,15 +9101,23 @@ window.COMPARISON_DATA = {
         },
         {
           "scope": "gatekeeper.ArtifactScope",
-          "node": "plugin.signature",
+          "node": "plugin.artifact-builder-risk",
           "computes": 2,
           "cacheHits": 0,
           "coalesced": 0,
           "errors": 2
         },
         {
-          "scope": "gatekeeper.ArtifactScope",
-          "node": "plugin.vulnerabilities",
+          "scope": "gatekeeper.AuthorEntityScope",
+          "node": "authorProfile",
+          "computes": 1,
+          "cacheHits": 0,
+          "coalesced": 0,
+          "errors": 1
+        },
+        {
+          "scope": "gatekeeper.AuthorEntityScope",
+          "node": "authorRiskScore",
           "computes": 1,
           "cacheHits": 0,
           "coalesced": 0,
@@ -6804,26 +9133,10 @@ window.COMPARISON_DATA = {
         },
         {
           "scope": "gatekeeper.DryRunScope",
-          "node": "authorProfile",
-          "computes": 1,
-          "cacheHits": 0,
-          "coalesced": 0,
-          "errors": 1
-        },
-        {
-          "scope": "gatekeeper.DryRunScope",
-          "node": "authorRiskScore",
-          "computes": 1,
-          "cacheHits": 1,
-          "coalesced": 1,
-          "errors": 2
-        },
-        {
-          "scope": "gatekeeper.DryRunScope",
           "node": "authorTrust",
-          "computes": 3,
-          "cacheHits": 0,
-          "coalesced": 0,
+          "computes": 1,
+          "cacheHits": 2,
+          "coalesced": 2,
           "errors": 3
         },
         {
@@ -6838,17 +9151,17 @@ window.COMPARISON_DATA = {
           "scope": "gatekeeper.DryRunScope",
           "node": "dryRunAuthor",
           "computes": 1,
-          "cacheHits": 1,
-          "coalesced": 1,
-          "errors": 1
+          "cacheHits": 2,
+          "coalesced": 0,
+          "errors": 0
         },
         {
           "scope": "gatekeeper.DryRunScope",
           "node": "dryRunEnv",
           "computes": 1,
-          "cacheHits": 2,
+          "cacheHits": 5,
           "coalesced": 1,
-          "errors": 3
+          "errors": 6
         },
         {
           "scope": "gatekeeper.DryRunScope",
@@ -6860,7 +9173,7 @@ window.COMPARISON_DATA = {
         },
         {
           "scope": "gatekeeper.DryRunScope",
-          "node": "freezeWindow",
+          "node": "gateDecision",
           "computes": 1,
           "cacheHits": 0,
           "coalesced": 0,
@@ -6868,11 +9181,11 @@ window.COMPARISON_DATA = {
         },
         {
           "scope": "gatekeeper.DryRunScope",
-          "node": "gateDecision",
+          "node": "initiatorRiskScore",
           "computes": 1,
-          "cacheHits": 0,
-          "coalesced": 0,
-          "errors": 1
+          "cacheHits": 1,
+          "coalesced": 1,
+          "errors": 2
         },
         {
           "scope": "gatekeeper.DryRunScope",

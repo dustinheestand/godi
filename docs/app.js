@@ -23,7 +23,7 @@
     },
     fullFile: {}, // `${stepIndex}:${side}:${path}` -> boolean
     expandedGaps: {}, // `${stepIndex}:${side}:${path}` -> Set<string>
-    featureTestIdx: 0, // 0..3 -> Steps 1..4
+    featureTestIdx: 0, // 0..6 -> Steps 1..7
     traceIndex: 0, // default to webhook-git-tag
     selectedDagNode: null,
   };
@@ -219,13 +219,14 @@
       .map((s, idx) => {
         const active = idx === state.stepIndex ? "active" : "";
         const badgeCls = s.winnerSide === "conventional" ? "badge-conv" : "badge-godi";
+        const label = s.stepLabel || `Step ${s.index}`;
         return `
           <button class="step-btn ${active}" data-step="${idx}" type="button">
             <div class="step-kicker">
-              <span>Step ${s.index}</span>
+              <span>${esc(label)}</span>
               <span>${s.godi.commitSHA} / ${s.conventional.commitSHA}</span>
             </div>
-            <div class="step-name">${esc(s.shortTitle.replace(/^Step \d+:\s*/, ""))}</div>
+            <div class="step-name">${esc(s.shortTitle.replace(/^Step [\d.]+:\s*/, ""))}</div>
             <div class="step-badge ${badgeCls}">${esc(s.winnerBadge)}</div>
           </button>
         `;
@@ -240,9 +241,13 @@
   function renderStepBrief() {
     const s = currentStep();
     const takeawayCls = s.winnerSide === "conventional" ? "conv-wins" : "godi-wins";
+    const stepLabel = s.stepLabel || `Step ${s.index}`;
+    const ftIdx = (DATA.testability?.featureTests || []).findIndex(
+      (ft) => (ft.stepLabel || `Step ${ft.stepIndex}`) === stepLabel,
+    );
     const jumpBtn =
-      s.index >= 1
-        ? `<div style="margin-top:10px;"><button class="btn btn-sm active" id="jump-to-step-test" type="button">Compare how Step ${s.index} is unit-tested &rarr;</button></div>`
+      ftIdx >= 0
+        ? `<div style="margin-top:10px;"><button class="btn btn-sm active" id="jump-to-step-test" type="button">Compare how ${esc(stepLabel)} is unit-tested &rarr;</button></div>`
         : "";
     const el = document.getElementById("step-brief");
     el.innerHTML = `
@@ -268,9 +273,9 @@
     `;
 
     const jumpEl = document.getElementById("jump-to-step-test");
-    if (jumpEl) {
+    if (jumpEl && ftIdx >= 0) {
       jumpEl.addEventListener("click", () => {
-        state.featureTestIdx = s.index - 1;
+        state.featureTestIdx = ftIdx;
         renderTestingTab();
         switchTab("testing");
       });
@@ -390,7 +395,7 @@
         <div class="kpi ${collabKpiClass}">
           <div class="kpi-label">Collaborators / Test</div>
           <div class="kpi-val" style="font-size:0.86rem;line-height:1.25;">${esc(collabText)}</div>
-          <div class="kpi-sub">${side === "godi" ? "mock-free fx unit test" : "full service harness"}</div>
+          <div class="kpi-sub">${side === "godi" ? "mock-free fx unit test" : step.index >= 7 ? "mock interfaces & stubs" : "full service harness"}</div>
         </div>
         <div class="kpi">
           <div class="kpi-label">Prod Diff</div>
@@ -605,7 +610,21 @@
     const isExpanded = state.diffLayout === side;
 
     if (changed.length === 0) {
-      box.innerHTML = `<div class="diff-empty">No changed files in ${esc(label)} for this step.</div>`;
+      const emptyNote =
+        side === "godi" && step.id === "step-6-5"
+          ? "0 files changed in godi — every Source node was already an isolated, unit-testable fx module from Step 0."
+          : `No changed files in ${label} for this step.`;
+      box.innerHTML = `
+        <div class="diff-pane-bar">
+          <div class="diff-pane-id">
+            <i class="dot ${dotCls}"></i>
+            <span>${esc(label)}</span>
+            <span class="diff-pane-sha">${esc(track.commitSHA)}</span>
+            <span style="font-size:0.74rem;font-weight:500;color:#94a3b8;">0 changed files</span>
+          </div>
+        </div>
+        <div class="diff-empty">${esc(emptyNote)}</div>
+      `;
       return;
     }
 
@@ -777,6 +796,12 @@
     if (!t) return false;
     if (
       t.includes("newIntegrationEnv(") ||
+      t.includes("newUnitFixture(") ||
+      t.includes("f.seedSigned(") ||
+      t.includes("f.commits.") ||
+      t.includes("f.dir.emails") ||
+      t.includes("f.dir.ticketRoutes") ||
+      t.includes("f.ledger.") ||
       t.includes("env.sign(") ||
       t.includes("env.seedArtifact(") ||
       t.includes("env.seedVuln(") ||
@@ -829,6 +854,7 @@
       t.includes("fakesource.Producing") ||
       t.includes("fakesource.Ambient") ||
       t.includes("buildGatePolicyWithFx") ||
+      t.includes("buildPolicyWithFx") ||
       t.includes("buildWithFx[")
     );
   }
@@ -841,12 +867,12 @@
     preservedEl.innerHTML = `
       <div class="section-header" style="margin-bottom:4px;">
         <h3 class="section-title">
-          Behavior Preservation Proof: <span style="color:var(--godi);">${T.preservedGodiUnitTests.length} / ${T.totalStep0GodiUnitTests}</span> Step-0 <code class="mono">godi</code> unit test files had <strong>0 lines changed</strong> across Steps 1 &rarr; 6
+          Behavior Preservation Proof: <span style="color:var(--godi);">${T.preservedGodiUnitTests.length} / ${T.totalStep0GodiUnitTests}</span> Step-0 <code class="mono">godi</code> unit test files had <strong>0 lines changed</strong> across Steps 1 &rarr; 7
         </h3>
-        <span class="meta-chip">Step 2 internal refactor: <strong>0 existing integration tests edited</strong></span>
+        <span class="meta-chip">Step 6.5 modular refactor: <strong>0 files changed in godi</strong></span>
       </div>
       <p style="margin:0;font-size:0.84rem;color:var(--text-muted);">
-        Passing these ${T.preservedGodiUnitTests.length} untouched unit test files after adding a live freeze policy, extracting <code class="mono">AuthorRiskScore</code>, making <code class="mono">destination.env</code> async, adding <code class="mono">POST /webhooks/git-tag</code>, introducing 3-lifetime <code class="mono">POST /v1/deployments/batch-check</code>, and adding the post-write <code class="mono">PromotedScope</code> receipt audit proves existing leaf module contracts never broke.
+        Passing these ${T.preservedGodiUnitTests.length} untouched unit test files after adding a live freeze policy, extracting <code class="mono">AuthorRiskScore</code>, making <code class="mono">destination.env</code> async, adding <code class="mono">POST /webhooks/git-tag</code>, introducing 3-lifetime <code class="mono">POST /v1/deployments/batch-check</code>, adding the post-write <code class="mono">PromotedScope</code> receipt audit, and adding keyed <code class="mono">AuthorEntityScope</code> + <code class="mono">artifact-builder-risk</code> proves existing leaf module contracts never broke.
       </p>
       <div class="preserved-grid">
         ${T.preservedGodiUnitTests.map((name) => `<span class="shield-chip">&#10003; ${esc(name)}</span>`).join("")}
@@ -857,13 +883,16 @@
     tabsEl.innerHTML = T.featureTests
       .map((ft, idx) => {
         const act = idx === state.featureTestIdx ? "active" : "";
+        const kicker = ft.stepLabel || `Step ${ft.stepIndex}`;
+        const convCount = ft.conventional.shortCountLabel || `${ft.conventional.collaborators} collabs`;
+        const godiCount = ft.godi.shortCountLabel || `${ft.godi.collaborators} collab${ft.godi.collaborators === 1 ? "" : "s"}`;
         return `
           <button class="ft-btn ${act}" data-ft="${idx}" type="button">
-            <div class="ft-kicker">Step ${ft.stepIndex}</div>
-            <div class="ft-title">${esc(ft.title.replace(/^Step \d+:\s*Verifying\s*/i, ""))}</div>
+            <div class="ft-kicker">${esc(kicker)}</div>
+            <div class="ft-title">${esc(ft.title.replace(/^Step [\d.]+:\s*Verifying\s*/i, ""))}</div>
             <div class="ft-counts">
-              Conv: <strong style="color:var(--removed);">${ft.conventional.collaborators} collabs</strong> &middot;
-              godi: <strong style="color:var(--godi);">${ft.godi.collaborators} collab${ft.godi.collaborators === 1 ? "" : "s"}</strong>
+              Conv: <strong style="color:var(--removed);">${esc(convCount)}</strong> &middot;
+              godi: <strong style="color:var(--godi);">${esc(godiCount)}</strong>
             </div>
           </button>
         `;
@@ -900,7 +929,7 @@
         <div class="test-side-meta">
           <div class="test-side-head">
             <h3><i class="dot dot-conv"></i> Conventional Go</h3>
-            <span class="collab-badge heavy">${ft.conventional.collaborators} collaborators wired</span>
+            <span class="collab-badge heavy">${esc(ft.conventional.badgeLabel || `${ft.conventional.collaborators} collaborators wired`)}</span>
           </div>
           <div class="mono" style="font-size:0.78rem;color:var(--text-muted);">
             ${esc(ft.conventional.file)} &middot; <strong>${esc(ft.conventional.funcName)}</strong>
@@ -1139,17 +1168,17 @@
         id: "authorProfile",
         x: 460, y: 40, w: 176, h: 64,
         title: "authorProfile",
-        sub: "HTTP Dir LookupAuthor",
+        sub: "AuthorEntityScope (keyed!)",
         matchNodes: ["authorProfile"],
-        io: "HTTP Directory Author",
+        io: "HTTP Directory Author (EnterKeyed)",
       },
       {
         id: "authorRiskScore",
         x: 460, y: 122, w: 176, h: 64,
         title: "authorRiskScore",
-        sub: "Singleflight diamond",
-        matchNodes: ["authorRiskScore"],
-        io: "Pure memoized node",
+        sub: "AuthorEntityScope + bridge",
+        matchNodes: ["authorRiskScore", "initiatorRiskScore"],
+        io: "Pure memoized node + AuthorScope bridge",
       },
       {
         id: "authorTrust",
@@ -1187,15 +1216,16 @@
         id: "artifactPolicies",
         x: 685, y: 285, w: 190, h: 96,
         title: "group: artifact_policies",
-        sub: "sig, vuln, fresh, wip, dev",
+        sub: "sig, vuln, fresh, wip, dev, builder",
         matchNodes: [
           "plugin.signature",
           "plugin.vulnerabilities",
           "plugin.freshness",
           "plugin.no-wip-commits",
           "plugin.no-dev-artifacts",
+          "plugin.artifact-builder-risk",
         ],
-        io: "5x pure ArtifactScope plugins",
+        io: "6x pure ArtifactScope plugins",
       },
       {
         id: "gateDecision",
@@ -1249,6 +1279,7 @@
         ["gateDecision", "ledger"],
         ["ledger", "promotionAudit"],
       ] : []),
+      ["authorRiskScore", "artifactPolicies"],
       ["authorTrust", "artifactPolicies"],
       ["targetEnv", "artifactPolicies"],
       ["artifactRecord", "signatureCheck"],
@@ -1450,24 +1481,24 @@
     el.innerHTML = `
       <div class="card" style="border-top:3px solid var(--conv);">
         <div class="track-head">
-          <h3><i class="dot dot-conv"></i> Conventional Go — Step 6 Steady State</h3>
+          <h3><i class="dot dot-conv"></i> Conventional Go — Step 7 Steady State</h3>
           <span class="commit-pill">demo/conventional/</span>
         </div>
         <div class="kpi-grid" style="margin-top:12px;">
           <div class="kpi">
             <div class="kpi-label">Prod Files</div>
             <div class="kpi-val">${s.conventional.prodFiles}</div>
-            <div class="kpi-sub">compact layout</div>
+            <div class="kpi-sub">modularized (Step 6.5)</div>
           </div>
           <div class="kpi">
             <div class="kpi-label">Prod LOC</div>
             <div class="kpi-val">${s.conventional.prodLines}</div>
-            <div class="kpi-sub">centralized</div>
+            <div class="kpi-sub">9 mock interfaces</div>
           </div>
           <div class="kpi">
             <div class="kpi-label">Test Files / LOC</div>
             <div class="kpi-val">${s.conventional.testFiles} / ${s.conventional.testLines}</div>
-            <div class="kpi-sub">7-collab harnesses</div>
+            <div class="kpi-sub">mock stubs + harness</div>
           </div>
           <div class="kpi kpi-good">
             <div class="kpi-label">Coverage</div>
@@ -1478,7 +1509,7 @@
       </div>
       <div class="card" style="border-top:3px solid var(--godi);">
         <div class="track-head">
-          <h3><i class="dot dot-godi"></i> godi Data Graph — Step 6 Steady State</h3>
+          <h3><i class="dot dot-godi"></i> godi Data Graph — Step 7 Steady State</h3>
           <span class="commit-pill">demo/gatekeeper/</span>
         </div>
         <div class="kpi-grid" style="margin-top:12px;">

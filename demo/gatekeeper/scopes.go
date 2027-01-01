@@ -136,6 +136,17 @@ type ArtifactEntityScope struct {
 
 func (ArtifactEntityScope) ThisIsAScope(source.ScopeMarker) {}
 
+// AuthorEntityScope is a pure comparable entity scope keyed by AuthorHandle.
+// Entering it once per HTTP request via scope.EnterKeyed[AuthorEntityScope](ctx)
+// lets authorProfile and authorRiskScore deduplicate by handle across roles
+// (both the request initiator and ArtifactRecord.BuiltBy across all artifacts
+// and deployments).
+type AuthorEntityScope struct {
+	Handle domain.AuthorHandle
+}
+
+func (AuthorEntityScope) ThisIsAScope(source.ScopeMarker) {}
+
 // ArtifactScope is a concrete per-artifact evaluation sub-scope holding
 // separate Author, Env, and Entity handles. For release-gate RPCs Author and
 // Env both reference GateScope (request lifetime); for batch checks Author

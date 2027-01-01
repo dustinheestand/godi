@@ -61,6 +61,7 @@ func DefaultArtifactPolicies() fx.Option {
 		provideSignaturePolicy(),
 		provideVulnPolicy(),
 		provideFreshnessPolicy(),
+		provideBuilderRiskPolicy(),
 		ProvideRegexPolicy(RegexPolicyConfig{
 			PolicyName: "no-wip-commits",
 			Field:      func(a domain.ArtifactRecord) string { return string(a.CommitSHA) },
