@@ -9,14 +9,14 @@ import (
 
 type requestScope struct{ Env string }
 
-func (requestScope) ThisIsAScope() {}
+func (requestScope) ThisIsAScope(source.ScopeMarker) {}
 
 type itemScope struct {
 	Parent requestScope
 	Item   string
 }
 
-func (itemScope) ThisIsAScope() {}
+func (itemScope) ThisIsAScope(source.ScopeMarker) {}
 
 func ExampleGroup() {
 	var envSrc source.Source[requestScope, string] = func(_ context.Context, s requestScope) (string, error) {

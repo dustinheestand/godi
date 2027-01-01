@@ -10,7 +10,7 @@ window.COMPARISON_DATA = {
   "steadyState": {
     "godi": {
       "prodFiles": 29,
-      "prodLines": 1765,
+      "prodLines": 1773,
       "testFiles": 31,
       "testLines": 4569,
       "coverage": "100.0%"
@@ -285,7 +285,7 @@ window.COMPARISON_DATA = {
       "shortTitle": "Step 0: Baseline",
       "title": "Step 0 — Baseline Release Gatekeeper (DryRun + Promote)",
       "requirement": "Ship two HTTP+JSON endpoints (POST /v1/dry-run and POST /v1/releases/{ticket_id}/promote with required destination.env), Directory author lookup, Artifact/Vuln HTTP RPCs, real Ed25519 signature verification, 6 policies (author-trust + 5 artifact policies), and a durable JSONL promotion ledger.",
-      "honestTakeaway": "Conventional Go wins on code size at Step 0 (3 prod files / 642 LOC vs. 21 prod files / 1,303 LOC). If your service stops here, godi is YAGNI. What godi buys up front is 20 hermetic unit-test boundaries plus reusable outside-world behavioral fakes that power integration tests with zero bespoke HTTP servers or internal cutoffs.",
+      "honestTakeaway": "Conventional Go wins on code size at Step 0 (3 prod files / 642 LOC vs. 21 prod files / 1,311 LOC). If your service stops here, godi is YAGNI. What godi buys up front is 20 hermetic unit-test boundaries plus reusable outside-world behavioral fakes that power integration tests with zero bespoke HTTP servers or internal cutoffs.",
       "winnerBadge": "Conventional Go is smaller",
       "winnerSide": "conventional",
       "highlightsGodi": [
@@ -301,7 +301,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "direct collabs + data",
       "collabTestConv": "bespoke harness + 5 collabs",
       "godi": {
-        "commitSHA": "838cda7",
+        "commitSHA": "9a81063",
         "commitMessage": "Step 0 (godi): Baseline Release Gatekeeper (DryRun + Promote)",
         "metrics": {
           "existingProdModified": 0,
@@ -314,11 +314,11 @@ window.COMPARISON_DATA = {
           "totalProdFiles": 21,
           "totalTestFiles": 22,
           "totalUnitTestFiles": 20,
-          "prodLinesAdded": 1303,
+          "prodLinesAdded": 1311,
           "prodLinesRemoved": 0,
           "testLinesAdded": 2954,
           "testLinesRemoved": 0,
-          "totalProdLines": 1303,
+          "totalProdLines": 1311,
           "totalTestLines": 2954,
           "coverage": "100.0%"
         },
@@ -522,10 +522,10 @@ window.COMPARISON_DATA = {
             "isTest": false,
             "isIntegrationTest": false,
             "status": "added",
-            "added": 107,
+            "added": 115,
             "removed": 0,
-            "lines": 107,
-            "diff": "diff --git a/demo/gatekeeper/scopes.go b/demo/gatekeeper/scopes.go\nnew file mode 100644\nindex 0000000..bc8a0ad\n--- /dev/null\n+++ b/demo/gatekeeper/scopes.go\n@@ -0,0 +1,107 @@\n+// Package gatekeeper implements the Release Gatekeeper service as a scoped,\n+// one-way data graph using polymorphic scope interfaces (AuthorScope, GateScope)\n+// and a nested concrete ArtifactScope.\n+//\n+// Inbound HTTP/JSON requests are treated as untrusted I/O just like outbound\n+// collaborator calls: concrete RPC scopes wrap raw wire.InboundRequest\n+// snapshots directly, and memoized boundary Source modules decode, validate,\n+// or asynchronously resolve typed domain values on demand.\n+package gatekeeper\n+\n+import (\n+\t\"context\"\n+\t\"fmt\"\n+\t\"strings\"\n+\n+\t\"go.uber.org/fx\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+\t\"github.com/dustinheestand/godi/demo/wire\"\n+\t\"github.com/dustinheestand/godi/fxscope\"\n+\t\"github.com/dustinheestand/godi/source\"\n+)\n+\n+// AuthorScope is a polymorphic marker interface for any concrete RPC scope that\n+// can produce a validated domain.AuthorHandle via fxscope.ProvideCase[AuthorScope].\n+//\n+// Because AuthorScope exposes no data getter methods, the Go compiler prevents\n+// downstream modules from bypassing injected source.Source[AuthorScope, ...]\n+// dependencies.\n+type AuthorScope interface {\n+\tsource.Scope\n+\tIsAuthorScope()\n+}\n+\n+// GateScope composes AuthorScope as a polymorphic marker interface for any\n+// concrete RPC scope that can produce validated domain.Environment and\n+// []domain.ArtifactID values via fxscope.ProvideCase[GateScope].\n+type GateScope interface {\n+\tAuthorScope\n+\tIsGateScope()\n+}\n+\n+// DryRunScope wraps the raw inbound HTTP request for POST /v1/dry-run.\n+type DryRunScope struct {\n+\tReq wire.InboundRequest\n+}\n+\n+func (DryRunScope) ThisIsAScope()  {}\n+func (DryRunScope) IsAuthorScope() {}\n+func (DryRunScope) IsGateScope()   {}\n+\n+// PromoteScope wraps the raw inbound HTTP request for\n+// POST /v1/releases/{ticket_id}/promote.\n+type PromoteScope struct {\n+\tReq wire.InboundRequest\n+}\n+\n+func (PromoteScope) ThisIsAScope()  {}\n+func (PromoteScope) IsAuthorScope() {}\n+func (PromoteScope) IsGateScope()   {}\n+\n+// ArtifactScope is a concrete per-artifact sub-scope holding Parent directly\n+// so child modules can invoke GateScope and AuthorScope sources with s.Parent.\n+type ArtifactScope struct {\n+\tParent     GateScope\n+\tArtifactID domain.ArtifactID\n+}\n+\n+func (ArtifactScope) ThisIsAScope() {}\n+\n+func boundaryInputsModule() fx.Option {\n+\treturn fx.Options(\n+\t\tfxscope.DispatchOnly[AuthorScope, domain.AuthorHandle](),\n+\t\tfxscope.DispatchOnly[GateScope, domain.Environment](),\n+\t\tfxscope.DispatchOnly[GateScope, []domain.ArtifactID](),\n+\t\tfx.Provide(\n+\t\t\tfunc() source.Source[ArtifactScope, domain.ArtifactID] {\n+\t\t\t\treturn func(_ context.Context, s ArtifactScope) (domain.ArtifactID, error) {\n+\t\t\t\t\treturn s.ArtifactID, nil\n+\t\t\t\t}\n+\t\t\t},\n+\t\t),\n+\t)\n+}\n+\n+func requireField(field, raw string) (string, error) {\n+\ttrimmed := strings.TrimSpace(raw)\n+\tif trimmed == \"\" {\n+\t\treturn \"\", fmt.Errorf(\"%w: missing required field %s\", domain.ErrInvalidRequest, field)\n+\t}\n+\treturn trimmed, nil\n+}\n+\n+func parseArtifacts(field string, raw []string) ([]domain.ArtifactID, error) {\n+\tif len(raw) == 0 {\n+\t\treturn nil, fmt.Errorf(\"%w: %s must contain at least one artifact\", domain.ErrInvalidRequest, field)\n+\t}\n+\tout := make([]domain.ArtifactID, len(raw))\n+\tfor i, item := range raw {\n+\t\ttrimmed := strings.TrimSpace(item)\n+\t\tif trimmed == \"\" {\n+\t\t\treturn nil, fmt.Errorf(\"%w: %s[%d] must be non-empty\", domain.ErrInvalidRequest, field, i)\n+\t\t}\n+\t\tout[i] = domain.ArtifactID(trimmed)\n+\t}\n+\treturn out, nil\n+}\n"
+            "lines": 115,
+            "diff": "diff --git a/demo/gatekeeper/scopes.go b/demo/gatekeeper/scopes.go\nnew file mode 100644\nindex 0000000..058af03\n--- /dev/null\n+++ b/demo/gatekeeper/scopes.go\n@@ -0,0 +1,115 @@\n+// Package gatekeeper implements the Release Gatekeeper service as a scoped,\n+// one-way data graph using polymorphic scope interfaces (AuthorScope, GateScope)\n+// and a nested concrete ArtifactScope.\n+//\n+// Inbound HTTP/JSON requests are treated as untrusted I/O just like outbound\n+// collaborator calls: concrete RPC scopes wrap raw wire.InboundRequest\n+// snapshots directly, and memoized boundary Source modules decode, validate,\n+// or asynchronously resolve typed domain values on demand.\n+package gatekeeper\n+\n+import (\n+\t\"context\"\n+\t\"fmt\"\n+\t\"strings\"\n+\n+\t\"go.uber.org/fx\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+\t\"github.com/dustinheestand/godi/demo/wire\"\n+\t\"github.com/dustinheestand/godi/fxscope\"\n+\t\"github.com/dustinheestand/godi/source\"\n+)\n+\n+// AuthorScopeMarker is the named empty struct parameter for\n+// AuthorScope.IsAuthorScope, preventing accidental cross-package satisfaction.\n+type AuthorScopeMarker struct{}\n+\n+// AuthorScope is a polymorphic marker interface for any concrete RPC scope that\n+// can produce a validated domain.AuthorHandle via fxscope.ProvideCase[AuthorScope].\n+//\n+// Because AuthorScope exposes no data getter methods, the Go compiler prevents\n+// downstream modules from bypassing injected source.Source[AuthorScope, ...]\n+// dependencies.\n+type AuthorScope interface {\n+\tsource.Scope\n+\tIsAuthorScope(AuthorScopeMarker)\n+}\n+\n+// GateScopeMarker is the named empty struct parameter for\n+// GateScope.IsGateScope, preventing accidental cross-package satisfaction.\n+type GateScopeMarker struct{}\n+\n+// GateScope composes AuthorScope as a polymorphic marker interface for any\n+// concrete RPC scope that can produce validated domain.Environment and\n+// []domain.ArtifactID values via fxscope.ProvideCase[GateScope].\n+type GateScope interface {\n+\tAuthorScope\n+\tIsGateScope(GateScopeMarker)\n+}\n+\n+// DryRunScope wraps the raw inbound HTTP request for POST /v1/dry-run.\n+type DryRunScope struct {\n+\tReq wire.InboundRequest\n+}\n+\n+func (DryRunScope) ThisIsAScope(source.ScopeMarker) {}\n+func (DryRunScope) IsAuthorScope(AuthorScopeMarker) {}\n+func (DryRunScope) IsGateScope(GateScopeMarker)     {}\n+\n+// PromoteScope wraps the raw inbound HTTP request for\n+// POST /v1/releases/{ticket_id}/promote.\n+type PromoteScope struct {\n+\tReq wire.InboundRequest\n+}\n+\n+func (PromoteScope) ThisIsAScope(source.ScopeMarker) {}\n+func (PromoteScope) IsAuthorScope(AuthorScopeMarker) {}\n+func (PromoteScope) IsGateScope(GateScopeMarker)     {}\n+\n+// ArtifactScope is a concrete per-artifact sub-scope holding Parent directly\n+// so child modules can invoke GateScope and AuthorScope sources with s.Parent.\n+type ArtifactScope struct {\n+\tParent     GateScope\n+\tArtifactID domain.ArtifactID\n+}\n+\n+func (ArtifactScope) ThisIsAScope(source.ScopeMarker) {}\n+\n+func boundaryInputsModule() fx.Option {\n+\treturn fx.Options(\n+\t\tfxscope.DispatchOnly[AuthorScope, domain.AuthorHandle](),\n+\t\tfxscope.DispatchOnly[GateScope, domain.Environment](),\n+\t\tfxscope.DispatchOnly[GateScope, []domain.ArtifactID](),\n+\t\tfx.Provide(\n+\t\t\tfunc() source.Source[ArtifactScope, domain.ArtifactID] {\n+\t\t\t\treturn func(_ context.Context, s ArtifactScope) (domain.ArtifactID, error) {\n+\t\t\t\t\treturn s.ArtifactID, nil\n+\t\t\t\t}\n+\t\t\t},\n+\t\t),\n+\t)\n+}\n+\n+func requireField(field, raw string) (string, error) {\n+\ttrimmed := strings.TrimSpace(raw)\n+\tif trimmed == \"\" {\n+\t\treturn \"\", fmt.Errorf(\"%w: missing required field %s\", domain.ErrInvalidRequest, field)\n+\t}\n+\treturn trimmed, nil\n+}\n+\n+func parseArtifacts(field string, raw []string) ([]domain.ArtifactID, error) {\n+\tif len(raw) == 0 {\n+\t\treturn nil, fmt.Errorf(\"%w: %s must contain at least one artifact\", domain.ErrInvalidRequest, field)\n+\t}\n+\tout := make([]domain.ArtifactID, len(raw))\n+\tfor i, item := range raw {\n+\t\ttrimmed := strings.TrimSpace(item)\n+\t\tif trimmed == \"\" {\n+\t\t\treturn nil, fmt.Errorf(\"%w: %s[%d] must be non-empty\", domain.ErrInvalidRequest, field, i)\n+\t\t}\n+\t\tout[i] = domain.ArtifactID(trimmed)\n+\t}\n+\treturn out, nil\n+}\n"
           },
           {
             "path": "demo/gatekeeper/signature_check.go",
@@ -765,7 +765,7 @@ window.COMPARISON_DATA = {
             "added": 131,
             "removed": 0,
             "lines": 131,
-            "diff": "diff --git a/demo/gatekeeper/scopes_test.go b/demo/gatekeeper/scopes_test.go\nnew file mode 100644\nindex 0000000..67a44ff\n--- /dev/null\n+++ b/demo/gatekeeper/scopes_test.go\n@@ -0,0 +1,131 @@\n+package gatekeeper\n+\n+import (\n+\t\"context\"\n+\t\"errors\"\n+\t\"testing\"\n+\n+\t\"github.com/google/go-cmp/cmp\"\n+\t\"go.uber.org/fx\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+\t\"github.com/dustinheestand/godi/fxscope\"\n+\t\"github.com/dustinheestand/godi/scope\"\n+\t\"github.com/dustinheestand/godi/source\"\n+)\n+\n+type unhandledAuthorScope struct{}\n+\n+func (unhandledAuthorScope) ThisIsAScope()  {}\n+func (unhandledAuthorScope) IsAuthorScope() {}\n+\n+type unhandledGateScope struct{}\n+\n+func (unhandledGateScope) ThisIsAScope()  {}\n+func (unhandledGateScope) IsAuthorScope() {}\n+func (unhandledGateScope) IsGateScope()   {}\n+\n+type stubAuthorCaseModule struct{ fx.In }\n+\n+func (stubAuthorCaseModule) produce(_ context.Context, _ DryRunScope) (domain.AuthorHandle, error) {\n+\treturn \"carol\", nil\n+}\n+\n+type stubEnvCaseModule struct{ fx.In }\n+\n+func (stubEnvCaseModule) produce(_ context.Context, _ PromoteScope) (domain.Environment, error) {\n+\treturn domain.EnvProd, nil\n+}\n+\n+type stubArtifactsCaseModule struct{ fx.In }\n+\n+func (stubArtifactsCaseModule) produce(_ context.Context, _ DryRunScope) ([]domain.ArtifactID, error) {\n+\treturn []domain.ArtifactID{\"api@v1\"}, nil\n+}\n+\n+func TestBoundaryAuthorHandle_routesRegisteredCase(t *testing.T) {\n+\tsut := buildWithFx[source.Source[AuthorScope, domain.AuthorHandle]](t,\n+\t\tboundaryInputsModule(),\n+\t\tfxscope.ProvideCase[AuthorScope](stubAuthorCaseModule.produce),\n+\t)\n+\n+\tscopeToken := DryRunScope{}\n+\tctx := scope.Enter(t.Context(), scopeToken)\n+\tgot, err := sut(ctx, scopeToken)\n+\tif err != nil {\n+\t\tt.Fatalf(\"sut: %v\", err)\n+\t}\n+\tif diff := cmp.Diff(domain.AuthorHandle(\"carol\"), got); diff != \"\" {\n+\t\tt.Fatalf(\"AuthorHandle mismatch (-want +got):\\n%s\", diff)\n+\t}\n+}\n+\n+func TestBoundaryAuthorHandle_unhandledScopeReturnsError(t *testing.T) {\n+\tsut := buildWithFx[source.Source[AuthorScope, domain.AuthorHandle]](t, boundaryInputsModule())\n+\n+\tif _, err := sut(t.Context(), unhandledAuthorScope{}); !errors.Is(err, scope.ErrUnhandledScope) {\n+\t\tt.Fatalf(\"got err %v, want ErrUnhandledScope\", err)\n+\t}\n+}\n+\n+func TestBoundaryEnvironment_routesRegisteredCase(t *testing.T) {\n+\tsut := buildWithFx[source.Source[GateScope, domain.Environment]](t,\n+\t\tboundaryInputsModule(),\n+\t\tfxscope.ProvideCase[GateScope](stubEnvCaseModule.produce),\n+\t)\n+\n+\tscopeToken := PromoteScope{}\n+\tctx := scope.Enter(t.Context(), scopeToken)\n+\tgot, err := sut(ctx, scopeToken)\n+\tif err != nil {\n+\t\tt.Fatalf(\"sut: %v\", err)\n+\t}\n+\tif diff := cmp.Diff(domain.EnvProd, got); diff != \"\" {\n+\t\tt.Fatalf(\"Environment mismatch (-want +got):\\n%s\", diff)\n+\t}\n+}\n+\n+func TestBoundaryEnvironment_unhandledScopeReturnsError(t *testing.T) {\n+\tsut := buildWithFx[source.Source[GateScope, domain.Environment]](t, boundaryInputsModule())\n+\n+\tif _, err := sut(t.Context(), unhandledGateScope{}); !errors.Is(err, scope.ErrUnhandledScope) {\n+\t\tt.Fatalf(\"got err %v, want ErrUnhandledScope\", err)\n+\t}\n+}\n+\n+func TestBoundaryArtifactIDs_routesRegisteredCase(t *testing.T) {\n+\tsut := buildWithFx[source.Source[GateScope, []domain.ArtifactID]](t,\n+\t\tboundaryInputsModule(),\n+\t\tfxscope.ProvideCase[GateScope](stubArtifactsCaseModule.produce),\n+\t)\n+\n+\tscopeToken := DryRunScope{}\n+\tctx := scope.Enter(t.Context(), scopeToken)\n+\tgot, err := sut(ctx, scopeToken)\n+\tif err != nil {\n+\t\tt.Fatalf(\"sut: %v\", err)\n+\t}\n+\tif diff := cmp.Diff([]domain.ArtifactID{\"api@v1\"}, got); diff != \"\" {\n+\t\tt.Fatalf(\"ArtifactIDs mismatch (-want +got):\\n%s\", diff)\n+\t}\n+}\n+\n+func TestBoundaryArtifactIDs_unhandledScopeReturnsError(t *testing.T) {\n+\tsut := buildWithFx[source.Source[GateScope, []domain.ArtifactID]](t, boundaryInputsModule())\n+\n+\tif _, err := sut(t.Context(), unhandledGateScope{}); !errors.Is(err, scope.ErrUnhandledScope) {\n+\t\tt.Fatalf(\"got err %v, want ErrUnhandledScope\", err)\n+\t}\n+}\n+\n+func TestBoundaryArtifactID_extractsFromArtifactScope(t *testing.T) {\n+\tsut := buildWithFx[source.Source[ArtifactScope, domain.ArtifactID]](t, boundaryInputsModule())\n+\n+\tgot, err := sut(t.Context(), ArtifactScope{ArtifactID: \"api@v1\"})\n+\tif err != nil {\n+\t\tt.Fatalf(\"sut: %v\", err)\n+\t}\n+\tif diff := cmp.Diff(domain.ArtifactID(\"api@v1\"), got); diff != \"\" {\n+\t\tt.Fatalf(\"ArtifactID mismatch (-want +got):\\n%s\", diff)\n+\t}\n+}\n"
+            "diff": "diff --git a/demo/gatekeeper/scopes_test.go b/demo/gatekeeper/scopes_test.go\nnew file mode 100644\nindex 0000000..8a00eaa\n--- /dev/null\n+++ b/demo/gatekeeper/scopes_test.go\n@@ -0,0 +1,131 @@\n+package gatekeeper\n+\n+import (\n+\t\"context\"\n+\t\"errors\"\n+\t\"testing\"\n+\n+\t\"github.com/google/go-cmp/cmp\"\n+\t\"go.uber.org/fx\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+\t\"github.com/dustinheestand/godi/fxscope\"\n+\t\"github.com/dustinheestand/godi/scope\"\n+\t\"github.com/dustinheestand/godi/source\"\n+)\n+\n+type unhandledAuthorScope struct{}\n+\n+func (unhandledAuthorScope) ThisIsAScope(source.ScopeMarker) {}\n+func (unhandledAuthorScope) IsAuthorScope(AuthorScopeMarker) {}\n+\n+type unhandledGateScope struct {\n+\tunhandledAuthorScope\n+}\n+\n+func (unhandledGateScope) IsGateScope(GateScopeMarker) {}\n+\n+type stubAuthorCaseModule struct{ fx.In }\n+\n+func (stubAuthorCaseModule) produce(_ context.Context, _ DryRunScope) (domain.AuthorHandle, error) {\n+\treturn \"carol\", nil\n+}\n+\n+type stubEnvCaseModule struct{ fx.In }\n+\n+func (stubEnvCaseModule) produce(_ context.Context, _ PromoteScope) (domain.Environment, error) {\n+\treturn domain.EnvProd, nil\n+}\n+\n+type stubArtifactsCaseModule struct{ fx.In }\n+\n+func (stubArtifactsCaseModule) produce(_ context.Context, _ DryRunScope) ([]domain.ArtifactID, error) {\n+\treturn []domain.ArtifactID{\"api@v1\"}, nil\n+}\n+\n+func TestBoundaryAuthorHandle_routesRegisteredCase(t *testing.T) {\n+\tsut := buildWithFx[source.Source[AuthorScope, domain.AuthorHandle]](t,\n+\t\tboundaryInputsModule(),\n+\t\tfxscope.ProvideCase[AuthorScope](stubAuthorCaseModule.produce),\n+\t)\n+\n+\tscopeToken := DryRunScope{}\n+\tctx := scope.Enter(t.Context(), scopeToken)\n+\tgot, err := sut(ctx, scopeToken)\n+\tif err != nil {\n+\t\tt.Fatalf(\"sut: %v\", err)\n+\t}\n+\tif diff := cmp.Diff(domain.AuthorHandle(\"carol\"), got); diff != \"\" {\n+\t\tt.Fatalf(\"AuthorHandle mismatch (-want +got):\\n%s\", diff)\n+\t}\n+}\n+\n+func TestBoundaryAuthorHandle_unhandledScopeReturnsError(t *testing.T) {\n+\tsut := buildWithFx[source.Source[AuthorScope, domain.AuthorHandle]](t, boundaryInputsModule())\n+\n+\tif _, err := sut(t.Context(), unhandledAuthorScope{}); !errors.Is(err, scope.ErrUnhandledScope) {\n+\t\tt.Fatalf(\"got err %v, want ErrUnhandledScope\", err)\n+\t}\n+}\n+\n+func TestBoundaryEnvironment_routesRegisteredCase(t *testing.T) {\n+\tsut := buildWithFx[source.Source[GateScope, domain.Environment]](t,\n+\t\tboundaryInputsModule(),\n+\t\tfxscope.ProvideCase[GateScope](stubEnvCaseModule.produce),\n+\t)\n+\n+\tscopeToken := PromoteScope{}\n+\tctx := scope.Enter(t.Context(), scopeToken)\n+\tgot, err := sut(ctx, scopeToken)\n+\tif err != nil {\n+\t\tt.Fatalf(\"sut: %v\", err)\n+\t}\n+\tif diff := cmp.Diff(domain.EnvProd, got); diff != \"\" {\n+\t\tt.Fatalf(\"Environment mismatch (-want +got):\\n%s\", diff)\n+\t}\n+}\n+\n+func TestBoundaryEnvironment_unhandledScopeReturnsError(t *testing.T) {\n+\tsut := buildWithFx[source.Source[GateScope, domain.Environment]](t, boundaryInputsModule())\n+\n+\tif _, err := sut(t.Context(), unhandledGateScope{}); !errors.Is(err, scope.ErrUnhandledScope) {\n+\t\tt.Fatalf(\"got err %v, want ErrUnhandledScope\", err)\n+\t}\n+}\n+\n+func TestBoundaryArtifactIDs_routesRegisteredCase(t *testing.T) {\n+\tsut := buildWithFx[source.Source[GateScope, []domain.ArtifactID]](t,\n+\t\tboundaryInputsModule(),\n+\t\tfxscope.ProvideCase[GateScope](stubArtifactsCaseModule.produce),\n+\t)\n+\n+\tscopeToken := DryRunScope{}\n+\tctx := scope.Enter(t.Context(), scopeToken)\n+\tgot, err := sut(ctx, scopeToken)\n+\tif err != nil {\n+\t\tt.Fatalf(\"sut: %v\", err)\n+\t}\n+\tif diff := cmp.Diff([]domain.ArtifactID{\"api@v1\"}, got); diff != \"\" {\n+\t\tt.Fatalf(\"ArtifactIDs mismatch (-want +got):\\n%s\", diff)\n+\t}\n+}\n+\n+func TestBoundaryArtifactIDs_unhandledScopeReturnsError(t *testing.T) {\n+\tsut := buildWithFx[source.Source[GateScope, []domain.ArtifactID]](t, boundaryInputsModule())\n+\n+\tif _, err := sut(t.Context(), unhandledGateScope{}); !errors.Is(err, scope.ErrUnhandledScope) {\n+\t\tt.Fatalf(\"got err %v, want ErrUnhandledScope\", err)\n+\t}\n+}\n+\n+func TestBoundaryArtifactID_extractsFromArtifactScope(t *testing.T) {\n+\tsut := buildWithFx[source.Source[ArtifactScope, domain.ArtifactID]](t, boundaryInputsModule())\n+\n+\tgot, err := sut(t.Context(), ArtifactScope{ArtifactID: \"api@v1\"})\n+\tif err != nil {\n+\t\tt.Fatalf(\"sut: %v\", err)\n+\t}\n+\tif diff := cmp.Diff(domain.ArtifactID(\"api@v1\"), got); diff != \"\" {\n+\t\tt.Fatalf(\"ArtifactID mismatch (-want +got):\\n%s\", diff)\n+\t}\n+}\n"
           },
           {
             "path": "demo/gatekeeper/signature_check_test.go",
@@ -837,12 +837,12 @@ window.COMPARISON_DATA = {
             "added": 108,
             "removed": 0,
             "lines": 108,
-            "diff": "diff --git a/demo/gatekeeper/testhelpers_test.go b/demo/gatekeeper/testhelpers_test.go\nnew file mode 100644\nindex 0000000..99c96aa\n--- /dev/null\n+++ b/demo/gatekeeper/testhelpers_test.go\n@@ -0,0 +1,108 @@\n+package gatekeeper\n+\n+import (\n+\t\"testing\"\n+\n+\t\"github.com/google/go-cmp/cmp\"\n+\t\"github.com/google/go-cmp/cmp/cmpopts\"\n+\t\"go.uber.org/fx\"\n+\t\"go.uber.org/fx/fxtest\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+\t\"github.com/dustinheestand/godi/source\"\n+)\n+\n+// ignoreVerdicts decouples full-graph integration assertions from the exact list\n+// of passing MultiBinder plugins while still comparing every field of\n+// GateDecision, BlockingReasons, PromotionReceipt, and ArtifactAssessment.\n+var ignoreVerdicts = cmp.Options{\n+\tcmpopts.IgnoreFields(domain.ArtifactAssessment{}, \"Verdicts\"),\n+\tcmpopts.IgnoreFields(domain.GateDecision{}, \"GateVerdicts\"),\n+}\n+\n+// Opaque zero-sized test scope doubles used in downstream unit tests.\n+// Because AuthorScope and GateScope are marker interfaces with no getter\n+// methods, downstream modules are structurally forced to read only through\n+// injected source.Source dependencies.\n+\n+type opaqueAuthorScope struct{}\n+\n+func (opaqueAuthorScope) ThisIsAScope()  {}\n+func (opaqueAuthorScope) IsAuthorScope() {}\n+\n+type opaqueGateScope struct{}\n+\n+func (opaqueGateScope) ThisIsAScope()  {}\n+func (opaqueGateScope) IsAuthorScope() {}\n+func (opaqueGateScope) IsGateScope()   {}\n+\n+// buildWithFx exercises the real fx dependency-injection machinery to construct\n+// a module's provided Source or handler under test.\n+func buildWithFx[T any](t *testing.T, opts ...fx.Option) T {\n+\tt.Helper()\n+\tvar target T\n+\tapp := fxtest.New(t,\n+\t\tfx.NopLogger,\n+\t\tfx.Options(opts...),\n+\t\tfx.Populate(\u0026target),\n+\t)\n+\tapp.RequireStart()\n+\tt.Cleanup(app.RequireStop)\n+\treturn target\n+}\n+\n+// buildPolicyWithFx exercises fx's MultiBinder group wiring to extract the\n+// single artifact policy Source registered by a policy plugin's fx.Option.\n+func buildPolicyWithFx(t *testing.T, opts ...fx.Option) source.Source[ArtifactScope, domain.PolicyVerdict] {\n+\tt.Helper()\n+\ttype policyGroupIn struct {\n+\t\tfx.In\n+\t\tPolicies source.Sources[ArtifactScope, domain.PolicyVerdict] `group:\"artifact_policies\"`\n+\t}\n+\tvar policies source.Sources[ArtifactScope, domain.PolicyVerdict]\n+\tapp := fxtest.New(t,\n+\t\tfx.NopLogger,\n+\t\tfx.Options(opts...),\n+\t\tfx.Invoke(func(in policyGroupIn) { policies = in.Policies }),\n+\t)\n+\tapp.RequireStart()\n+\tt.Cleanup(app.RequireStop)\n+\tif len(policies) != 1 {\n+\t\tt.Fatalf(\"expected 1 artifact policy in group, got %d\", len(policies))\n+\t}\n+\treturn policies[0]\n+}\n+\n+// buildGatePolicyWithFx exercises fx's MultiBinder group wiring to extract the\n+// single request-level gate policy Source registered by a plugin's fx.Option.\n+func buildGatePolicyWithFx(t *testing.T, opts ...fx.Option) source.Source[GateScope, domain.PolicyVerdict] {\n+\tt.Helper()\n+\ttype policyGroupIn struct {\n+\t\tfx.In\n+\t\tPolicies source.Sources[GateScope, domain.PolicyVerdict] `group:\"gate_policies\"`\n+\t}\n+\tvar policies source.Sources[GateScope, domain.PolicyVerdict]\n+\tapp := fxtest.New(t,\n+\t\tfx.NopLogger,\n+\t\tfx.Options(opts...),\n+\t\tfx.Invoke(func(in policyGroupIn) { policies = in.Policies }),\n+\t)\n+\tapp.RequireStart()\n+\tt.Cleanup(app.RequireStop)\n+\tif len(policies) != 1 {\n+\t\tt.Fatalf(\"expected 1 gate policy in group, got %d\", len(policies))\n+\t}\n+\treturn policies[0]\n+}\n+\n+// supplyArtifactPolicy supplies a fake policy Source into the artifact policies\n+// MultiBinder group for testing group consumers via fx.\n+func supplyArtifactPolicy(p source.Source[ArtifactScope, domain.PolicyVerdict]) fx.Option {\n+\treturn fx.Supply(fx.Annotate(p, fx.ResultTags(artifactPoliciesGroupTag)))\n+}\n+\n+// supplyGatePolicy supplies a fake policy Source into the gate policies\n+// MultiBinder group for testing group consumers via fx.\n+func supplyGatePolicy(p source.Source[GateScope, domain.PolicyVerdict]) fx.Option {\n+\treturn fx.Supply(fx.Annotate(p, fx.ResultTags(gatePoliciesGroupTag)))\n+}\n"
+            "diff": "diff --git a/demo/gatekeeper/testhelpers_test.go b/demo/gatekeeper/testhelpers_test.go\nnew file mode 100644\nindex 0000000..995e0f9\n--- /dev/null\n+++ b/demo/gatekeeper/testhelpers_test.go\n@@ -0,0 +1,108 @@\n+package gatekeeper\n+\n+import (\n+\t\"testing\"\n+\n+\t\"github.com/google/go-cmp/cmp\"\n+\t\"github.com/google/go-cmp/cmp/cmpopts\"\n+\t\"go.uber.org/fx\"\n+\t\"go.uber.org/fx/fxtest\"\n+\n+\t\"github.com/dustinheestand/godi/demo/domain\"\n+\t\"github.com/dustinheestand/godi/source\"\n+)\n+\n+// ignoreVerdicts decouples full-graph integration assertions from the exact list\n+// of passing MultiBinder plugins while still comparing every field of\n+// GateDecision, BlockingReasons, PromotionReceipt, and ArtifactAssessment.\n+var ignoreVerdicts = cmp.Options{\n+\tcmpopts.IgnoreFields(domain.ArtifactAssessment{}, \"Verdicts\"),\n+\tcmpopts.IgnoreFields(domain.GateDecision{}, \"GateVerdicts\"),\n+}\n+\n+// Opaque zero-sized test scope doubles used in downstream unit tests.\n+// Because AuthorScope and GateScope are marker interfaces with no getter\n+// methods, downstream modules are structurally forced to read only through\n+// injected source.Source dependencies.\n+\n+type opaqueAuthorScope struct{}\n+\n+func (opaqueAuthorScope) ThisIsAScope(source.ScopeMarker) {}\n+func (opaqueAuthorScope) IsAuthorScope(AuthorScopeMarker) {}\n+\n+type opaqueGateScope struct {\n+\topaqueAuthorScope\n+}\n+\n+func (opaqueGateScope) IsGateScope(GateScopeMarker) {}\n+\n+// buildWithFx exercises the real fx dependency-injection machinery to construct\n+// a module's provided Source or handler under test.\n+func buildWithFx[T any](t *testing.T, opts ...fx.Option) T {\n+\tt.Helper()\n+\tvar target T\n+\tapp := fxtest.New(t,\n+\t\tfx.NopLogger,\n+\t\tfx.Options(opts...),\n+\t\tfx.Populate(\u0026target),\n+\t)\n+\tapp.RequireStart()\n+\tt.Cleanup(app.RequireStop)\n+\treturn target\n+}\n+\n+// buildPolicyWithFx exercises fx's MultiBinder group wiring to extract the\n+// single artifact policy Source registered by a policy plugin's fx.Option.\n+func buildPolicyWithFx(t *testing.T, opts ...fx.Option) source.Source[ArtifactScope, domain.PolicyVerdict] {\n+\tt.Helper()\n+\ttype policyGroupIn struct {\n+\t\tfx.In\n+\t\tPolicies source.Sources[ArtifactScope, domain.PolicyVerdict] `group:\"artifact_policies\"`\n+\t}\n+\tvar policies source.Sources[ArtifactScope, domain.PolicyVerdict]\n+\tapp := fxtest.New(t,\n+\t\tfx.NopLogger,\n+\t\tfx.Options(opts...),\n+\t\tfx.Invoke(func(in policyGroupIn) { policies = in.Policies }),\n+\t)\n+\tapp.RequireStart()\n+\tt.Cleanup(app.RequireStop)\n+\tif len(policies) != 1 {\n+\t\tt.Fatalf(\"expected 1 artifact policy in group, got %d\", len(policies))\n+\t}\n+\treturn policies[0]\n+}\n+\n+// buildGatePolicyWithFx exercises fx's MultiBinder group wiring to extract the\n+// single request-level gate policy Source registered by a plugin's fx.Option.\n+func buildGatePolicyWithFx(t *testing.T, opts ...fx.Option) source.Source[GateScope, domain.PolicyVerdict] {\n+\tt.Helper()\n+\ttype policyGroupIn struct {\n+\t\tfx.In\n+\t\tPolicies source.Sources[GateScope, domain.PolicyVerdict] `group:\"gate_policies\"`\n+\t}\n+\tvar policies source.Sources[GateScope, domain.PolicyVerdict]\n+\tapp := fxtest.New(t,\n+\t\tfx.NopLogger,\n+\t\tfx.Options(opts...),\n+\t\tfx.Invoke(func(in policyGroupIn) { policies = in.Policies }),\n+\t)\n+\tapp.RequireStart()\n+\tt.Cleanup(app.RequireStop)\n+\tif len(policies) != 1 {\n+\t\tt.Fatalf(\"expected 1 gate policy in group, got %d\", len(policies))\n+\t}\n+\treturn policies[0]\n+}\n+\n+// supplyArtifactPolicy supplies a fake policy Source into the artifact policies\n+// MultiBinder group for testing group consumers via fx.\n+func supplyArtifactPolicy(p source.Source[ArtifactScope, domain.PolicyVerdict]) fx.Option {\n+\treturn fx.Supply(fx.Annotate(p, fx.ResultTags(artifactPoliciesGroupTag)))\n+}\n+\n+// supplyGatePolicy supplies a fake policy Source into the gate policies\n+// MultiBinder group for testing group consumers via fx.\n+func supplyGatePolicy(p source.Source[GateScope, domain.PolicyVerdict]) fx.Option {\n+\treturn fx.Supply(fx.Annotate(p, fx.ResultTags(gatePoliciesGroupTag)))\n+}\n"
           }
         ]
       },
       "conventional": {
-        "commitSHA": "6869cd4",
+        "commitSHA": "2b8ae59",
         "commitMessage": "Step 0 (conventional): Baseline Release Gatekeeper (DryRun + Promote)",
         "metrics": {
           "existingProdModified": 0,
@@ -949,7 +949,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "0 (policy) / 1 (policyfile)",
       "collabTestConv": "6 collabs + freeze.json harness",
       "godi": {
-        "commitSHA": "da00ff7",
+        "commitSHA": "8e12488",
         "commitMessage": "Step 1 (godi): Add freeze-window gate policy reading live freeze.json",
         "metrics": {
           "existingProdModified": 1,
@@ -966,7 +966,7 @@ window.COMPARISON_DATA = {
           "prodLinesRemoved": 0,
           "testLinesAdded": 430,
           "testLinesRemoved": 1,
-          "totalProdLines": 1415,
+          "totalProdLines": 1423,
           "totalTestLines": 3383,
           "coverage": "100.0%"
         },
@@ -1217,7 +1217,7 @@ window.COMPARISON_DATA = {
             "status": "untouched",
             "added": 0,
             "removed": 0,
-            "lines": 107
+            "lines": 115
           },
           {
             "path": "demo/gatekeeper/signature_check.go",
@@ -1497,7 +1497,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "9289e79",
+        "commitSHA": "956e107",
         "commitMessage": "Step 1 (conventional): Add freeze-window gate policy reading live freeze.json",
         "metrics": {
           "existingProdModified": 2,
@@ -1603,7 +1603,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "0 collaborators (pure fx unit test)",
       "collabTestConv": "6 collabs + signed artifacts",
       "godi": {
-        "commitSHA": "ff3e32c",
+        "commitSHA": "e7beaf7",
         "commitMessage": "Step 2 (godi): Extract AuthorRiskScore diamond and add author-risk policy",
         "metrics": {
           "existingProdModified": 2,
@@ -1620,7 +1620,7 @@ window.COMPARISON_DATA = {
           "prodLinesRemoved": 15,
           "testLinesAdded": 283,
           "testLinesRemoved": 17,
-          "totalProdLines": 1493,
+          "totalProdLines": 1501,
           "totalTestLines": 3649,
           "coverage": "100.0%"
         },
@@ -1906,7 +1906,7 @@ window.COMPARISON_DATA = {
             "status": "untouched",
             "added": 0,
             "removed": 0,
-            "lines": 107
+            "lines": 115
           },
           {
             "path": "demo/gatekeeper/signature_check.go",
@@ -2197,7 +2197,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "e9ecf24",
+        "commitSHA": "ca29953",
         "commitMessage": "Step 2 (conventional): Extract AuthorRiskScore diamond and add author-risk policy",
         "metrics": {
           "existingProdModified": 2,
@@ -2303,7 +2303,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "1 (directorytest only)",
       "collabTestConv": "6 collabs + new fake HTTP route",
       "godi": {
-        "commitSHA": "186e15f",
+        "commitSHA": "3a2be79",
         "commitMessage": "Step 3 (godi): Make Promote destination.env optional with lazy ticket routing",
         "metrics": {
           "existingProdModified": 3,
@@ -2320,7 +2320,7 @@ window.COMPARISON_DATA = {
           "prodLinesRemoved": 5,
           "testLinesAdded": 288,
           "testLinesRemoved": 10,
-          "totalProdLines": 1551,
+          "totalProdLines": 1559,
           "totalTestLines": 3927,
           "coverage": "100.0%"
         },
@@ -2358,8 +2358,8 @@ window.COMPARISON_DATA = {
             "status": "modified",
             "added": 4,
             "removed": 0,
-            "lines": 111,
-            "diff": "diff --git a/demo/gatekeeper/scopes.go b/demo/gatekeeper/scopes.go\nindex bc8a0ad..66d36c5 100644\n--- a/demo/gatekeeper/scopes.go\n+++ b/demo/gatekeeper/scopes.go\n@@ -1,107 +1,111 @@\n // Package gatekeeper implements the Release Gatekeeper service as a scoped,\n // one-way data graph using polymorphic scope interfaces (AuthorScope, GateScope)\n // and a nested concrete ArtifactScope.\n //\n // Inbound HTTP/JSON requests are treated as untrusted I/O just like outbound\n // collaborator calls: concrete RPC scopes wrap raw wire.InboundRequest\n // snapshots directly, and memoized boundary Source modules decode, validate,\n // or asynchronously resolve typed domain values on demand.\n package gatekeeper\n \n import (\n \t\"context\"\n \t\"fmt\"\n \t\"strings\"\n \n \t\"go.uber.org/fx\"\n \n \t\"github.com/dustinheestand/godi/demo/domain\"\n \t\"github.com/dustinheestand/godi/demo/wire\"\n \t\"github.com/dustinheestand/godi/fxscope\"\n \t\"github.com/dustinheestand/godi/source\"\n )\n \n // AuthorScope is a polymorphic marker interface for any concrete RPC scope that\n // can produce a validated domain.AuthorHandle via fxscope.ProvideCase[AuthorScope].\n //\n // Because AuthorScope exposes no data getter methods, the Go compiler prevents\n // downstream modules from bypassing injected source.Source[AuthorScope, ...]\n // dependencies.\n type AuthorScope interface {\n \tsource.Scope\n \tIsAuthorScope()\n }\n \n // GateScope composes AuthorScope as a polymorphic marker interface for any\n // concrete RPC scope that can produce validated domain.Environment and\n // []domain.ArtifactID values via fxscope.ProvideCase[GateScope].\n type GateScope interface {\n \tAuthorScope\n \tIsGateScope()\n }\n \n+// RequestedEnv distinguishes the optional validated destination.env field on\n+// PromoteScope from the final domain.Environment resolved by promoteEnvModule.\n+type RequestedEnv domain.Environment\n+\n // DryRunScope wraps the raw inbound HTTP request for POST /v1/dry-run.\n type DryRunScope struct {\n \tReq wire.InboundRequest\n }\n \n func (DryRunScope) ThisIsAScope()  {}\n func (DryRunScope) IsAuthorScope() {}\n func (DryRunScope) IsGateScope()   {}\n \n // PromoteScope wraps the raw inbound HTTP request for\n // POST /v1/releases/{ticket_id}/promote.\n type PromoteScope struct {\n \tReq wire.InboundRequest\n }\n \n func (PromoteScope) ThisIsAScope()  {}\n func (PromoteScope) IsAuthorScope() {}\n func (PromoteScope) IsGateScope()   {}\n \n // ArtifactScope is a concrete per-artifact sub-scope holding Parent directly\n // so child modules can invoke GateScope and AuthorScope sources with s.Parent.\n type ArtifactScope struct {\n \tParent     GateScope\n \tArtifactID domain.ArtifactID\n }\n \n func (ArtifactScope) ThisIsAScope() {}\n \n func boundaryInputsModule() fx.Option {\n \treturn fx.Options(\n \t\tfxscope.DispatchOnly[AuthorScope, domain.AuthorHandle](),\n \t\tfxscope.DispatchOnly[GateScope, domain.Environment](),\n \t\tfxscope.DispatchOnly[GateScope, []domain.ArtifactID](),\n \t\tfx.Provide(\n \t\t\tfunc() source.Source[ArtifactScope, domain.ArtifactID] {\n \t\t\t\treturn func(_ context.Context, s ArtifactScope) (domain.ArtifactID, error) {\n \t\t\t\t\treturn s.ArtifactID, nil\n \t\t\t\t}\n \t\t\t},\n \t\t),\n \t)\n }\n \n func requireField(field, raw string) (string, error) {\n \ttrimmed := strings.TrimSpace(raw)\n \tif trimmed == \"\" {\n \t\treturn \"\", fmt.Errorf(\"%w: missing required field %s\", domain.ErrInvalidRequest, field)\n \t}\n \treturn trimmed, nil\n }\n \n func parseArtifacts(field string, raw []string) ([]domain.ArtifactID, error) {\n \tif len(raw) == 0 {\n \t\treturn nil, fmt.Errorf(\"%w: %s must contain at least one artifact\", domain.ErrInvalidRequest, field)\n \t}\n \tout := make([]domain.ArtifactID, len(raw))\n \tfor i, item := range raw {\n \t\ttrimmed := strings.TrimSpace(item)\n \t\tif trimmed == \"\" {\n \t\t\treturn nil, fmt.Errorf(\"%w: %s[%d] must be non-empty\", domain.ErrInvalidRequest, field, i)\n \t\t}\n \t\tout[i] = domain.ArtifactID(trimmed)\n \t}\n \treturn out, nil\n }\n"
+            "lines": 119,
+            "diff": "diff --git a/demo/gatekeeper/scopes.go b/demo/gatekeeper/scopes.go\nindex 058af03..76e25a5 100644\n--- a/demo/gatekeeper/scopes.go\n+++ b/demo/gatekeeper/scopes.go\n@@ -1,115 +1,119 @@\n // Package gatekeeper implements the Release Gatekeeper service as a scoped,\n // one-way data graph using polymorphic scope interfaces (AuthorScope, GateScope)\n // and a nested concrete ArtifactScope.\n //\n // Inbound HTTP/JSON requests are treated as untrusted I/O just like outbound\n // collaborator calls: concrete RPC scopes wrap raw wire.InboundRequest\n // snapshots directly, and memoized boundary Source modules decode, validate,\n // or asynchronously resolve typed domain values on demand.\n package gatekeeper\n \n import (\n \t\"context\"\n \t\"fmt\"\n \t\"strings\"\n \n \t\"go.uber.org/fx\"\n \n \t\"github.com/dustinheestand/godi/demo/domain\"\n \t\"github.com/dustinheestand/godi/demo/wire\"\n \t\"github.com/dustinheestand/godi/fxscope\"\n \t\"github.com/dustinheestand/godi/source\"\n )\n \n // AuthorScopeMarker is the named empty struct parameter for\n // AuthorScope.IsAuthorScope, preventing accidental cross-package satisfaction.\n type AuthorScopeMarker struct{}\n \n // AuthorScope is a polymorphic marker interface for any concrete RPC scope that\n // can produce a validated domain.AuthorHandle via fxscope.ProvideCase[AuthorScope].\n //\n // Because AuthorScope exposes no data getter methods, the Go compiler prevents\n // downstream modules from bypassing injected source.Source[AuthorScope, ...]\n // dependencies.\n type AuthorScope interface {\n \tsource.Scope\n \tIsAuthorScope(AuthorScopeMarker)\n }\n \n // GateScopeMarker is the named empty struct parameter for\n // GateScope.IsGateScope, preventing accidental cross-package satisfaction.\n type GateScopeMarker struct{}\n \n // GateScope composes AuthorScope as a polymorphic marker interface for any\n // concrete RPC scope that can produce validated domain.Environment and\n // []domain.ArtifactID values via fxscope.ProvideCase[GateScope].\n type GateScope interface {\n \tAuthorScope\n \tIsGateScope(GateScopeMarker)\n }\n \n+// RequestedEnv distinguishes the optional validated destination.env field on\n+// PromoteScope from the final domain.Environment resolved by promoteEnvModule.\n+type RequestedEnv domain.Environment\n+\n // DryRunScope wraps the raw inbound HTTP request for POST /v1/dry-run.\n type DryRunScope struct {\n \tReq wire.InboundRequest\n }\n \n func (DryRunScope) ThisIsAScope(source.ScopeMarker) {}\n func (DryRunScope) IsAuthorScope(AuthorScopeMarker) {}\n func (DryRunScope) IsGateScope(GateScopeMarker)     {}\n \n // PromoteScope wraps the raw inbound HTTP request for\n // POST /v1/releases/{ticket_id}/promote.\n type PromoteScope struct {\n \tReq wire.InboundRequest\n }\n \n func (PromoteScope) ThisIsAScope(source.ScopeMarker) {}\n func (PromoteScope) IsAuthorScope(AuthorScopeMarker) {}\n func (PromoteScope) IsGateScope(GateScopeMarker)     {}\n \n // ArtifactScope is a concrete per-artifact sub-scope holding Parent directly\n // so child modules can invoke GateScope and AuthorScope sources with s.Parent.\n type ArtifactScope struct {\n \tParent     GateScope\n \tArtifactID domain.ArtifactID\n }\n \n func (ArtifactScope) ThisIsAScope(source.ScopeMarker) {}\n \n func boundaryInputsModule() fx.Option {\n \treturn fx.Options(\n \t\tfxscope.DispatchOnly[AuthorScope, domain.AuthorHandle](),\n \t\tfxscope.DispatchOnly[GateScope, domain.Environment](),\n \t\tfxscope.DispatchOnly[GateScope, []domain.ArtifactID](),\n \t\tfx.Provide(\n \t\t\tfunc() source.Source[ArtifactScope, domain.ArtifactID] {\n \t\t\t\treturn func(_ context.Context, s ArtifactScope) (domain.ArtifactID, error) {\n \t\t\t\t\treturn s.ArtifactID, nil\n \t\t\t\t}\n \t\t\t},\n \t\t),\n \t)\n }\n \n func requireField(field, raw string) (string, error) {\n \ttrimmed := strings.TrimSpace(raw)\n \tif trimmed == \"\" {\n \t\treturn \"\", fmt.Errorf(\"%w: missing required field %s\", domain.ErrInvalidRequest, field)\n \t}\n \treturn trimmed, nil\n }\n \n func parseArtifacts(field string, raw []string) ([]domain.ArtifactID, error) {\n \tif len(raw) == 0 {\n \t\treturn nil, fmt.Errorf(\"%w: %s must contain at least one artifact\", domain.ErrInvalidRequest, field)\n \t}\n \tout := make([]domain.ArtifactID, len(raw))\n \tfor i, item := range raw {\n \t\ttrimmed := strings.TrimSpace(item)\n \t\tif trimmed == \"\" {\n \t\t\treturn nil, fmt.Errorf(\"%w: %s[%d] must be non-empty\", domain.ErrInvalidRequest, field, i)\n \t\t}\n \t\tout[i] = domain.ArtifactID(trimmed)\n \t}\n \treturn out, nil\n }\n"
           },
           {
             "path": "demo/gatekeeper/promote_env.go",
@@ -2918,7 +2918,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "039ea9b",
+        "commitSHA": "3095668",
         "commitMessage": "Step 3 (conventional): Make Promote destination.env optional with lazy ticket routing",
         "metrics": {
           "existingProdModified": 2,
@@ -3024,7 +3024,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "2 direct fakes (gitrepo + directory)",
       "collabTestConv": "7 collabs + git init + /v1/users mux",
       "godi": {
-        "commitSHA": "dbd14a5",
+        "commitSHA": "bd5e750",
         "commitMessage": "Step 4 (godi): Add POST /webhooks/git-tag with parallel git + directory resolution",
         "metrics": {
           "existingProdModified": 3,
@@ -3041,7 +3041,7 @@ window.COMPARISON_DATA = {
           "prodLinesRemoved": 5,
           "testLinesAdded": 649,
           "testLinesRemoved": 7,
-          "totalProdLines": 1765,
+          "totalProdLines": 1773,
           "totalTestLines": 4569,
           "coverage": "100.0%"
         },
@@ -3079,8 +3079,8 @@ window.COMPARISON_DATA = {
             "status": "modified",
             "added": 10,
             "removed": 0,
-            "lines": 121,
-            "diff": "diff --git a/demo/gatekeeper/scopes.go b/demo/gatekeeper/scopes.go\nindex 66d36c5..8801e67 100644\n--- a/demo/gatekeeper/scopes.go\n+++ b/demo/gatekeeper/scopes.go\n@@ -1,111 +1,121 @@\n // Package gatekeeper implements the Release Gatekeeper service as a scoped,\n // one-way data graph using polymorphic scope interfaces (AuthorScope, GateScope)\n // and a nested concrete ArtifactScope.\n //\n // Inbound HTTP/JSON requests are treated as untrusted I/O just like outbound\n // collaborator calls: concrete RPC scopes wrap raw wire.InboundRequest\n // snapshots directly, and memoized boundary Source modules decode, validate,\n // or asynchronously resolve typed domain values on demand.\n package gatekeeper\n \n import (\n \t\"context\"\n \t\"fmt\"\n \t\"strings\"\n \n \t\"go.uber.org/fx\"\n \n \t\"github.com/dustinheestand/godi/demo/domain\"\n \t\"github.com/dustinheestand/godi/demo/wire\"\n \t\"github.com/dustinheestand/godi/fxscope\"\n \t\"github.com/dustinheestand/godi/source\"\n )\n \n // AuthorScope is a polymorphic marker interface for any concrete RPC scope that\n // can produce a validated domain.AuthorHandle via fxscope.ProvideCase[AuthorScope].\n //\n // Because AuthorScope exposes no data getter methods, the Go compiler prevents\n // downstream modules from bypassing injected source.Source[AuthorScope, ...]\n // dependencies.\n type AuthorScope interface {\n \tsource.Scope\n \tIsAuthorScope()\n }\n \n // GateScope composes AuthorScope as a polymorphic marker interface for any\n // concrete RPC scope that can produce validated domain.Environment and\n // []domain.ArtifactID values via fxscope.ProvideCase[GateScope].\n type GateScope interface {\n \tAuthorScope\n \tIsGateScope()\n }\n \n // RequestedEnv distinguishes the optional validated destination.env field on\n // PromoteScope from the final domain.Environment resolved by promoteEnvModule.\n type RequestedEnv domain.Environment\n \n // DryRunScope wraps the raw inbound HTTP request for POST /v1/dry-run.\n type DryRunScope struct {\n \tReq wire.InboundRequest\n }\n \n func (DryRunScope) ThisIsAScope()  {}\n func (DryRunScope) IsAuthorScope() {}\n func (DryRunScope) IsGateScope()   {}\n \n // PromoteScope wraps the raw inbound HTTP request for\n // POST /v1/releases/{ticket_id}/promote.\n type PromoteScope struct {\n \tReq wire.InboundRequest\n }\n \n func (PromoteScope) ThisIsAScope()  {}\n func (PromoteScope) IsAuthorScope() {}\n func (PromoteScope) IsGateScope()   {}\n \n+// CommitPromoteScope wraps the raw inbound HTTP request for\n+// POST /webhooks/git-tag.\n+type CommitPromoteScope struct {\n+\tReq wire.InboundRequest\n+}\n+\n+func (CommitPromoteScope) ThisIsAScope()  {}\n+func (CommitPromoteScope) IsAuthorScope() {}\n+func (CommitPromoteScope) IsGateScope()   {}\n+\n // ArtifactScope is a concrete per-artifact sub-scope holding Parent directly\n // so child modules can invoke GateScope and AuthorScope sources with s.Parent.\n type ArtifactScope struct {\n \tParent     GateScope\n \tArtifactID domain.ArtifactID\n }\n \n func (ArtifactScope) ThisIsAScope() {}\n \n func boundaryInputsModule() fx.Option {\n \treturn fx.Options(\n \t\tfxscope.DispatchOnly[AuthorScope, domain.AuthorHandle](),\n \t\tfxscope.DispatchOnly[GateScope, domain.Environment](),\n \t\tfxscope.DispatchOnly[GateScope, []domain.ArtifactID](),\n \t\tfx.Provide(\n \t\t\tfunc() source.Source[ArtifactScope, domain.ArtifactID] {\n \t\t\t\treturn func(_ context.Context, s ArtifactScope) (domain.ArtifactID, error) {\n \t\t\t\t\treturn s.ArtifactID, nil\n \t\t\t\t}\n \t\t\t},\n \t\t),\n \t)\n }\n \n func requireField(field, raw string) (string, error) {\n \ttrimmed := strings.TrimSpace(raw)\n \tif trimmed == \"\" {\n \t\treturn \"\", fmt.Errorf(\"%w: missing required field %s\", domain.ErrInvalidRequest, field)\n \t}\n \treturn trimmed, nil\n }\n \n func parseArtifacts(field string, raw []string) ([]domain.ArtifactID, error) {\n \tif len(raw) == 0 {\n \t\treturn nil, fmt.Errorf(\"%w: %s must contain at least one artifact\", domain.ErrInvalidRequest, field)\n \t}\n \tout := make([]domain.ArtifactID, len(raw))\n \tfor i, item := range raw {\n \t\ttrimmed := strings.TrimSpace(item)\n \t\tif trimmed == \"\" {\n \t\t\treturn nil, fmt.Errorf(\"%w: %s[%d] must be non-empty\", domain.ErrInvalidRequest, field, i)\n \t\t}\n \t\tout[i] = domain.ArtifactID(trimmed)\n \t}\n \treturn out, nil\n }\n"
+            "lines": 129,
+            "diff": "diff --git a/demo/gatekeeper/scopes.go b/demo/gatekeeper/scopes.go\nindex 76e25a5..99f0adb 100644\n--- a/demo/gatekeeper/scopes.go\n+++ b/demo/gatekeeper/scopes.go\n@@ -1,119 +1,129 @@\n // Package gatekeeper implements the Release Gatekeeper service as a scoped,\n // one-way data graph using polymorphic scope interfaces (AuthorScope, GateScope)\n // and a nested concrete ArtifactScope.\n //\n // Inbound HTTP/JSON requests are treated as untrusted I/O just like outbound\n // collaborator calls: concrete RPC scopes wrap raw wire.InboundRequest\n // snapshots directly, and memoized boundary Source modules decode, validate,\n // or asynchronously resolve typed domain values on demand.\n package gatekeeper\n \n import (\n \t\"context\"\n \t\"fmt\"\n \t\"strings\"\n \n \t\"go.uber.org/fx\"\n \n \t\"github.com/dustinheestand/godi/demo/domain\"\n \t\"github.com/dustinheestand/godi/demo/wire\"\n \t\"github.com/dustinheestand/godi/fxscope\"\n \t\"github.com/dustinheestand/godi/source\"\n )\n \n // AuthorScopeMarker is the named empty struct parameter for\n // AuthorScope.IsAuthorScope, preventing accidental cross-package satisfaction.\n type AuthorScopeMarker struct{}\n \n // AuthorScope is a polymorphic marker interface for any concrete RPC scope that\n // can produce a validated domain.AuthorHandle via fxscope.ProvideCase[AuthorScope].\n //\n // Because AuthorScope exposes no data getter methods, the Go compiler prevents\n // downstream modules from bypassing injected source.Source[AuthorScope, ...]\n // dependencies.\n type AuthorScope interface {\n \tsource.Scope\n \tIsAuthorScope(AuthorScopeMarker)\n }\n \n // GateScopeMarker is the named empty struct parameter for\n // GateScope.IsGateScope, preventing accidental cross-package satisfaction.\n type GateScopeMarker struct{}\n \n // GateScope composes AuthorScope as a polymorphic marker interface for any\n // concrete RPC scope that can produce validated domain.Environment and\n // []domain.ArtifactID values via fxscope.ProvideCase[GateScope].\n type GateScope interface {\n \tAuthorScope\n \tIsGateScope(GateScopeMarker)\n }\n \n // RequestedEnv distinguishes the optional validated destination.env field on\n // PromoteScope from the final domain.Environment resolved by promoteEnvModule.\n type RequestedEnv domain.Environment\n \n // DryRunScope wraps the raw inbound HTTP request for POST /v1/dry-run.\n type DryRunScope struct {\n \tReq wire.InboundRequest\n }\n \n func (DryRunScope) ThisIsAScope(source.ScopeMarker) {}\n func (DryRunScope) IsAuthorScope(AuthorScopeMarker) {}\n func (DryRunScope) IsGateScope(GateScopeMarker)     {}\n \n // PromoteScope wraps the raw inbound HTTP request for\n // POST /v1/releases/{ticket_id}/promote.\n type PromoteScope struct {\n \tReq wire.InboundRequest\n }\n \n func (PromoteScope) ThisIsAScope(source.ScopeMarker) {}\n func (PromoteScope) IsAuthorScope(AuthorScopeMarker) {}\n func (PromoteScope) IsGateScope(GateScopeMarker)     {}\n \n+// CommitPromoteScope wraps the raw inbound HTTP request for\n+// POST /webhooks/git-tag.\n+type CommitPromoteScope struct {\n+\tReq wire.InboundRequest\n+}\n+\n+func (CommitPromoteScope) ThisIsAScope(source.ScopeMarker) {}\n+func (CommitPromoteScope) IsAuthorScope(AuthorScopeMarker) {}\n+func (CommitPromoteScope) IsGateScope(GateScopeMarker)     {}\n+\n // ArtifactScope is a concrete per-artifact sub-scope holding Parent directly\n // so child modules can invoke GateScope and AuthorScope sources with s.Parent.\n type ArtifactScope struct {\n \tParent     GateScope\n \tArtifactID domain.ArtifactID\n }\n \n func (ArtifactScope) ThisIsAScope(source.ScopeMarker) {}\n \n func boundaryInputsModule() fx.Option {\n \treturn fx.Options(\n \t\tfxscope.DispatchOnly[AuthorScope, domain.AuthorHandle](),\n \t\tfxscope.DispatchOnly[GateScope, domain.Environment](),\n \t\tfxscope.DispatchOnly[GateScope, []domain.ArtifactID](),\n \t\tfx.Provide(\n \t\t\tfunc() source.Source[ArtifactScope, domain.ArtifactID] {\n \t\t\t\treturn func(_ context.Context, s ArtifactScope) (domain.ArtifactID, error) {\n \t\t\t\t\treturn s.ArtifactID, nil\n \t\t\t\t}\n \t\t\t},\n \t\t),\n \t)\n }\n \n func requireField(field, raw string) (string, error) {\n \ttrimmed := strings.TrimSpace(raw)\n \tif trimmed == \"\" {\n \t\treturn \"\", fmt.Errorf(\"%w: missing required field %s\", domain.ErrInvalidRequest, field)\n \t}\n \treturn trimmed, nil\n }\n \n func parseArtifacts(field string, raw []string) ([]domain.ArtifactID, error) {\n \tif len(raw) == 0 {\n \t\treturn nil, fmt.Errorf(\"%w: %s must contain at least one artifact\", domain.ErrInvalidRequest, field)\n \t}\n \tout := make([]domain.ArtifactID, len(raw))\n \tfor i, item := range raw {\n \t\ttrimmed := strings.TrimSpace(item)\n \t\tif trimmed == \"\" {\n \t\t\treturn nil, fmt.Errorf(\"%w: %s[%d] must be non-empty\", domain.ErrInvalidRequest, field, i)\n \t\t}\n \t\tout[i] = domain.ArtifactID(trimmed)\n \t}\n \treturn out, nil\n }\n"
           },
           {
             "path": "demo/gatekeeper/commit_author.go",
@@ -3140,7 +3140,7 @@ window.COMPARISON_DATA = {
             "added": 2,
             "removed": 2,
             "lines": 131,
-            "diff": "diff --git a/demo/gatekeeper/scopes_test.go b/demo/gatekeeper/scopes_test.go\nindex 67a44ff..e86fcb4 100644\n--- a/demo/gatekeeper/scopes_test.go\n+++ b/demo/gatekeeper/scopes_test.go\n@@ -1,131 +1,131 @@\n package gatekeeper\n \n import (\n \t\"context\"\n \t\"errors\"\n \t\"testing\"\n \n \t\"github.com/google/go-cmp/cmp\"\n \t\"go.uber.org/fx\"\n \n \t\"github.com/dustinheestand/godi/demo/domain\"\n \t\"github.com/dustinheestand/godi/fxscope\"\n \t\"github.com/dustinheestand/godi/scope\"\n \t\"github.com/dustinheestand/godi/source\"\n )\n \n type unhandledAuthorScope struct{}\n \n func (unhandledAuthorScope) ThisIsAScope()  {}\n func (unhandledAuthorScope) IsAuthorScope() {}\n \n type unhandledGateScope struct{}\n \n func (unhandledGateScope) ThisIsAScope()  {}\n func (unhandledGateScope) IsAuthorScope() {}\n func (unhandledGateScope) IsGateScope()   {}\n \n type stubAuthorCaseModule struct{ fx.In }\n \n-func (stubAuthorCaseModule) produce(_ context.Context, _ DryRunScope) (domain.AuthorHandle, error) {\n+func (stubAuthorCaseModule) produce(_ context.Context, _ CommitPromoteScope) (domain.AuthorHandle, error) {\n \treturn \"carol\", nil\n }\n \n type stubEnvCaseModule struct{ fx.In }\n \n func (stubEnvCaseModule) produce(_ context.Context, _ PromoteScope) (domain.Environment, error) {\n \treturn domain.EnvProd, nil\n }\n \n type stubArtifactsCaseModule struct{ fx.In }\n \n func (stubArtifactsCaseModule) produce(_ context.Context, _ DryRunScope) ([]domain.ArtifactID, error) {\n \treturn []domain.ArtifactID{\"api@v1\"}, nil\n }\n \n func TestBoundaryAuthorHandle_routesRegisteredCase(t *testing.T) {\n \tsut := buildWithFx[source.Source[AuthorScope, domain.AuthorHandle]](t,\n \t\tboundaryInputsModule(),\n \t\tfxscope.ProvideCase[AuthorScope](stubAuthorCaseModule.produce),\n \t)\n \n-\tscopeToken := DryRunScope{}\n+\tscopeToken := CommitPromoteScope{}\n \tctx := scope.Enter(t.Context(), scopeToken)\n \tgot, err := sut(ctx, scopeToken)\n \tif err != nil {\n \t\tt.Fatalf(\"sut: %v\", err)\n \t}\n \tif diff := cmp.Diff(domain.AuthorHandle(\"carol\"), got); diff != \"\" {\n \t\tt.Fatalf(\"AuthorHandle mismatch (-want +got):\\n%s\", diff)\n \t}\n }\n \n func TestBoundaryAuthorHandle_unhandledScopeReturnsError(t *testing.T) {\n \tsut := buildWithFx[source.Source[AuthorScope, domain.AuthorHandle]](t, boundaryInputsModule())\n \n \tif _, err := sut(t.Context(), unhandledAuthorScope{}); !errors.Is(err, scope.ErrUnhandledScope) {\n \t\tt.Fatalf(\"got err %v, want ErrUnhandledScope\", err)\n \t}\n }\n \n func TestBoundaryEnvironment_routesRegisteredCase(t *testing.T) {\n \tsut := buildWithFx[source.Source[GateScope, domain.Environment]](t,\n \t\tboundaryInputsModule(),\n \t\tfxscope.ProvideCase[GateScope](stubEnvCaseModule.produce),\n \t)\n \n \tscopeToken := PromoteScope{}\n \tctx := scope.Enter(t.Context(), scopeToken)\n \tgot, err := sut(ctx, scopeToken)\n \tif err != nil {\n \t\tt.Fatalf(\"sut: %v\", err)\n \t}\n \tif diff := cmp.Diff(domain.EnvProd, got); diff != \"\" {\n \t\tt.Fatalf(\"Environment mismatch (-want +got):\\n%s\", diff)\n \t}\n }\n \n func TestBoundaryEnvironment_unhandledScopeReturnsError(t *testing.T) {\n \tsut := buildWithFx[source.Source[GateScope, domain.Environment]](t, boundaryInputsModule())\n \n \tif _, err := sut(t.Context(), unhandledGateScope{}); !errors.Is(err, scope.ErrUnhandledScope) {\n \t\tt.Fatalf(\"got err %v, want ErrUnhandledScope\", err)\n \t}\n }\n \n func TestBoundaryArtifactIDs_routesRegisteredCase(t *testing.T) {\n \tsut := buildWithFx[source.Source[GateScope, []domain.ArtifactID]](t,\n \t\tboundaryInputsModule(),\n \t\tfxscope.ProvideCase[GateScope](stubArtifactsCaseModule.produce),\n \t)\n \n \tscopeToken := DryRunScope{}\n \tctx := scope.Enter(t.Context(), scopeToken)\n \tgot, err := sut(ctx, scopeToken)\n \tif err != nil {\n \t\tt.Fatalf(\"sut: %v\", err)\n \t}\n \tif diff := cmp.Diff([]domain.ArtifactID{\"api@v1\"}, got); diff != \"\" {\n \t\tt.Fatalf(\"ArtifactIDs mismatch (-want +got):\\n%s\", diff)\n \t}\n }\n \n func TestBoundaryArtifactIDs_unhandledScopeReturnsError(t *testing.T) {\n \tsut := buildWithFx[source.Source[GateScope, []domain.ArtifactID]](t, boundaryInputsModule())\n \n \tif _, err := sut(t.Context(), unhandledGateScope{}); !errors.Is(err, scope.ErrUnhandledScope) {\n \t\tt.Fatalf(\"got err %v, want ErrUnhandledScope\", err)\n \t}\n }\n \n func TestBoundaryArtifactID_extractsFromArtifactScope(t *testing.T) {\n \tsut := buildWithFx[source.Source[ArtifactScope, domain.ArtifactID]](t, boundaryInputsModule())\n \n \tgot, err := sut(t.Context(), ArtifactScope{ArtifactID: \"api@v1\"})\n \tif err != nil {\n \t\tt.Fatalf(\"sut: %v\", err)\n \t}\n \tif diff := cmp.Diff(domain.ArtifactID(\"api@v1\"), got); diff != \"\" {\n \t\tt.Fatalf(\"ArtifactID mismatch (-want +got):\\n%s\", diff)\n \t}\n }\n"
+            "diff": "diff --git a/demo/gatekeeper/scopes_test.go b/demo/gatekeeper/scopes_test.go\nindex 8a00eaa..6a6ee7e 100644\n--- a/demo/gatekeeper/scopes_test.go\n+++ b/demo/gatekeeper/scopes_test.go\n@@ -1,131 +1,131 @@\n package gatekeeper\n \n import (\n \t\"context\"\n \t\"errors\"\n \t\"testing\"\n \n \t\"github.com/google/go-cmp/cmp\"\n \t\"go.uber.org/fx\"\n \n \t\"github.com/dustinheestand/godi/demo/domain\"\n \t\"github.com/dustinheestand/godi/fxscope\"\n \t\"github.com/dustinheestand/godi/scope\"\n \t\"github.com/dustinheestand/godi/source\"\n )\n \n type unhandledAuthorScope struct{}\n \n func (unhandledAuthorScope) ThisIsAScope(source.ScopeMarker) {}\n func (unhandledAuthorScope) IsAuthorScope(AuthorScopeMarker) {}\n \n type unhandledGateScope struct {\n \tunhandledAuthorScope\n }\n \n func (unhandledGateScope) IsGateScope(GateScopeMarker) {}\n \n type stubAuthorCaseModule struct{ fx.In }\n \n-func (stubAuthorCaseModule) produce(_ context.Context, _ DryRunScope) (domain.AuthorHandle, error) {\n+func (stubAuthorCaseModule) produce(_ context.Context, _ CommitPromoteScope) (domain.AuthorHandle, error) {\n \treturn \"carol\", nil\n }\n \n type stubEnvCaseModule struct{ fx.In }\n \n func (stubEnvCaseModule) produce(_ context.Context, _ PromoteScope) (domain.Environment, error) {\n \treturn domain.EnvProd, nil\n }\n \n type stubArtifactsCaseModule struct{ fx.In }\n \n func (stubArtifactsCaseModule) produce(_ context.Context, _ DryRunScope) ([]domain.ArtifactID, error) {\n \treturn []domain.ArtifactID{\"api@v1\"}, nil\n }\n \n func TestBoundaryAuthorHandle_routesRegisteredCase(t *testing.T) {\n \tsut := buildWithFx[source.Source[AuthorScope, domain.AuthorHandle]](t,\n \t\tboundaryInputsModule(),\n \t\tfxscope.ProvideCase[AuthorScope](stubAuthorCaseModule.produce),\n \t)\n \n-\tscopeToken := DryRunScope{}\n+\tscopeToken := CommitPromoteScope{}\n \tctx := scope.Enter(t.Context(), scopeToken)\n \tgot, err := sut(ctx, scopeToken)\n \tif err != nil {\n \t\tt.Fatalf(\"sut: %v\", err)\n \t}\n \tif diff := cmp.Diff(domain.AuthorHandle(\"carol\"), got); diff != \"\" {\n \t\tt.Fatalf(\"AuthorHandle mismatch (-want +got):\\n%s\", diff)\n \t}\n }\n \n func TestBoundaryAuthorHandle_unhandledScopeReturnsError(t *testing.T) {\n \tsut := buildWithFx[source.Source[AuthorScope, domain.AuthorHandle]](t, boundaryInputsModule())\n \n \tif _, err := sut(t.Context(), unhandledAuthorScope{}); !errors.Is(err, scope.ErrUnhandledScope) {\n \t\tt.Fatalf(\"got err %v, want ErrUnhandledScope\", err)\n \t}\n }\n \n func TestBoundaryEnvironment_routesRegisteredCase(t *testing.T) {\n \tsut := buildWithFx[source.Source[GateScope, domain.Environment]](t,\n \t\tboundaryInputsModule(),\n \t\tfxscope.ProvideCase[GateScope](stubEnvCaseModule.produce),\n \t)\n \n \tscopeToken := PromoteScope{}\n \tctx := scope.Enter(t.Context(), scopeToken)\n \tgot, err := sut(ctx, scopeToken)\n \tif err != nil {\n \t\tt.Fatalf(\"sut: %v\", err)\n \t}\n \tif diff := cmp.Diff(domain.EnvProd, got); diff != \"\" {\n \t\tt.Fatalf(\"Environment mismatch (-want +got):\\n%s\", diff)\n \t}\n }\n \n func TestBoundaryEnvironment_unhandledScopeReturnsError(t *testing.T) {\n \tsut := buildWithFx[source.Source[GateScope, domain.Environment]](t, boundaryInputsModule())\n \n \tif _, err := sut(t.Context(), unhandledGateScope{}); !errors.Is(err, scope.ErrUnhandledScope) {\n \t\tt.Fatalf(\"got err %v, want ErrUnhandledScope\", err)\n \t}\n }\n \n func TestBoundaryArtifactIDs_routesRegisteredCase(t *testing.T) {\n \tsut := buildWithFx[source.Source[GateScope, []domain.ArtifactID]](t,\n \t\tboundaryInputsModule(),\n \t\tfxscope.ProvideCase[GateScope](stubArtifactsCaseModule.produce),\n \t)\n \n \tscopeToken := DryRunScope{}\n \tctx := scope.Enter(t.Context(), scopeToken)\n \tgot, err := sut(ctx, scopeToken)\n \tif err != nil {\n \t\tt.Fatalf(\"sut: %v\", err)\n \t}\n \tif diff := cmp.Diff([]domain.ArtifactID{\"api@v1\"}, got); diff != \"\" {\n \t\tt.Fatalf(\"ArtifactIDs mismatch (-want +got):\\n%s\", diff)\n \t}\n }\n \n func TestBoundaryArtifactIDs_unhandledScopeReturnsError(t *testing.T) {\n \tsut := buildWithFx[source.Source[GateScope, []domain.ArtifactID]](t, boundaryInputsModule())\n \n \tif _, err := sut(t.Context(), unhandledGateScope{}); !errors.Is(err, scope.ErrUnhandledScope) {\n \t\tt.Fatalf(\"got err %v, want ErrUnhandledScope\", err)\n \t}\n }\n \n func TestBoundaryArtifactID_extractsFromArtifactScope(t *testing.T) {\n \tsut := buildWithFx[source.Source[ArtifactScope, domain.ArtifactID]](t, boundaryInputsModule())\n \n \tgot, err := sut(t.Context(), ArtifactScope{ArtifactID: \"api@v1\"})\n \tif err != nil {\n \t\tt.Fatalf(\"sut: %v\", err)\n \t}\n \tif diff := cmp.Diff(domain.ArtifactID(\"api@v1\"), got); diff != \"\" {\n \t\tt.Fatalf(\"ArtifactID mismatch (-want +got):\\n%s\", diff)\n \t}\n }\n"
           },
           {
             "path": "demo/gatekeeper/commit_author_test.go",
@@ -3722,7 +3722,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "46cc9c0",
+        "commitSHA": "92408d5",
         "commitMessage": "Step 4 (conventional): Add POST /webhooks/git-tag with parallel git + directory resolution",
         "metrics": {
           "existingProdModified": 2,
@@ -3825,7 +3825,7 @@ window.COMPARISON_DATA = {
       "label": "POST /webhooks/git-tag (git + directory ∥ artifacts)",
       "method": "POST",
       "path": "/webhooks/git-tag",
-      "requestBody": "{\"ref\":\"refs/tags/prod/v2.4.0\",\"head_commit\":{\"id\":\"4636d64f7884c4544cca0b0a5f9283a516105402\"},\"artifacts\":[\"api@v1\",\"worker@v1\",\"web@v1\"],\"repository\":\"acme/payments\"}",
+      "requestBody": "{\"ref\":\"refs/tags/prod/v2.4.0\",\"head_commit\":{\"id\":\"2c78af6870b8cafd1338b0e0f2f7aab6de2d38c7\"},\"artifacts\":[\"api@v1\",\"worker@v1\",\"web@v1\"],\"repository\":\"acme/payments\"}",
       "requestHeaders": {
         "X-Caller-Bot": "true",
         "X-Caller-Subject": "git-webhook",
@@ -3961,7 +3961,7 @@ window.COMPARISON_DATA = {
           "node": "commitPromoteEnv",
           "computes": 1,
           "cacheHits": 12,
-          "coalesced": 3,
+          "coalesced": 6,
           "errors": 0
         },
         {
@@ -4401,7 +4401,7 @@ window.COMPARISON_DATA = {
           "node": "dryRunEnv",
           "computes": 1,
           "cacheHits": 12,
-          "coalesced": 3,
+          "coalesced": 5,
           "errors": 0
         },
         {
@@ -4596,7 +4596,7 @@ window.COMPARISON_DATA = {
           "node": "dryRunAuthor",
           "computes": 1,
           "cacheHits": 2,
-          "coalesced": 1,
+          "coalesced": 2,
           "errors": 0
         },
         {
@@ -4604,7 +4604,7 @@ window.COMPARISON_DATA = {
           "node": "dryRunEnv",
           "computes": 1,
           "cacheHits": 12,
-          "coalesced": 0,
+          "coalesced": 2,
           "errors": 0
         },
         {
@@ -4612,7 +4612,7 @@ window.COMPARISON_DATA = {
           "node": "dryRunPayload",
           "computes": 1,
           "cacheHits": 2,
-          "coalesced": 1,
+          "coalesced": 0,
           "errors": 0
         },
         {
@@ -4683,38 +4683,6 @@ window.COMPARISON_DATA = {
       "responseBody": "{\n  \"error\": \"dry-run evaluate: producing gateDecision: invalid request: invalid environment \\\"production\\\" (want dev, staging, or prod)\"\n}\n",
       "stats": [
         {
-          "scope": "gatekeeper.ArtifactScope",
-          "node": "artifactAssessment",
-          "computes": 3,
-          "cacheHits": 0,
-          "coalesced": 0,
-          "errors": 3
-        },
-        {
-          "scope": "gatekeeper.ArtifactScope",
-          "node": "artifactRecord",
-          "computes": 1,
-          "cacheHits": 1,
-          "coalesced": 1,
-          "errors": 2
-        },
-        {
-          "scope": "gatekeeper.ArtifactScope",
-          "node": "plugin.freshness",
-          "computes": 2,
-          "cacheHits": 0,
-          "coalesced": 0,
-          "errors": 2
-        },
-        {
-          "scope": "gatekeeper.ArtifactScope",
-          "node": "plugin.no-wip-commits",
-          "computes": 1,
-          "cacheHits": 0,
-          "coalesced": 0,
-          "errors": 1
-        },
-        {
           "scope": "gatekeeper.DryRunScope",
           "node": "artifactAssessments",
           "computes": 1,
@@ -4758,17 +4726,17 @@ window.COMPARISON_DATA = {
           "scope": "gatekeeper.DryRunScope",
           "node": "dryRunAuthor",
           "computes": 1,
-          "cacheHits": 1,
-          "coalesced": 0,
+          "cacheHits": 2,
+          "coalesced": 1,
           "errors": 0
         },
         {
           "scope": "gatekeeper.DryRunScope",
           "node": "dryRunEnv",
           "computes": 1,
-          "cacheHits": 4,
-          "coalesced": 3,
-          "errors": 5
+          "cacheHits": 2,
+          "coalesced": 2,
+          "errors": 3
         },
         {
           "scope": "gatekeeper.DryRunScope",
@@ -4784,7 +4752,7 @@ window.COMPARISON_DATA = {
           "computes": 1,
           "cacheHits": 0,
           "coalesced": 0,
-          "errors": 0
+          "errors": 1
         },
         {
           "scope": "gatekeeper.DryRunScope",

@@ -12,7 +12,7 @@ import (
 
 type reqScope struct{ UserID string }
 
-func (reqScope) ThisIsAScope() {}
+func (reqScope) ThisIsAScope(source.ScopeMarker) {}
 
 type greetingModule struct {
 	UserID source.Source[reqScope, string]
@@ -102,7 +102,7 @@ type childItemScope struct {
 	Item   string
 }
 
-func (childItemScope) ThisIsAScope() {}
+func (childItemScope) ThisIsAScope(source.ScopeMarker) {}
 
 func ExampleMap() {
 	var parentCalls atomic.Int32
@@ -132,20 +132,22 @@ func ExampleMap() {
 	// out=[alice:api alice:web] parentComputes=1
 }
 
+type polyScopeMarker struct{}
+
 type polyScope interface {
 	scope.Scope
-	isPolyScope()
+	isPolyScope(polyScopeMarker)
 }
 
 type syncPolyScope struct{ user string }
 
-func (syncPolyScope) ThisIsAScope() {}
-func (syncPolyScope) isPolyScope()  {}
+func (syncPolyScope) ThisIsAScope(scope.ScopeMarker) {}
+func (syncPolyScope) isPolyScope(polyScopeMarker)    {}
 
 type asyncPolyScope struct{ token string }
 
-func (asyncPolyScope) ThisIsAScope() {}
-func (asyncPolyScope) isPolyScope()  {}
+func (asyncPolyScope) ThisIsAScope(scope.ScopeMarker) {}
+func (asyncPolyScope) isPolyScope(polyScopeMarker)    {}
 
 func ExampleDispatch() {
 	resolveToken := scope.Memoize(func(_ context.Context, s asyncPolyScope) (string, error) {

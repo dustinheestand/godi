@@ -12,7 +12,7 @@ import (
 
 type exampleScope struct{ id string }
 
-func (exampleScope) ThisIsAScope() {}
+func (exampleScope) ThisIsAScope(source.ScopeMarker) {}
 
 type doubleModule struct {
 	Input source.Source[exampleScope, int]
@@ -70,7 +70,7 @@ type itemScope struct {
 	Item   string
 }
 
-func (itemScope) ThisIsAScope() {}
+func (itemScope) ThisIsAScope(source.ScopeMarker) {}
 
 func ExampleProducingEntries() {
 	parent := exampleScope{id: "req-1"}

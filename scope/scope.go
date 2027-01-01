@@ -42,6 +42,9 @@ import (
 // Scope aliases source.Scope for convenience in wiring code.
 type Scope = source.Scope
 
+// ScopeMarker aliases source.ScopeMarker for convenience alongside Scope.
+type ScopeMarker = source.ScopeMarker
+
 // Scoped binds a configure-time *Module struct's unexported value-receiver
 // produce method into a constructor returning a singleflight-memoized
 // source.Source[S, T].

@@ -17,14 +17,14 @@ import (
 
 type parentScope struct{ id string }
 
-func (parentScope) ThisIsAScope() {}
+func (parentScope) ThisIsAScope(source.ScopeMarker) {}
 
 type childScope struct {
 	parent parentScope
 	item   string
 }
 
-func (childScope) ThisIsAScope() {}
+func (childScope) ThisIsAScope(source.ScopeMarker) {}
 
 type ifaceScope interface {
 	scope.Scope
@@ -33,8 +33,8 @@ type ifaceScope interface {
 
 type concreteIfaceScope struct{ id string }
 
-func (concreteIfaceScope) ThisIsAScope() {}
-func (c concreteIfaceScope) ID() string  { return c.id }
+func (concreteIfaceScope) ThisIsAScope(source.ScopeMarker) {}
+func (c concreteIfaceScope) ID() string                    { return c.id }
 
 func TestSingleflightMemoization(t *testing.T) {
 	var calls atomic.Int32
@@ -330,8 +330,8 @@ func TestEnterNilScopeIsNoop(t *testing.T) {
 
 type asyncScope struct{ raw string }
 
-func (asyncScope) ThisIsAScope() {}
-func (a asyncScope) ID() string  { return "" }
+func (asyncScope) ThisIsAScope(source.ScopeMarker) {}
+func (a asyncScope) ID() string                    { return "" }
 
 func TestDispatchRoutesToAsyncCaseAndFallback(t *testing.T) {
 	var asyncCalls atomic.Int32

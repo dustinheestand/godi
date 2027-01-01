@@ -16,14 +16,14 @@ import (
 
 type unhandledAuthorScope struct{}
 
-func (unhandledAuthorScope) ThisIsAScope()  {}
-func (unhandledAuthorScope) IsAuthorScope() {}
+func (unhandledAuthorScope) ThisIsAScope(source.ScopeMarker) {}
+func (unhandledAuthorScope) IsAuthorScope(AuthorScopeMarker) {}
 
-type unhandledGateScope struct{}
+type unhandledGateScope struct {
+	unhandledAuthorScope
+}
 
-func (unhandledGateScope) ThisIsAScope()  {}
-func (unhandledGateScope) IsAuthorScope() {}
-func (unhandledGateScope) IsGateScope()   {}
+func (unhandledGateScope) IsGateScope(GateScopeMarker) {}
 
 type stubAuthorCaseModule struct{ fx.In }
 

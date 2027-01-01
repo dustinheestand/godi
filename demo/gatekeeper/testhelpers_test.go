@@ -27,14 +27,14 @@ var ignoreVerdicts = cmp.Options{
 
 type opaqueAuthorScope struct{}
 
-func (opaqueAuthorScope) ThisIsAScope()  {}
-func (opaqueAuthorScope) IsAuthorScope() {}
+func (opaqueAuthorScope) ThisIsAScope(source.ScopeMarker) {}
+func (opaqueAuthorScope) IsAuthorScope(AuthorScopeMarker) {}
 
-type opaqueGateScope struct{}
+type opaqueGateScope struct {
+	opaqueAuthorScope
+}
 
-func (opaqueGateScope) ThisIsAScope()  {}
-func (opaqueGateScope) IsAuthorScope() {}
-func (opaqueGateScope) IsGateScope()   {}
+func (opaqueGateScope) IsGateScope(GateScopeMarker) {}
 
 // buildWithFx exercises the real fx dependency-injection machinery to construct
 // a module's provided Source or handler under test.

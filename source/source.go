@@ -16,13 +16,24 @@ import (
 	"reflect"
 )
 
+// ScopeMarker is the named empty struct parameter for Scope.ThisIsAScope.
+//
+// Taking a package-qualified marker struct prevents accidental structural
+// satisfaction across unrelated packages. Custom polymorphic boundary scope
+// interfaces should follow the same pattern: define an exported marker struct
+// (e.g., AuthorScopeMarker) alongside a uniquely named marker method
+// (e.g., IsAuthorScope(AuthorScopeMarker)). Purely compositional derived
+// scopes that introduce no new boundary inputs should embed those boundary
+// interfaces without adding a marker method of their own.
+type ScopeMarker struct{}
+
 // Scope is a marker interface implemented by explicit scope types.
 //
 // A scope struct holds the request or sub-scope token passed through a data
 // graph. By convention, consumers treat scope tokens as opaque, immutable
 // values; only boundary sources inspect fields of the scope struct.
 type Scope interface {
-	ThisIsAScope()
+	ThisIsAScope(ScopeMarker)
 }
 
 // Source represents a data node within scope S that produces a value of type T.

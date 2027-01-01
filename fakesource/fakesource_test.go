@@ -21,7 +21,7 @@ type sampleScope struct {
 	token string
 }
 
-func (sampleScope) ThisIsAScope() {}
+func (sampleScope) ThisIsAScope(scope.ScopeMarker) {}
 
 type spyTB struct {
 	testing.TB
@@ -120,7 +120,7 @@ type childScope struct {
 	Item   string
 }
 
-func (childScope) ThisIsAScope() {}
+func (childScope) ThisIsAScope(scope.ScopeMarker) {}
 
 func TestProducingEntries_matchesPerChildScopeAndWorksWithScopeMap(t *testing.T) {
 	parent := sampleScope{Req: &sampleReq{Name: "rel", Tags: []string{"prod"}}, token: "p"}

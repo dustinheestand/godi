@@ -17,9 +17,11 @@ import (
 type authorHandle string
 type envName string
 
+type authorScopeMarker struct{}
+
 type authorScope interface {
 	source.Scope
-	isAuthorScope()
+	isAuthorScope(authorScopeMarker)
 }
 
 type syncAuthorScope interface {
@@ -27,9 +29,11 @@ type syncAuthorScope interface {
 	Author() authorHandle
 }
 
+type envScopeMarker struct{}
+
 type envScope interface {
 	source.Scope
-	isEnvScope()
+	isEnvScope(envScopeMarker)
 }
 
 type syncEnvScope interface {
@@ -47,26 +51,26 @@ type simpleScope struct {
 	env    envName
 }
 
-func (simpleScope) ThisIsAScope()          {}
-func (simpleScope) isAuthorScope()         {}
-func (simpleScope) isEnvScope()            {}
-func (s simpleScope) Author() authorHandle { return s.author }
-func (s simpleScope) Env() envName         { return s.env }
+func (simpleScope) ThisIsAScope(source.ScopeMarker) {}
+func (simpleScope) isAuthorScope(authorScopeMarker) {}
+func (simpleScope) isEnvScope(envScopeMarker)       {}
+func (s simpleScope) Author() authorHandle          { return s.author }
+func (s simpleScope) Env() envName                  { return s.env }
 
 type asyncScope struct {
 	sha    string
 	ticket string
 }
 
-func (asyncScope) ThisIsAScope()  {}
-func (asyncScope) isAuthorScope() {}
-func (asyncScope) isEnvScope()    {}
+func (asyncScope) ThisIsAScope(source.ScopeMarker) {}
+func (asyncScope) isAuthorScope(authorScopeMarker) {}
+func (asyncScope) isEnvScope(envScopeMarker)       {}
 
 type unhandledScope struct{}
 
-func (unhandledScope) ThisIsAScope()  {}
-func (unhandledScope) isAuthorScope() {}
-func (unhandledScope) isEnvScope()    {}
+func (unhandledScope) ThisIsAScope(source.ScopeMarker) {}
+func (unhandledScope) isAuthorScope(authorScopeMarker) {}
+func (unhandledScope) isEnvScope(envScopeMarker)       {}
 
 type asyncAuthorModule struct {
 	fx.In

@@ -96,13 +96,13 @@ Instead, each module file owns its own `provide<Name>() fx.Option` (composed by 
 
 Only per-RPC wire modules (`dry_run_wire.go`, `promote_wire.go`, `commit_promote_wire.go`) read raw wire data off `wire.InboundRequest`; every downstream module—and even the RPC handlers' write paths—reads strictly through injected `source.Source` functions. Both the compiler and unit tests enforce this structurally:
 
-- `AuthorScope` and `GateScope` are **pure marker interfaces** (`ThisIsAScope`, `IsAuthorScope`, `IsGateScope`) with zero data getters, making it compile-time impossible for downstream modules to bypass `source.Source` and read wire fields directly.
+- `AuthorScope` and `GateScope` are **pure marker interfaces** (`ThisIsAScope(source.ScopeMarker)`, `IsAuthorScope(AuthorScopeMarker)`, `IsGateScope(GateScopeMarker)`) with zero data getters, making it compile-time impossible for downstream modules to bypass `source.Source` and read wire fields directly. Taking a package-qualified empty `struct{}` marker prevents silent cross-package interface collisions while keeping method names distinct so one concrete scope can implement multiple boundary capabilities. Purely compositional derived scopes embed boundary scopes without adding a marker method of their own.
 - Name the scope variable `scopeToken` and leave all its fields zero-valued unless the module under test traverses `s.Parent`:
   - `ArtifactScope{}` for modules that only pass `s` to `ArtifactScope` sources (`artifact_record`, `signature_check`, `vuln_report`, `artifact_assessment`, `regex_policy`).
   - `ArtifactScope{Parent: opaqueGateScope{}}` only for per-artifact modules that forward `s.Parent` to `GateScope` / `AuthorScope` sources (`signature_policy`, `vuln_policy`, `freshness_policy`).
   - `opaqueGateScope{}` for request-level `GateScope` modules and `gate_policies` plugins (`freeze_window`, `freeze_policy`, `risk_policy`, `author_trust_policy`, `artifact_assessments`, `gate_decision`).
   - `DryRunScope{}`, `PromoteScope{}`, and `CommitPromoteScope{}` (completely zero-valued) in boundary field-validator tests, `promote_env_test.go`, and `commit_author_test.go`.
-- `opaqueAuthorScope{}` and `opaqueGateScope{}` are zero-sized marker doubles carrying no data at all.
+- `opaqueAuthorScope{}` and `opaqueGateScope{}` are zero-sized marker doubles carrying no data at all. Compose test doubles by embedding upstream doubles (`type opaqueGateScope struct { opaqueAuthorScope }`), so widening an upstream scope's capabilities only updates one test helper rather than rippling across downstream test files.
 
 ## 6. Two `fakesource` variants (inherited vs. entered scopes), behavioral `*test` controllers, and `t.Context()`
 

@@ -21,6 +21,10 @@ import (
 	"github.com/dustinheestand/godi/source"
 )
 
+// AuthorScopeMarker is the named empty struct parameter for
+// AuthorScope.IsAuthorScope, preventing accidental cross-package satisfaction.
+type AuthorScopeMarker struct{}
+
 // AuthorScope is a polymorphic marker interface for any concrete RPC scope that
 // can produce a validated domain.AuthorHandle via fxscope.ProvideCase[AuthorScope].
 //
@@ -29,15 +33,19 @@ import (
 // dependencies.
 type AuthorScope interface {
 	source.Scope
-	IsAuthorScope()
+	IsAuthorScope(AuthorScopeMarker)
 }
+
+// GateScopeMarker is the named empty struct parameter for
+// GateScope.IsGateScope, preventing accidental cross-package satisfaction.
+type GateScopeMarker struct{}
 
 // GateScope composes AuthorScope as a polymorphic marker interface for any
 // concrete RPC scope that can produce validated domain.Environment and
 // []domain.ArtifactID values via fxscope.ProvideCase[GateScope].
 type GateScope interface {
 	AuthorScope
-	IsGateScope()
+	IsGateScope(GateScopeMarker)
 }
 
 // RequestedEnv distinguishes the optional validated destination.env field on
@@ -49,9 +57,9 @@ type DryRunScope struct {
 	Req wire.InboundRequest
 }
 
-func (DryRunScope) ThisIsAScope()  {}
-func (DryRunScope) IsAuthorScope() {}
-func (DryRunScope) IsGateScope()   {}
+func (DryRunScope) ThisIsAScope(source.ScopeMarker) {}
+func (DryRunScope) IsAuthorScope(AuthorScopeMarker) {}
+func (DryRunScope) IsGateScope(GateScopeMarker)     {}
 
 // PromoteScope wraps the raw inbound HTTP request for
 // POST /v1/releases/{ticket_id}/promote.
@@ -59,9 +67,9 @@ type PromoteScope struct {
 	Req wire.InboundRequest
 }
 
-func (PromoteScope) ThisIsAScope()  {}
-func (PromoteScope) IsAuthorScope() {}
-func (PromoteScope) IsGateScope()   {}
+func (PromoteScope) ThisIsAScope(source.ScopeMarker) {}
+func (PromoteScope) IsAuthorScope(AuthorScopeMarker) {}
+func (PromoteScope) IsGateScope(GateScopeMarker)     {}
 
 // CommitPromoteScope wraps the raw inbound HTTP request for
 // POST /webhooks/git-tag.
@@ -69,9 +77,9 @@ type CommitPromoteScope struct {
 	Req wire.InboundRequest
 }
 
-func (CommitPromoteScope) ThisIsAScope()  {}
-func (CommitPromoteScope) IsAuthorScope() {}
-func (CommitPromoteScope) IsGateScope()   {}
+func (CommitPromoteScope) ThisIsAScope(source.ScopeMarker) {}
+func (CommitPromoteScope) IsAuthorScope(AuthorScopeMarker) {}
+func (CommitPromoteScope) IsGateScope(GateScopeMarker)     {}
 
 // ArtifactScope is a concrete per-artifact sub-scope holding Parent directly
 // so child modules can invoke GateScope and AuthorScope sources with s.Parent.
@@ -80,7 +88,7 @@ type ArtifactScope struct {
 	ArtifactID domain.ArtifactID
 }
 
-func (ArtifactScope) ThisIsAScope() {}
+func (ArtifactScope) ThisIsAScope(source.ScopeMarker) {}
 
 func boundaryInputsModule() fx.Option {
 	return fx.Options(

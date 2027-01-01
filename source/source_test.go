@@ -22,16 +22,16 @@ type subScope interface {
 
 type parentScope struct{ id string }
 
-func (parentScope) ThisIsAScope()       {}
-func (p parentScope) baseID() string    { return p.id }
-func (p parentScope) extra() string     { return "extra:" + p.id }
+func (parentScope) ThisIsAScope(source.ScopeMarker) {}
+func (p parentScope) baseID() string                { return p.id }
+func (p parentScope) extra() string                 { return "extra:" + p.id }
 
 type childScope struct {
 	parent subScope
 	item   string
 }
 
-func (childScope) ThisIsAScope() {}
+func (childScope) ThisIsAScope(source.ScopeMarker) {}
 
 func TestGroupMixedScopesAmbientAndSources(t *testing.T) {
 	baseSrc := source.Source[baseScope, string](func(_ context.Context, s baseScope) (string, error) {
