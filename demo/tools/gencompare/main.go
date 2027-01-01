@@ -1422,6 +1422,8 @@ func newToolTB() *toolTB { return &toolTB{} }
 
 func (t *toolTB) Helper() {}
 
+func (t *toolTB) Context() context.Context { return context.Background() }
+
 func (t *toolTB) TempDir() string {
 	dir, err := os.MkdirTemp("", "gencompare-*")
 	if err != nil {

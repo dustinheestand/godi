@@ -366,7 +366,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "direct collabs + data",
       "collabTestConv": "bespoke harness + 5 collabs",
       "godi": {
-        "commitSHA": "b645762",
+        "commitSHA": "9e394e7",
         "commitMessage": "Step 0 (godi): Baseline Release Gatekeeper (DryRun + Promote)",
         "metrics": {
           "existingProdModified": 0,
@@ -907,7 +907,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "591565a",
+        "commitSHA": "1e713ca",
         "commitMessage": "Step 0 (conventional): Baseline Release Gatekeeper (DryRun + Promote)",
         "metrics": {
           "existingProdModified": 0,
@@ -1014,7 +1014,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "0 (policy) / 1 (policyfile)",
       "collabTestConv": "6 collabs + freeze.json harness",
       "godi": {
-        "commitSHA": "a9562d2",
+        "commitSHA": "552b74d",
         "commitMessage": "Step 1 (godi): Add freeze-window gate policy reading live freeze.json",
         "metrics": {
           "existingProdModified": 1,
@@ -1562,7 +1562,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "990294f",
+        "commitSHA": "f803bf1",
         "commitMessage": "Step 1 (conventional): Add freeze-window gate policy reading live freeze.json",
         "metrics": {
           "existingProdModified": 2,
@@ -1668,7 +1668,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "0 collaborators (pure fx unit test)",
       "collabTestConv": "6 collabs + signed artifacts",
       "godi": {
-        "commitSHA": "590e83a",
+        "commitSHA": "e99040f",
         "commitMessage": "Step 2 (godi): Extract AuthorRiskScore diamond and add author-risk policy",
         "metrics": {
           "existingProdModified": 2,
@@ -2262,7 +2262,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "eef2ee2",
+        "commitSHA": "3b66c8f",
         "commitMessage": "Step 2 (conventional): Extract AuthorRiskScore diamond and add author-risk policy",
         "metrics": {
           "existingProdModified": 2,
@@ -2368,7 +2368,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "1 (directorytest only)",
       "collabTestConv": "6 collabs + new fake HTTP route",
       "godi": {
-        "commitSHA": "b3971ba",
+        "commitSHA": "7eebd78",
         "commitMessage": "Step 3 (godi): Make Promote destination.env optional with lazy ticket routing",
         "metrics": {
           "existingProdModified": 3,
@@ -2983,7 +2983,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "ca20c85",
+        "commitSHA": "0ac4f49",
         "commitMessage": "Step 3 (conventional): Make Promote destination.env optional with lazy ticket routing",
         "metrics": {
           "existingProdModified": 2,
@@ -3089,7 +3089,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "2 direct fakes (gitrepo + directory)",
       "collabTestConv": "7 collabs + git init + /v1/users mux",
       "godi": {
-        "commitSHA": "69affb1",
+        "commitSHA": "8e9821f",
         "commitMessage": "Step 4 (godi): Add POST /webhooks/git-tag with parallel git + directory resolution",
         "metrics": {
           "existingProdModified": 3,
@@ -3775,7 +3775,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "109d12e",
+        "commitSHA": "7a1878c",
         "commitMessage": "Step 4 (conventional): Add POST /webhooks/git-tag with parallel git + directory resolution",
         "metrics": {
           "existingProdModified": 2,
@@ -3881,7 +3881,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "0 collaborators (pure fx unit tests)",
       "collabTestConv": "7 collabs (second orchestrator + harness)",
       "godi": {
-        "commitSHA": "f909764",
+        "commitSHA": "d9ecebd",
         "commitMessage": "Step 5 (godi): Add POST /v1/deployments/batch-check with 3-lifetime scopes and keyed ArtifactEntityScope",
         "metrics": {
           "existingProdModified": 19,
@@ -4689,7 +4689,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "8a83dd8",
+        "commitSHA": "4114d5b",
         "commitMessage": "Step 5 (conventional): Add POST /v1/deployments/batch-check with 3-lifetime orchestration and artifact dedup",
         "metrics": {
           "existingProdModified": 2,
@@ -4795,7 +4795,7 @@ window.COMPARISON_DATA = {
       "collabTestGodi": "1 (ledgertest only)",
       "collabTestConv": "7 collabs + full HTTP promote",
       "godi": {
-        "commitSHA": "6dc892d",
+        "commitSHA": "cc849fa",
         "commitMessage": "Step 6 (godi): Add post-write PromotionAudit via receipt-carrying PromotedScope",
         "metrics": {
           "existingProdModified": 4,
@@ -5600,7 +5600,7 @@ window.COMPARISON_DATA = {
         ]
       },
       "conventional": {
-        "commitSHA": "92f5592",
+        "commitSHA": "7f6a6c8",
         "commitMessage": "Step 6 (conventional): Add post-write PromotionAudit widening evaluateGate into gateEvalResult",
         "metrics": {
           "existingProdModified": 2,
@@ -5702,7 +5702,7 @@ window.COMPARISON_DATA = {
       "label": "POST /webhooks/git-tag (git + directory ∥ artifacts)",
       "method": "POST",
       "path": "/webhooks/git-tag",
-      "requestBody": "{\"ref\":\"refs/tags/prod/v2.4.0\",\"head_commit\":{\"id\":\"63858483d0a75e4fc2a2aa4436521c3de57fa851\"},\"artifacts\":[\"api@v1\",\"worker@v1\",\"web@v1\"],\"repository\":\"acme/payments\"}",
+      "requestBody": "{\"ref\":\"refs/tags/prod/v2.4.0\",\"head_commit\":{\"id\":\"a1db3911efb698eff8ce85a7270df199d82581b5\"},\"artifacts\":[\"api@v1\",\"worker@v1\",\"web@v1\"],\"repository\":\"acme/payments\"}",
       "requestHeaders": {
         "X-Caller-Bot": "true",
         "X-Caller-Subject": "git-webhook",
@@ -5711,7 +5711,7 @@ window.COMPARISON_DATA = {
       },
       "description": "Permissive third-party webhook with no author field: git show -\u003e LookupAuthorByEmail -\u003e LookupAuthor runs in parallel with 3x artifact/Ed25519/vuln fan-out, appends a JSONL receipt, then enters PromotedScope to build PromotionAudit reusing pre-write singleflight caches (0 extra outbound RPCs).",
       "httpStatus": 200,
-      "responseBody": "{\n  \"decision\": {\n    \"allowed\": true,\n    \"target_env\": \"prod\",\n    \"initiator\": \"alice\",\n    \"initiator_trust\": \"maintainer\",\n    \"requested_by\": {\n      \"subject\": \"git-webhook\",\n      \"team\": \"ci\",\n      \"is_bot\": true\n    },\n    \"gate_verdicts\": [\n      {\n        \"policy\": \"author-risk\",\n        \"passed\": true,\n        \"reason\": \"author risk score within prod limit\"\n      },\n      {\n        \"policy\": \"author-trust\",\n        \"passed\": true,\n        \"reason\": \"author trust standing sufficient\"\n      },\n      {\n        \"policy\": \"freeze-window\",\n        \"passed\": true,\n        \"reason\": \"no active prod freeze\"\n      }\n    ],\n    \"assessments\": [\n      {\n        \"artifact_id\": \"api@v1\",\n        \"digest\": \"sha256:api@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      },\n      {\n        \"artifact_id\": \"worker@v1\",\n        \"digest\": \"sha256:worker@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      },\n      {\n        \"artifact_id\": \"web@v1\",\n        \"digest\": \"sha256:web@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      }\n    ]\n  },\n  \"receipt\": {\n    \"promotion_id\": \"promo-0001\",\n    \"env\": \"prod\",\n    \"artifact_ids\": [\n      \"api@v1\",\n      \"worker@v1\",\n      \"web@v1\"\n    ],\n    \"promoted_by\": \"alice\",\n    \"approved_by\": {\n      \"subject\": \"git-webhook\",\n      \"team\": \"ci\",\n      \"is_bot\": true\n    },\n    \"ticket_id\": \"CI-2026-88\",\n    \"recorded_at\": \"2026-11-28T12:00:00Z\",\n    \"ledger_version\": 1\n  },\n  \"audit\": {\n    \"promotion_id\": \"promo-0001\",\n    \"ledger_version\": 1,\n    \"ticket_id\": \"CI-2026-88\",\n    \"target_env\": \"prod\",\n    \"initiator\": \"alice\",\n    \"initiator_risk\": 0,\n    \"emergency_override\": false,\n    \"env_promotion_count\": 1,\n    \"artifacts\": [\n      {\n        \"artifact_id\": \"api@v1\",\n        \"digest\": \"sha256:api@v1\",\n        \"commit_sha\": \"63858483d0a75e4fc2a2aa4436521c3de57fa851\",\n        \"built_by\": \"alice\"\n      },\n      {\n        \"artifact_id\": \"worker@v1\",\n        \"digest\": \"sha256:worker@v1\",\n        \"commit_sha\": \"63858483d0a75e4fc2a2aa4436521c3de57fa851\",\n        \"built_by\": \"alice\"\n      },\n      {\n        \"artifact_id\": \"web@v1\",\n        \"digest\": \"sha256:web@v1\",\n        \"commit_sha\": \"63858483d0a75e4fc2a2aa4436521c3de57fa851\",\n        \"built_by\": \"alice\"\n      }\n    ]\n  }\n}\n",
+      "responseBody": "{\n  \"decision\": {\n    \"allowed\": true,\n    \"target_env\": \"prod\",\n    \"initiator\": \"alice\",\n    \"initiator_trust\": \"maintainer\",\n    \"requested_by\": {\n      \"subject\": \"git-webhook\",\n      \"team\": \"ci\",\n      \"is_bot\": true\n    },\n    \"gate_verdicts\": [\n      {\n        \"policy\": \"author-risk\",\n        \"passed\": true,\n        \"reason\": \"author risk score within prod limit\"\n      },\n      {\n        \"policy\": \"author-trust\",\n        \"passed\": true,\n        \"reason\": \"author trust standing sufficient\"\n      },\n      {\n        \"policy\": \"freeze-window\",\n        \"passed\": true,\n        \"reason\": \"no active prod freeze\"\n      }\n    ],\n    \"assessments\": [\n      {\n        \"artifact_id\": \"api@v1\",\n        \"digest\": \"sha256:api@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      },\n      {\n        \"artifact_id\": \"worker@v1\",\n        \"digest\": \"sha256:worker@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      },\n      {\n        \"artifact_id\": \"web@v1\",\n        \"digest\": \"sha256:web@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      }\n    ]\n  },\n  \"receipt\": {\n    \"promotion_id\": \"promo-0001\",\n    \"env\": \"prod\",\n    \"artifact_ids\": [\n      \"api@v1\",\n      \"worker@v1\",\n      \"web@v1\"\n    ],\n    \"promoted_by\": \"alice\",\n    \"approved_by\": {\n      \"subject\": \"git-webhook\",\n      \"team\": \"ci\",\n      \"is_bot\": true\n    },\n    \"ticket_id\": \"CI-2026-88\",\n    \"recorded_at\": \"2026-11-28T12:00:00Z\",\n    \"ledger_version\": 1\n  },\n  \"audit\": {\n    \"promotion_id\": \"promo-0001\",\n    \"ledger_version\": 1,\n    \"ticket_id\": \"CI-2026-88\",\n    \"target_env\": \"prod\",\n    \"initiator\": \"alice\",\n    \"initiator_risk\": 0,\n    \"emergency_override\": false,\n    \"env_promotion_count\": 1,\n    \"artifacts\": [\n      {\n        \"artifact_id\": \"api@v1\",\n        \"digest\": \"sha256:api@v1\",\n        \"commit_sha\": \"a1db3911efb698eff8ce85a7270df199d82581b5\",\n        \"built_by\": \"alice\"\n      },\n      {\n        \"artifact_id\": \"worker@v1\",\n        \"digest\": \"sha256:worker@v1\",\n        \"commit_sha\": \"a1db3911efb698eff8ce85a7270df199d82581b5\",\n        \"built_by\": \"alice\"\n      },\n      {\n        \"artifact_id\": \"web@v1\",\n        \"digest\": \"sha256:web@v1\",\n        \"commit_sha\": \"a1db3911efb698eff8ce85a7270df199d82581b5\",\n        \"built_by\": \"alice\"\n      }\n    ]\n  }\n}\n",
       "stats": [
         {
           "scope": "gatekeeper.ArtifactEntityScope",
@@ -5947,7 +5947,7 @@ window.COMPARISON_DATA = {
       },
       "description": "Omitted destination.env lazily calls Directory.LookupTicketEnv('REL-9001') once across all 3 artifacts and 8 policies, records to promotions.jsonl, then enters PromotedScope to derive PromotionAudit hitting pre-write authorRiskScore, freezeWindow, and artifactRecord caches.",
       "httpStatus": 200,
-      "responseBody": "{\n  \"decision\": {\n    \"allowed\": true,\n    \"target_env\": \"prod\",\n    \"initiator\": \"alice\",\n    \"initiator_trust\": \"maintainer\",\n    \"requested_by\": {\n      \"subject\": \"releng-bot\",\n      \"team\": \"release\",\n      \"is_bot\": true\n    },\n    \"gate_verdicts\": [\n      {\n        \"policy\": \"author-risk\",\n        \"passed\": true,\n        \"reason\": \"author risk score within prod limit\"\n      },\n      {\n        \"policy\": \"author-trust\",\n        \"passed\": true,\n        \"reason\": \"author trust standing sufficient\"\n      },\n      {\n        \"policy\": \"freeze-window\",\n        \"passed\": true,\n        \"reason\": \"no active prod freeze\"\n      }\n    ],\n    \"assessments\": [\n      {\n        \"artifact_id\": \"api@v1\",\n        \"digest\": \"sha256:api@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      },\n      {\n        \"artifact_id\": \"worker@v1\",\n        \"digest\": \"sha256:worker@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      },\n      {\n        \"artifact_id\": \"web@v1\",\n        \"digest\": \"sha256:web@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      }\n    ]\n  },\n  \"receipt\": {\n    \"promotion_id\": \"promo-0001\",\n    \"env\": \"prod\",\n    \"artifact_ids\": [\n      \"api@v1\",\n      \"worker@v1\",\n      \"web@v1\"\n    ],\n    \"promoted_by\": \"alice\",\n    \"approved_by\": {\n      \"subject\": \"releng-bot\",\n      \"team\": \"release\",\n      \"is_bot\": true\n    },\n    \"ticket_id\": \"REL-9001\",\n    \"recorded_at\": \"2026-11-28T12:00:00Z\",\n    \"ledger_version\": 1\n  },\n  \"audit\": {\n    \"promotion_id\": \"promo-0001\",\n    \"ledger_version\": 1,\n    \"ticket_id\": \"REL-9001\",\n    \"target_env\": \"prod\",\n    \"initiator\": \"alice\",\n    \"initiator_risk\": 0,\n    \"emergency_override\": false,\n    \"env_promotion_count\": 1,\n    \"artifacts\": [\n      {\n        \"artifact_id\": \"api@v1\",\n        \"digest\": \"sha256:api@v1\",\n        \"commit_sha\": \"e94db711f21755073373551093d44329d2bda6bf\",\n        \"built_by\": \"alice\"\n      },\n      {\n        \"artifact_id\": \"worker@v1\",\n        \"digest\": \"sha256:worker@v1\",\n        \"commit_sha\": \"e94db711f21755073373551093d44329d2bda6bf\",\n        \"built_by\": \"alice\"\n      },\n      {\n        \"artifact_id\": \"web@v1\",\n        \"digest\": \"sha256:web@v1\",\n        \"commit_sha\": \"e94db711f21755073373551093d44329d2bda6bf\",\n        \"built_by\": \"alice\"\n      }\n    ]\n  }\n}\n",
+      "responseBody": "{\n  \"decision\": {\n    \"allowed\": true,\n    \"target_env\": \"prod\",\n    \"initiator\": \"alice\",\n    \"initiator_trust\": \"maintainer\",\n    \"requested_by\": {\n      \"subject\": \"releng-bot\",\n      \"team\": \"release\",\n      \"is_bot\": true\n    },\n    \"gate_verdicts\": [\n      {\n        \"policy\": \"author-risk\",\n        \"passed\": true,\n        \"reason\": \"author risk score within prod limit\"\n      },\n      {\n        \"policy\": \"author-trust\",\n        \"passed\": true,\n        \"reason\": \"author trust standing sufficient\"\n      },\n      {\n        \"policy\": \"freeze-window\",\n        \"passed\": true,\n        \"reason\": \"no active prod freeze\"\n      }\n    ],\n    \"assessments\": [\n      {\n        \"artifact_id\": \"api@v1\",\n        \"digest\": \"sha256:api@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      },\n      {\n        \"artifact_id\": \"worker@v1\",\n        \"digest\": \"sha256:worker@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      },\n      {\n        \"artifact_id\": \"web@v1\",\n        \"digest\": \"sha256:web@v1\",\n        \"verdicts\": [\n          {\n            \"policy\": \"freshness\",\n            \"passed\": true,\n            \"reason\": \"artifact is fresh\"\n          },\n          {\n            \"policy\": \"no-dev-artifacts\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"no-wip-commits\",\n            \"passed\": true,\n            \"reason\": \"matched no disallowed pattern\"\n          },\n          {\n            \"policy\": \"signature\",\n            \"passed\": true,\n            \"reason\": \"verified ed25519 signature by key \\\"releng-2026\\\"\"\n          },\n          {\n            \"policy\": \"vulnerabilities\",\n            \"passed\": true,\n            \"reason\": \"within vulnerability threshold\"\n          }\n        ],\n        \"allowed\": true\n      }\n    ]\n  },\n  \"receipt\": {\n    \"promotion_id\": \"promo-0001\",\n    \"env\": \"prod\",\n    \"artifact_ids\": [\n      \"api@v1\",\n      \"worker@v1\",\n      \"web@v1\"\n    ],\n    \"promoted_by\": \"alice\",\n    \"approved_by\": {\n      \"subject\": \"releng-bot\",\n      \"team\": \"release\",\n      \"is_bot\": true\n    },\n    \"ticket_id\": \"REL-9001\",\n    \"recorded_at\": \"2026-11-28T12:00:00Z\",\n    \"ledger_version\": 1\n  },\n  \"audit\": {\n    \"promotion_id\": \"promo-0001\",\n    \"ledger_version\": 1,\n    \"ticket_id\": \"REL-9001\",\n    \"target_env\": \"prod\",\n    \"initiator\": \"alice\",\n    \"initiator_risk\": 0,\n    \"emergency_override\": false,\n    \"env_promotion_count\": 1,\n    \"artifacts\": [\n      {\n        \"artifact_id\": \"api@v1\",\n        \"digest\": \"sha256:api@v1\",\n        \"commit_sha\": \"a1db3911efb698eff8ce85a7270df199d82581b5\",\n        \"built_by\": \"alice\"\n      },\n      {\n        \"artifact_id\": \"worker@v1\",\n        \"digest\": \"sha256:worker@v1\",\n        \"commit_sha\": \"a1db3911efb698eff8ce85a7270df199d82581b5\",\n        \"built_by\": \"alice\"\n      },\n      {\n        \"artifact_id\": \"web@v1\",\n        \"digest\": \"sha256:web@v1\",\n        \"commit_sha\": \"a1db3911efb698eff8ce85a7270df199d82581b5\",\n        \"built_by\": \"alice\"\n      }\n    ]\n  }\n}\n",
       "stats": [
         {
           "scope": "gatekeeper.ArtifactEntityScope",
@@ -6513,7 +6513,7 @@ window.COMPARISON_DATA = {
           "node": "dryRunEnv",
           "computes": 1,
           "cacheHits": 12,
-          "coalesced": 0,
+          "coalesced": 1,
           "errors": 0
         },
         {
@@ -6521,7 +6521,7 @@ window.COMPARISON_DATA = {
           "node": "dryRunPayload",
           "computes": 1,
           "cacheHits": 2,
-          "coalesced": 0,
+          "coalesced": 1,
           "errors": 0
         },
         {
@@ -6771,14 +6771,6 @@ window.COMPARISON_DATA = {
       "responseBody": "{\n  \"error\": \"dry-run evaluate: producing gateDecision: invalid request: invalid environment \\\"production\\\" (want dev, staging, or prod)\"\n}\n",
       "stats": [
         {
-          "scope": "gatekeeper.ArtifactScope",
-          "node": "artifactAssessment",
-          "computes": 1,
-          "cacheHits": 0,
-          "coalesced": 0,
-          "errors": 1
-        },
-        {
           "scope": "gatekeeper.DryRunScope",
           "node": "artifactAssessments",
           "computes": 1,
@@ -6788,7 +6780,7 @@ window.COMPARISON_DATA = {
         },
         {
           "scope": "gatekeeper.DryRunScope",
-          "node": "authorRiskScore",
+          "node": "authorProfile",
           "computes": 1,
           "cacheHits": 0,
           "coalesced": 0,
@@ -6796,11 +6788,19 @@ window.COMPARISON_DATA = {
         },
         {
           "scope": "gatekeeper.DryRunScope",
+          "node": "authorRiskScore",
+          "computes": 1,
+          "cacheHits": 1,
+          "coalesced": 1,
+          "errors": 2
+        },
+        {
+          "scope": "gatekeeper.DryRunScope",
           "node": "authorTrust",
           "computes": 1,
-          "cacheHits": 0,
-          "coalesced": 0,
-          "errors": 1
+          "cacheHits": 1,
+          "coalesced": 1,
+          "errors": 2
         },
         {
           "scope": "gatekeeper.DryRunScope",
@@ -6808,30 +6808,30 @@ window.COMPARISON_DATA = {
           "computes": 1,
           "cacheHits": 0,
           "coalesced": 0,
-          "errors": 0
+          "errors": 1
         },
         {
           "scope": "gatekeeper.DryRunScope",
           "node": "dryRunAuthor",
           "computes": 1,
-          "cacheHits": 1,
-          "coalesced": 1,
-          "errors": 1
+          "cacheHits": 2,
+          "coalesced": 0,
+          "errors": 0
         },
         {
           "scope": "gatekeeper.DryRunScope",
           "node": "dryRunEnv",
           "computes": 1,
-          "cacheHits": 1,
-          "coalesced": 0,
-          "errors": 2
+          "cacheHits": 2,
+          "coalesced": 1,
+          "errors": 3
         },
         {
           "scope": "gatekeeper.DryRunScope",
           "node": "dryRunPayload",
           "computes": 1,
           "cacheHits": 2,
-          "coalesced": 1,
+          "coalesced": 0,
           "errors": 0
         },
         {

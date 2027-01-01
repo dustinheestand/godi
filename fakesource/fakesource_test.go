@@ -1,7 +1,6 @@
 package fakesource_test
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -46,14 +45,14 @@ func TestProducingLateBinding(t *testing.T) {
 	src := fakesource.Producing(t, req, &bar, &barErr)
 
 	bar = 9
-	got, err := src(context.Background(), req)
+	got, err := src(t.Context(), req)
 	if err != nil || got != 9 {
 		t.Fatalf("got (%d, %v), want (9, nil)", got, err)
 	}
 
 	sentinel := errors.New("upstream failed")
 	barErr = sentinel
-	_, err = src(context.Background(), req)
+	_, err = src(t.Context(), req)
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("got err %v, want %v", err, sentinel)
 	}
@@ -67,14 +66,14 @@ func TestAmbientLateBinding(t *testing.T) {
 	amb := fakesource.Ambient(t, &caller, &callerErr)
 
 	caller = "releng-bot"
-	got, err := amb(context.Background())
+	got, err := amb(t.Context())
 	if err != nil || got != "releng-bot" {
 		t.Fatalf("got (%q, %v), want (releng-bot, nil)", got, err)
 	}
 
 	sentinel := errors.New("unauthenticated")
 	callerErr = sentinel
-	_, err = amb(context.Background())
+	_, err = amb(t.Context())
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("got err %v, want %v", err, sentinel)
 	}
@@ -90,7 +89,7 @@ func TestProducingDetectsInPlaceMutation(t *testing.T) {
 	src := fakesource.Producing(spy, req, &out, nil)
 
 	req.Req.Tags[1] = "mutated"
-	_, _ = src(context.Background(), req)
+	_, _ = src(t.Context(), req)
 
 	if len(spy.errors) == 0 {
 		t.Fatal("expected fakesource.Producing to flag in-place scope mutation, got no errors")
@@ -108,7 +107,7 @@ func TestProducingDetectsDifferentScopeToken(t *testing.T) {
 
 	var out string
 	src := fakesource.Producing(spy, req1, &out, nil)
-	_, _ = src(context.Background(), req2)
+	_, _ = src(t.Context(), req2)
 
 	if len(spy.errors) == 0 {
 		t.Fatal("expected fakesource.Producing to flag different unexported scope field")

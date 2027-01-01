@@ -3,7 +3,6 @@
 package ledgertest
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -51,7 +50,7 @@ func Module(t testing.TB) (fx.Option, *Controller) {
 
 func (c *Controller) SeedAlreadyPromoted(env domain.Environment, id domain.ArtifactID) {
 	c.t.Helper()
-	if _, err := c.ledger.RecordPromotion(context.Background(), ledger.RecordInput{
+	if _, err := c.ledger.RecordPromotion(c.t.Context(), ledger.RecordInput{
 		Env:         env,
 		ArtifactIDs: []domain.ArtifactID{id},
 		Now:         time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
