@@ -4,8 +4,8 @@
 // Packages source, scope, and fakesource remain stdlib-only; import fxscope
 // only in wiring code that uses go.uber.org/fx.
 //
-// Typical usage combines declarative boundary/transform helpers (From, Map,
-// MapPure, MapCase) with full fx.In modules (ProvideCase, scope.Scoped),
+// Typical usage combines declarative boundary/transform helpers (From, FromCase,
+// Map, MapPure, MapCase) with full fx.In modules (ProvideCase, scope.Scoped),
 // concrete scope registration (RegisterScope), and polymorphic dispatch tables
 // (Dispatch, DispatchOnly) that verify exhaustiveness at fx startup:
 //
@@ -246,6 +246,34 @@ func From[S scope.Scope, T any](
 			}, allOpts...)
 		}),
 		maybeProvideConcreteScope[S](),
+	)
+}
+
+// FromCase extracts or decodes T directly from concrete scope Concrete via fn
+// (with zero DI dependencies) into a memoized source.Source[Concrete, T] and
+// registers it into polymorphic scope interface Iface's dispatch table.
+//
+// Concrete and T are inferred from fn, so callers only specify [Iface]:
+//
+//	fxscope.FromCase[EnvScope](extractDeploymentEnv, scope.WithName("deploymentEnv"))
+func FromCase[Iface, Concrete scope.Scope, T any](
+	fn func(Concrete) (T, error),
+	opts ...scope.Option,
+) fx.Option {
+	if fn == nil {
+		return fx.Error(errors.New("fxscope.FromCase: nil fn"))
+	}
+	if err := validateCaseTypes[Iface, Concrete]("fxscope.FromCase"); err != nil {
+		return fx.Error(err)
+	}
+	return fx.Options(
+		From(fn, opts...),
+		fx.Provide(
+			fx.Annotate(
+				scope.For[Iface, Concrete, T],
+				fx.ResultTags(caseGroupTag),
+			),
+		),
 	)
 }
 

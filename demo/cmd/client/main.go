@@ -89,6 +89,16 @@ func main() {
 	} else {
 		fmt.Printf("POST /webhooks/git-tag             -> %d body=%s\n", status, strings.TrimSpace(string(body)))
 	}
+
+	// 5. POST /v1/deployments/batch-check (3-lifetime scope hierarchy: 1 request author -> N env deployments -> M artifacts)
+	status, body = postJSON(ctx, client, base+"/v1/deployments/batch-check",
+		`{"author":"alice","deployments":[{"env":"staging","artifacts":["api@v2.4.0","worker@v2.4.0"]},{"env":"prod","artifacts":["api@v2.4.0","web@v2.4.0"]}]}`,
+		releaseHeaders,
+	)
+	var batchResp wire.BatchCheckResponse
+	mustDecode(body, &batchResp)
+	fmt.Printf("POST /v1/deployments/batch-check   -> %d allowed=%v deployments=%d trust=%s\n",
+		status, batchResp.Result.Allowed, len(batchResp.Result.Deployments), batchResp.Result.InitiatorTrust)
 }
 
 func postJSON(ctx context.Context, client *http.Client, url, payload string, headers map[string]string) (int, []byte) {

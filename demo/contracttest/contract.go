@@ -480,6 +480,98 @@ func Run(t *testing.T, newHandler Factory) {
 		}
 	})
 
+	t.Run("BatchCheck_reusesArtifactAssessmentAcrossThreeLifetimesWithSingleAuthorLookup", func(t *testing.T) {
+		h := newHarness(t, newHandler, wire.DefaultMaxBodyBytes)
+		h.pf.SetFreezeWindow(domain.FreezeWindow{
+			Start:  h.now.Add(-1 * time.Hour),
+			End:    h.now.Add(2 * time.Hour),
+			Reason: "active freeze should not affect batch-check",
+		})
+		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+		h.seedSignedBundle("api@v1")
+		h.art.SeedArtifact(domain.ArtifactRecord{
+			ID:        "canary@v1",
+			Digest:    "sha256:canary@v1",
+			CommitSHA: "def456",
+			BuiltBy:   "alice",
+			CreatedAt: h.now.Add(-1 * time.Hour),
+		})
+		h.art.SeedVulnReport("sha256:canary@v1", domain.VulnReport{ArtifactID: "canary@v1"})
+
+		headers := map[string]string{
+			auth.HeaderCallerSubject: "release-dashboard",
+			auth.HeaderCallerTeam:    "platform",
+		}
+		rec := h.post(t, "/v1/deployments/batch-check",
+			`{"author":"alice","deployments":[{"env":"staging","artifacts":["api@v1","canary@v1"]},{"env":"prod","artifacts":["api@v1","canary@v1"]}]}`,
+			headers,
+		)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("batch-check status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		var got wire.BatchCheckResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		want := wire.BatchCheckResponse{
+			Result: domain.BatchCheckResult{
+				Allowed:        false,
+				Initiator:      "alice",
+				InitiatorTrust: domain.TrustMaintainer,
+				RequestedBy:    domain.Caller{Subject: "release-dashboard", Team: "platform"},
+				Deployments: []domain.DeploymentCheck{
+					{
+						TargetEnv: domain.EnvStaging,
+						Allowed:   true,
+						Assessments: []domain.ArtifactAssessment{
+							{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
+							{ArtifactID: "canary@v1", Digest: "sha256:canary@v1", Allowed: true},
+						},
+					},
+					{
+						TargetEnv: domain.EnvProd,
+						Allowed:   false,
+						Assessments: []domain.ArtifactAssessment{
+							{ArtifactID: "api@v1", Digest: "sha256:api@v1", Allowed: true},
+							{ArtifactID: "canary@v1", Digest: "sha256:canary@v1", Allowed: false},
+						},
+						BlockingReasons: []string{
+							"canary@v1 [signature]: prod requires signed artifacts",
+						},
+					},
+				},
+			},
+		}
+		if diff := cmp.Diff(want, got, ignoreVerdicts); diff != "" {
+			t.Fatalf("BatchCheckResponse mismatch (-want +got):\n%s", diff)
+		}
+		if h.dir.AuthorLookupCount("alice") != 1 {
+			t.Fatalf("expected 1 directory author lookup across 2 deployments x 2 artifacts, got %d", h.dir.AuthorLookupCount("alice"))
+		}
+		if h.pf.ReadCount() != 0 {
+			t.Fatalf("expected 0 freeze.json reads during batch-check, got %d", h.pf.ReadCount())
+		}
+		if h.led.CommitCount() != 0 {
+			t.Fatalf("expected 0 ledger commits during batch-check, got %d", h.led.CommitCount())
+		}
+
+		// All-signed batch passes across both staging and prod.
+		okRec := h.post(t, "/v1/deployments/batch-check",
+			`{"author":"alice","deployments":[{"env":"staging","artifacts":["api@v1"]},{"env":"prod","artifacts":["api@v1"]}]}`,
+			headers,
+		)
+		if okRec.Code != http.StatusOK {
+			t.Fatalf("all-allowed batch-check status = %d, body = %s", okRec.Code, okRec.Body.String())
+		}
+		var okGot wire.BatchCheckResponse
+		if err := json.Unmarshal(okRec.Body.Bytes(), &okGot); err != nil {
+			t.Fatalf("unmarshal all-allowed: %v", err)
+		}
+		if !okGot.Result.Allowed {
+			t.Fatalf("expected all-signed batch to be allowed: %+v", okGot.Result)
+		}
+	})
+
 	t.Run("ErrorStatusMapping_handlesInboundAndOutboundFailures", func(t *testing.T) {
 		h := newHarness(t, newHandler, wire.DefaultMaxBodyBytes)
 		sha := h.git.SeedCommit("alice@example.com")
@@ -555,6 +647,41 @@ func Run(t *testing.T, newHandler Factory) {
 				name:       "unknown ticket route -> 404",
 				path:       "/v1/releases/REL-MISSING/promote",
 				body:       `{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}}}`,
+				headers:    authed,
+				wantStatus: http.StatusNotFound,
+			},
+			{
+				name:       "batch-check unknown field -> 400",
+				path:       "/v1/deployments/batch-check",
+				body:       `{"author":"alice","deployments":[{"env":"prod","artifacts":["api@v1"]}],"extra":1}`,
+				headers:    authed,
+				wantStatus: http.StatusBadRequest,
+			},
+			{
+				name:       "batch-check empty deployments -> 400",
+				path:       "/v1/deployments/batch-check",
+				body:       `{"author":"alice","deployments":[]}`,
+				headers:    authed,
+				wantStatus: http.StatusBadRequest,
+			},
+			{
+				name:       "batch-check invalid env -> 400",
+				path:       "/v1/deployments/batch-check",
+				body:       `{"author":"alice","deployments":[{"env":"mars","artifacts":["api@v1"]}]}`,
+				headers:    authed,
+				wantStatus: http.StatusBadRequest,
+			},
+			{
+				name:       "batch-check missing auth -> 401",
+				path:       "/v1/deployments/batch-check",
+				body:       `{"author":"alice","deployments":[{"env":"prod","artifacts":["api@v1"]}]}`,
+				headers:    nil,
+				wantStatus: http.StatusUnauthorized,
+			},
+			{
+				name:       "batch-check unknown artifact -> 404",
+				path:       "/v1/deployments/batch-check",
+				body:       `{"author":"alice","deployments":[{"env":"prod","artifacts":["missing@v1"]}]}`,
 				headers:    authed,
 				wantStatus: http.StatusNotFound,
 			},

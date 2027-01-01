@@ -841,12 +841,12 @@
     preservedEl.innerHTML = `
       <div class="section-header" style="margin-bottom:4px;">
         <h3 class="section-title">
-          Behavior Preservation Proof: <span style="color:var(--godi);">${T.preservedGodiUnitTests.length} / ${T.totalStep0GodiUnitTests}</span> Step-0 <code class="mono">godi</code> unit test files had <strong>0 lines changed</strong> across Steps 1 &rarr; 4
+          Behavior Preservation Proof: <span style="color:var(--godi);">${T.preservedGodiUnitTests.length} / ${T.totalStep0GodiUnitTests}</span> Step-0 <code class="mono">godi</code> unit test files had <strong>0 lines changed</strong> across Steps 1 &rarr; 5
         </h3>
         <span class="meta-chip">Step 2 internal refactor: <strong>0 existing integration tests edited</strong></span>
       </div>
       <p style="margin:0;font-size:0.84rem;color:var(--text-muted);">
-        Passing these 16 untouched unit test files after adding a live freeze policy, extracting <code class="mono">AuthorRiskScore</code>, making <code class="mono">destination.env</code> async, and adding <code class="mono">POST /webhooks/git-tag</code> proves existing module contracts never broke.
+        Passing these ${T.preservedGodiUnitTests.length} untouched unit test files after adding a live freeze policy, extracting <code class="mono">AuthorRiskScore</code>, making <code class="mono">destination.env</code> async, adding <code class="mono">POST /webhooks/git-tag</code>, and introducing 3-lifetime <code class="mono">POST /v1/deployments/batch-check</code> proves existing leaf module contracts never broke.
       </p>
       <div class="preserved-grid">
         ${T.preservedGodiUnitTests.map((name) => `<span class="shield-chip">&#10003; ${esc(name)}</span>`).join("")}
@@ -1083,14 +1083,15 @@
     const isDry = traceId.startsWith("dry-run");
     const isProm = traceId === "promote-routed";
     const isHook = traceId === "webhook-git-tag";
+    const isBatch = traceId === "batch-check";
 
     const nodes = [
       {
         id: "inbound",
         x: 20, y: 185, w: 175, h: 72,
-        title: isDry ? "DryRunScope" : isProm ? "PromoteScope" : "CommitPromoteScope",
-        sub: isDry ? "strict JSON body" : isProm ? "JSON + {ticket_id}" : "permissive JSON + header",
-        matchNodes: isDry ? ["dryRunPayload"] : isProm ? ["promotePayload"] : ["commitPromotePayload"],
+        title: isDry ? "DryRunScope" : isProm ? "PromoteScope" : isBatch ? "BatchCheckScope" : "CommitPromoteScope",
+        sub: isDry ? "strict JSON body" : isProm ? "JSON + {ticket_id}" : isBatch ? "strict batch JSON" : "permissive JSON + header",
+        matchNodes: isDry ? ["dryRunPayload"] : isProm ? ["promotePayload"] : isBatch ? ["batchCheckPayload", "batchCheckDeployments"] : ["commitPromotePayload"],
         io: "Inbound HTTP+JSON",
       },
       {
@@ -1107,16 +1108,16 @@
         x: 235, y: 108, w: 180, h: 64,
         title: "AuthorHandle",
         sub: isHook ? "AuthorScope (async)" : "AuthorScope (sync JSON)",
-        matchNodes: isDry ? ["dryRunAuthor"] : isProm ? ["promoteAuthor"] : ["commitAuthor"],
+        matchNodes: isDry ? ["dryRunAuthor"] : isProm ? ["promoteAuthor"] : isBatch ? ["batchCheckAuthor"] : ["commitAuthor"],
         io: "Polymorphic AuthorScope",
       },
       {
         id: "targetEnv",
         x: 235, y: 190, w: 180, h: 66,
-        title: isProm ? "promoteEnv" : isDry ? "dryRunEnv" : "commitPromoteEnv",
-        sub: isProm ? "lazy HTTP LookupTicketEnv" : isDry ? "target_track parse" : "refs/tags/<env>/<tag>",
-        matchNodes: isDry ? ["dryRunEnv"] : isProm ? ["promoteRequestedEnv", "promoteTicket", "promoteEnv"] : ["commitPromoteEnv"],
-        io: isProm ? "HTTP Directory Ticket" : "Boundary parse",
+        title: isProm ? "promoteEnv" : isDry ? "dryRunEnv" : isBatch ? "deploymentEnv (x2)" : "commitPromoteEnv",
+        sub: isProm ? "lazy HTTP LookupTicketEnv" : isDry ? "target_track parse" : isBatch ? "DeploymentScope EnvScope" : "refs/tags/<env>/<tag>",
+        matchNodes: isDry ? ["dryRunEnv"] : isProm ? ["promoteRequestedEnv", "promoteTicket", "promoteEnv"] : isBatch ? ["deploymentEnv", "deploymentArtifacts"] : ["commitPromoteEnv"],
+        io: isProm ? "HTTP Directory Ticket" : isBatch ? "Per-deployment EnvScope" : "Boundary parse",
       },
       {
         id: "freezeWindow",
@@ -1129,7 +1130,7 @@
       {
         id: "artifactRecord",
         x: 235, y: 356, w: 180, h: 68,
-        title: "artifactRecord (x3)",
+        title: isBatch ? "artifactRecord (x4)" : "artifactRecord (x3)",
         sub: "ArtifactScope HTTP RPC",
         matchNodes: ["artifactRecord"],
         io: "HTTP Artifacts API",
@@ -1154,14 +1155,14 @@
         id: "authorTrust",
         x: 460, y: 204, w: 176, h: 64,
         title: "authorTrust",
-        sub: "TrustLevel (9 consumers)",
+        sub: isBatch ? "1x across 2 deployments" : "TrustLevel (9 consumers)",
         matchNodes: ["authorTrust"],
         io: "Pure memoized node",
       },
       {
         id: "signatureCheck",
         x: 460, y: 294, w: 176, h: 64,
-        title: "signatureCheck (x3)",
+        title: isBatch ? "signatureCheck (x4)" : "signatureCheck (x3)",
         sub: "fs.FS PEM + Ed25519",
         matchNodes: ["signatureCheck"],
         io: "Ed25519 crypto verify",
@@ -1169,7 +1170,7 @@
       {
         id: "vulnReport",
         x: 460, y: 374, w: 176, h: 64,
-        title: "vulnReport (x3)",
+        title: isBatch ? "vulnReport (x4)" : "vulnReport (x3)",
         sub: "HTTP Scanner RPC",
         matchNodes: ["vulnReport"],
         io: "HTTP Vuln Scanner",
@@ -1199,18 +1200,18 @@
       {
         id: "gateDecision",
         x: 920, y: 120, w: 180, h: 80,
-        title: "gateDecision",
-        sub: "source.Group fan-in",
-        matchNodes: ["gateDecision"],
-        io: "GateScope root",
+        title: isBatch ? "batchCheck" : "gateDecision",
+        sub: isBatch ? "3-lifetime fan-in" : "source.Group fan-in",
+        matchNodes: isBatch ? ["batchCheck"] : ["gateDecision"],
+        io: isBatch ? "BatchCheckScope root" : "GateScope root",
       },
       {
         id: "artifactAssessments",
         x: 920, y: 240, w: 180, h: 72,
-        title: "artifactAssessments",
-        sub: "parallel x3 fan-out",
-        matchNodes: ["artifactAssessments", "artifactAssessment"],
-        io: "GateScope -> ArtifactScope",
+        title: isBatch ? "deploymentCheck (x2)" : "artifactAssessments",
+        sub: isBatch ? "Deployment -> Artifact x2" : "parallel x3 fan-out",
+        matchNodes: isBatch ? ["deploymentCheck", "artifactAssessment"] : ["artifactAssessments", "artifactAssessment"],
+        io: isBatch ? "Deployment -> ArtifactScope" : "GateScope -> ArtifactScope",
       },
       {
         id: "ledger",
@@ -1231,10 +1232,14 @@
       ["authorHandle", "authorProfile"],
       ["authorProfile", "authorRiskScore"],
       ["authorRiskScore", "authorTrust"],
-      ["authorRiskScore", "gatePolicies"],
-      ["authorTrust", "gatePolicies"],
-      ["targetEnv", "gatePolicies"],
-      ["freezeWindow", "gatePolicies"],
+      ...(!isBatch ? [
+        ["authorRiskScore", "gatePolicies"],
+        ["authorTrust", "gatePolicies"],
+        ["targetEnv", "gatePolicies"],
+        ["freezeWindow", "gatePolicies"],
+        ["gatePolicies", "gateDecision"],
+        ["gateDecision", "ledger"],
+      ] : []),
       ["authorTrust", "artifactPolicies"],
       ["targetEnv", "artifactPolicies"],
       ["artifactRecord", "signatureCheck"],
@@ -1243,9 +1248,7 @@
       ["signatureCheck", "artifactPolicies"],
       ["vulnReport", "artifactPolicies"],
       ["artifactPolicies", "artifactAssessments"],
-      ["gatePolicies", "gateDecision"],
       ["artifactAssessments", "gateDecision"],
-      ["gateDecision", "ledger"],
     ];
 
     return { nodes, edges };
@@ -1437,7 +1440,7 @@
     el.innerHTML = `
       <div class="card" style="border-top:3px solid var(--conv);">
         <div class="track-head">
-          <h3><i class="dot dot-conv"></i> Conventional Go — Step 4 Steady State</h3>
+          <h3><i class="dot dot-conv"></i> Conventional Go — Step 5 Steady State</h3>
           <span class="commit-pill">demo/conventional/</span>
         </div>
         <div class="kpi-grid" style="margin-top:12px;">
@@ -1465,7 +1468,7 @@
       </div>
       <div class="card" style="border-top:3px solid var(--godi);">
         <div class="track-head">
-          <h3><i class="dot dot-godi"></i> godi Data Graph — Step 4 Steady State</h3>
+          <h3><i class="dot dot-godi"></i> godi Data Graph — Step 5 Steady State</h3>
           <span class="commit-pill">demo/gatekeeper/</span>
         </div>
         <div class="kpi-grid" style="margin-top:12px;">

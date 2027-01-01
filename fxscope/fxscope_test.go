@@ -264,6 +264,27 @@ func TestFromMapMapPureAndMapCase(t *testing.T) {
 	}
 }
 
+func TestFromCase(t *testing.T) {
+	var envSrc source.Source[envScope, envName]
+	app := fxtest.New(t,
+		fx.NopLogger,
+		fxscope.DispatchOnly[envScope, envName](),
+		fxscope.FromCase[envScope](func(s simpleScope) (envName, error) {
+			return s.env, nil
+		}, scope.WithName("simpleEnv")),
+		fx.Populate(&envSrc),
+	)
+	app.RequireStart()
+	defer app.RequireStop()
+
+	s := simpleScope{env: "staging"}
+	ctx := scope.Enter(t.Context(), s)
+	got, err := envSrc(ctx, s)
+	if err != nil || got != "staging" {
+		t.Fatalf("got (%q, %v), want (staging, nil)", got, err)
+	}
+}
+
 func TestValidationReturnsFxError(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -357,6 +378,29 @@ func TestValidationReturnsFxError(t *testing.T) {
 			opt: func() fx.Option {
 				type nonEnv struct{ source.Scope }
 				return fxscope.MapCase[envScope, nonEnv](parseTicketEnv)
+			}(),
+			wantSub: "does not implement",
+		},
+		{
+			name:    "FromCase nil fn",
+			opt:     fxscope.FromCase[envScope, asyncScope, envName](nil),
+			wantSub: "nil fn",
+		},
+		{
+			name:    "FromCase non-interface Iface",
+			opt:     fxscope.FromCase[simpleScope](func(s asyncScope) (envName, error) { return envName(s.ticket), nil }),
+			wantSub: "must be an interface scope type",
+		},
+		{
+			name:    "FromCase interface Concrete",
+			opt:     fxscope.FromCase[envScope](func(s syncEnvScope) (envName, error) { return s.Env(), nil }),
+			wantSub: "must be a concrete scope type",
+		},
+		{
+			name: "FromCase Concrete does not implement Iface",
+			opt: func() fx.Option {
+				type nonEnv struct{ source.Scope }
+				return fxscope.FromCase[envScope](func(nonEnv) (envName, error) { return "", nil })
 			}(),
 			wantSub: "does not implement",
 		},

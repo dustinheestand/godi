@@ -24,7 +24,7 @@ type highRiskPolicyPluginModule struct {
 	fx.In
 
 	Risk source.Source[AuthorScope, domain.AuthorRiskScore]
-	Env  source.Source[GateScope, domain.Environment]
+	Env  source.Source[EnvScope, domain.Environment]
 }
 
 func (m highRiskPolicyPluginModule) produce(ctx context.Context, s GateScope) (domain.PolicyVerdict, error) {

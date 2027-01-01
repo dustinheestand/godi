@@ -183,30 +183,7 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 
 	assessments := make([]domain.ArtifactAssessment, len(fetched))
 	for i, fa := range fetched {
-		artIn := ArtifactEvalInput{
-			Artifact: fa.record,
-			SigCheck: fa.sigCheck,
-			Vulns:    fa.vulns,
-			Env:      env,
-			Trust:    trust,
-			Now:      now,
-		}
-		verdicts := make([]domain.PolicyVerdict, len(s.artifactPolicies))
-		for j, p := range s.artifactPolicies {
-			verdicts[j] = p(artIn)
-		}
-		slices.SortFunc(verdicts, func(a, b domain.PolicyVerdict) int {
-			return cmp.Compare(a.Policy, b.Policy)
-		})
-		allowed := !slices.ContainsFunc(verdicts, func(v domain.PolicyVerdict) bool {
-			return !v.Passed
-		})
-		assessments[i] = domain.ArtifactAssessment{
-			ArtifactID: fa.record.ID,
-			Digest:     fa.record.Digest,
-			Verdicts:   verdicts,
-			Allowed:    allowed,
-		}
+		assessments[i] = s.assessFetchedArtifact(fa, env, trust, now)
 	}
 
 	decision := domain.GateDecision{
@@ -237,6 +214,124 @@ func (s *Service) evaluateGate(ctx context.Context, in evaluateInput) (domain.Ga
 		}
 	}
 	return decision, nil
+}
+
+type batchDeploymentInput struct {
+	env       domain.Environment
+	artifacts []domain.ArtifactID
+}
+
+// evaluateBatchCheck is a second imperative orchestrator coordinating 3
+// lifetimes by hand: 1 request-level LookupAuthor outside the loops, N
+// deployment environments, and M concurrent per-artifact fetches.
+func (s *Service) evaluateBatchCheck(
+	ctx context.Context,
+	author domain.AuthorHandle,
+	deployments []batchDeploymentInput,
+) (domain.BatchCheckResult, error) {
+	caller, err := extractCaller(ctx)
+	if err != nil {
+		return domain.BatchCheckResult{}, err
+	}
+	now := s.now()
+
+	var (
+		trust   domain.TrustLevel
+		fetched = make([][]fetchedArtifact, len(deployments))
+	)
+	for i, dep := range deployments {
+		fetched[i] = make([]fetchedArtifact, len(dep.artifacts))
+	}
+
+	g := newErrGroup(ctx)
+	g.Go(func(ctx context.Context) error {
+		profile, err := s.directory.LookupAuthor(ctx, author)
+		if err != nil {
+			return fmt.Errorf("looking up author %q: %w", author, err)
+		}
+		trust = deriveTrustLevel(computeAuthorRiskScore(profile))
+		return nil
+	})
+
+	for i, dep := range deployments {
+		for j, id := range dep.artifacts {
+			g.Go(func(ctx context.Context) error {
+				fa, err := s.fetchArtifactData(ctx, id)
+				if err != nil {
+					return err
+				}
+				fetched[i][j] = fa
+				return nil
+			})
+		}
+	}
+
+	if err := g.Wait(); err != nil {
+		return domain.BatchCheckResult{}, err
+	}
+
+	result := domain.BatchCheckResult{
+		Allowed:        true,
+		Initiator:      author,
+		InitiatorTrust: trust,
+		RequestedBy:    caller,
+		Deployments:    make([]domain.DeploymentCheck, len(deployments)),
+	}
+	for i, dep := range deployments {
+		check := domain.DeploymentCheck{
+			TargetEnv:   dep.env,
+			Allowed:     true,
+			Assessments: make([]domain.ArtifactAssessment, len(fetched[i])),
+		}
+		for j, fa := range fetched[i] {
+			a := s.assessFetchedArtifact(fa, dep.env, trust, now)
+			check.Assessments[j] = a
+			if !a.Allowed {
+				check.Allowed = false
+				result.Allowed = false
+				for _, v := range a.Verdicts {
+					if !v.Passed {
+						check.BlockingReasons = append(check.BlockingReasons,
+							fmt.Sprintf("%s [%s]: %s", a.ArtifactID, v.Policy, v.Reason))
+					}
+				}
+			}
+		}
+		result.Deployments[i] = check
+	}
+	return result, nil
+}
+
+func (s *Service) assessFetchedArtifact(
+	fa fetchedArtifact,
+	env domain.Environment,
+	trust domain.TrustLevel,
+	now time.Time,
+) domain.ArtifactAssessment {
+	artIn := ArtifactEvalInput{
+		Artifact: fa.record,
+		SigCheck: fa.sigCheck,
+		Vulns:    fa.vulns,
+		Env:      env,
+		Trust:    trust,
+		Now:      now,
+	}
+	verdicts := make([]domain.PolicyVerdict, len(s.artifactPolicies))
+	for j, p := range s.artifactPolicies {
+		verdicts[j] = p(artIn)
+	}
+	slices.SortFunc(verdicts, func(a, b domain.PolicyVerdict) int {
+		return cmp.Compare(a.Policy, b.Policy)
+	})
+	allowed := !slices.ContainsFunc(verdicts, func(v domain.PolicyVerdict) bool {
+		return !v.Passed
+	})
+	return domain.ArtifactAssessment{
+		ArtifactID: fa.record.ID,
+		Digest:     fa.record.Digest,
+		Verdicts:   verdicts,
+		Allowed:    allowed,
+	}
 }
 
 func (s *Service) fetchArtifactData(ctx context.Context, id domain.ArtifactID) (fetchedArtifact, error) {

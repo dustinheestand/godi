@@ -41,11 +41,11 @@ func TestArtifactAssessmentsSource_fansOutAcrossArtifactsInOrder(t *testing.T) {
 	ctrl.artifacts = []domain.ArtifactID{"api@v1", "web@v1"}
 	ctrl.assessments = []fakesource.Entry[ArtifactScope, domain.ArtifactAssessment]{
 		{
-			Scope: ArtifactScope{Parent: scopeToken, ArtifactID: "api@v1"},
+			Scope: ArtifactScope{Author: scopeToken, Env: scopeToken, ArtifactID: "api@v1"},
 			Value: domain.ArtifactAssessment{ArtifactID: "api@v1", Digest: "sha256:1", Allowed: true},
 		},
 		{
-			Scope: ArtifactScope{Parent: scopeToken, ArtifactID: "web@v1"},
+			Scope: ArtifactScope{Author: scopeToken, Env: scopeToken, ArtifactID: "web@v1"},
 			Value: domain.ArtifactAssessment{ArtifactID: "web@v1", Digest: "sha256:2", Allowed: false},
 		},
 	}
@@ -96,7 +96,7 @@ func TestArtifactAssessmentsSource_propagatesUpstreamErrors(t *testing.T) {
 		sut, ctrl := setUpArtifactAssessments(t, scopeToken)
 		ctrl.artifacts = []domain.ArtifactID{"api@v1"}
 		ctrl.assessments = []fakesource.Entry[ArtifactScope, domain.ArtifactAssessment]{
-			{Scope: ArtifactScope{Parent: scopeToken, ArtifactID: "api@v1"}, Err: boom},
+			{Scope: ArtifactScope{Author: scopeToken, Env: scopeToken, ArtifactID: "api@v1"}, Err: boom},
 		}
 
 		ctx := scope.Enter(t.Context(), scopeToken)

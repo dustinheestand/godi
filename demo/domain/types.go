@@ -186,6 +186,25 @@ type GateDecision struct {
 	BlockingReasons []string             `json:"blocking_reasons,omitempty"`
 }
 
+// DeploymentCheck aggregates per-artifact assessments for one target
+// environment inside a batch deployment check.
+type DeploymentCheck struct {
+	TargetEnv       Environment          `json:"target_env"`
+	Allowed         bool                 `json:"allowed"`
+	Assessments     []ArtifactAssessment `json:"assessments"`
+	BlockingReasons []string             `json:"blocking_reasons,omitempty"`
+}
+
+// BatchCheckResult aggregates deployment checks across multiple target
+// environments initiated by a single author.
+type BatchCheckResult struct {
+	Allowed        bool              `json:"allowed"`
+	Initiator      AuthorHandle      `json:"initiator"`
+	InitiatorTrust TrustLevel        `json:"initiator_trust"`
+	RequestedBy    Caller            `json:"requested_by"`
+	Deployments    []DeploymentCheck `json:"deployments"`
+}
+
 // PromotionReceipt is returned by the write handler when a promotion is committed.
 // Post-write state flows explicitly through the receipt rather than re-querying
 // memoized read sources.

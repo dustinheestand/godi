@@ -32,15 +32,15 @@ func setUpVulnPolicy(t *testing.T, scopeToken ArtifactScope) (
 		provideVulnPolicy(),
 		fx.Supply(
 			fakesource.Producing(t, scopeToken, &ctrl.vulns, &ctrl.vulnsErr),
-			fakesource.Producing[GateScope](t, scopeToken.Parent, &ctrl.env, &ctrl.envErr),
-			fakesource.Producing[AuthorScope](t, scopeToken.Parent, &ctrl.trust, &ctrl.trustErr),
+			fakesource.Producing[EnvScope](t, scopeToken.Env, &ctrl.env, &ctrl.envErr),
+			fakesource.Producing[AuthorScope](t, scopeToken.Author, &ctrl.trust, &ctrl.trustErr),
 		),
 	)
 	return sut, ctrl
 }
 
 func TestVulnPolicy_evaluatesVerdict(t *testing.T) {
-	scopeToken := ArtifactScope{Parent: opaqueGateScope{}}
+	scopeToken := ArtifactScope{Author: opaqueAuthorScope{}, Env: opaqueEnvScope{}}
 	cases := []struct {
 		name     string
 		critical int
@@ -119,7 +119,7 @@ func TestVulnPolicy_evaluatesVerdict(t *testing.T) {
 }
 
 func TestVulnPolicy_propagatesUpstreamErrors(t *testing.T) {
-	scopeToken := ArtifactScope{Parent: opaqueGateScope{}}
+	scopeToken := ArtifactScope{Author: opaqueAuthorScope{}, Env: opaqueEnvScope{}}
 	boom := errors.New("boom")
 	cases := []struct {
 		name     string

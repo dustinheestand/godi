@@ -21,7 +21,7 @@ type signaturePluginModule struct {
 	fx.In
 
 	SigCheck source.Source[ArtifactScope, domain.SignatureCheck]
-	Env      source.Source[GateScope, domain.Environment]
+	Env      source.Source[EnvScope, domain.Environment]
 	Trust    source.Source[AuthorScope, domain.TrustLevel]
 }
 
@@ -33,8 +33,8 @@ func (m signaturePluginModule) produce(ctx context.Context, s ArtifactScope) (do
 	)
 	g := source.NewGroup(ctx)
 	m.SigCheck.Fetch(g, s, &sig)
-	m.Env.Fetch(g, s.Parent, &env)
-	m.Trust.Fetch(g, s.Parent, &trust)
+	m.Env.Fetch(g, s.Env, &env)
+	m.Trust.Fetch(g, s.Author, &trust)
 	if err := g.Wait(); err != nil {
 		return domain.PolicyVerdict{}, fmt.Errorf("evaluating signature policy: %w", err)
 	}

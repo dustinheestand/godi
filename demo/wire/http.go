@@ -119,6 +119,11 @@ type PromoteResponse struct {
 	Receipt  *domain.PromotionReceipt `json:"receipt,omitempty"`
 }
 
+// BatchCheckResponse is the JSON response body for POST /v1/deployments/batch-check.
+type BatchCheckResponse struct {
+	Result domain.BatchCheckResult `json:"result"`
+}
+
 // WriteJSON encodes v as JSON and writes it with the given HTTP status code.
 func WriteJSON(w http.ResponseWriter, status int, v any) {
 	data, err := json.Marshal(v)

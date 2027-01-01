@@ -550,3 +550,40 @@ func TestIntegration_WebhookGitTagUsesRealGitRepoAndDirectory(t *testing.T) {
 			env.emailLookups["alice@example.com"], env.authorLookups["alice"])
 	}
 }
+
+func TestIntegration_BatchCheckSharesSingleAuthorLookup(t *testing.T) {
+	env := newIntegrationEnv(t)
+	env.writeFreezeWindow(domain.FreezeWindow{
+		Start:  env.now.Add(-time.Hour),
+		End:    env.now.Add(2 * time.Hour),
+		Reason: "holiday freeze",
+	})
+	env.seedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	env.seedArtifact(domain.ArtifactRecord{
+		ID: "api@v1", Digest: "sha256:api", CommitSHA: "abc", KeyID: "releng-2026",
+		Signature: env.sign("releng-2026", "sha256:api"), CreatedAt: env.now.Add(-time.Hour),
+	})
+	env.seedVuln("sha256:api", domain.VulnReport{ArtifactID: "api@v1", High: 1})
+	env.seedArtifact(domain.ArtifactRecord{
+		ID: "canary@v1", Digest: "sha256:canary", CommitSHA: "def", CreatedAt: env.now.Add(-time.Hour),
+	})
+	env.seedVuln("sha256:canary", domain.VulnReport{ArtifactID: "canary@v1"})
+
+	rec := env.post("/v1/deployments/batch-check",
+		`{"author":"alice","deployments":[{"env":"staging","artifacts":["api@v1","canary@v1"]},{"env":"prod","artifacts":["api@v1","canary@v1"]}]}`,
+		map[string]string{auth.HeaderCallerSubject: "release-dashboard", auth.HeaderCallerTeam: "platform"},
+	)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("batch-check status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got wire.BatchCheckResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.Result.Allowed || len(got.Result.Deployments) != 2 || !got.Result.Deployments[0].Allowed || got.Result.Deployments[1].Allowed {
+		t.Fatalf("unexpected batch-check result: %+v", got.Result)
+	}
+	if env.authorLookups["alice"] != 1 {
+		t.Fatalf("expected 1 author lookup across 2 deployments x 2 artifacts, got %d", env.authorLookups["alice"])
+	}
+}

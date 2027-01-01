@@ -33,7 +33,7 @@ func setUpAuthorTrustPolicy(t *testing.T, scopeToken GateScope) (
 		fx.Supply(
 			fakesource.Producing[AuthorScope](t, scopeToken, &ctrl.author, &ctrl.authorErr),
 			fakesource.Producing[AuthorScope](t, scopeToken, &ctrl.trust, &ctrl.trustErr),
-			fakesource.Producing(t, scopeToken, &ctrl.env, &ctrl.envErr),
+			fakesource.Producing[EnvScope](t, scopeToken, &ctrl.env, &ctrl.envErr),
 		),
 	)
 	return sut, ctrl

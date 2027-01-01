@@ -25,6 +25,8 @@ type httpRouterController struct {
 	promoteErr  error
 	commitResp  wire.PromoteResponse
 	commitErr   error
+	batchResp   wire.BatchCheckResponse
+	batchErr    error
 	lastReq     wire.InboundRequest
 }
 
@@ -44,14 +46,18 @@ func setUpHTTPHandler(t *testing.T, cfg HTTPConfig) (http.Handler, *httpRouterCo
 			ctrl.lastReq = req
 			return ctrl.commitResp, ctrl.commitErr
 		}
+		batchCheck batchCheckFunc = func(_ context.Context, req wire.InboundRequest) (wire.BatchCheckResponse, error) {
+			ctrl.lastReq = req
+			return ctrl.batchResp, ctrl.batchErr
+		}
 	)
 	return buildWithFx[http.Handler](t,
 		provideHTTPHandler(),
-		fx.Supply(dryRun, promote, commitPromote, cfg),
+		fx.Supply(dryRun, promote, commitPromote, batchCheck, cfg),
 	), ctrl
 }
 
-func TestHTTPHandler_routesAllThreeEndpoints(t *testing.T) {
+func TestHTTPHandler_routesAllFourEndpoints(t *testing.T) {
 	h, ctrl := setUpHTTPHandler(t, HTTPConfig{MaxBodyBytes: wire.DefaultMaxBodyBytes})
 
 	ctrl.dryRunResp = wire.DryRunResponse{
@@ -123,6 +129,25 @@ func TestHTTPHandler_routesAllThreeEndpoints(t *testing.T) {
 	if diff := cmp.Diff(wantCIReq, ctrl.lastReq); diff != "" {
 		t.Fatalf("commit-promote InboundRequest mismatch (-want +got):\n%s", diff)
 	}
+
+	ctrl.batchResp = wire.BatchCheckResponse{
+		Result: domain.BatchCheckResult{Allowed: true, Initiator: "alice", InitiatorTrust: domain.TrustMaintainer},
+	}
+	batchRec := httptest.NewRecorder()
+	h.ServeHTTP(batchRec, httptest.NewRequest(http.MethodPost, "/v1/deployments/batch-check", strings.NewReader(`{"raw":4}`)))
+	if batchRec.Code != http.StatusOK {
+		t.Fatalf("batch-check status = %d, body = %s", batchRec.Code, batchRec.Body.String())
+	}
+	var batchGot wire.BatchCheckResponse
+	if err := json.Unmarshal(batchRec.Body.Bytes(), &batchGot); err != nil {
+		t.Fatalf("unmarshal batch-check: %v", err)
+	}
+	if diff := cmp.Diff(ctrl.batchResp, batchGot); diff != "" {
+		t.Fatalf("BatchCheckResponse mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(wire.InboundRequest{Body: []byte(`{"raw":4}`), Headers: http.Header{}}, ctrl.lastReq); diff != "" {
+		t.Fatalf("batch-check InboundRequest mismatch (-want +got):\n%s", diff)
+	}
 }
 
 func TestHTTPHandler_mapsErrorCategoriesToStatusCodes(t *testing.T) {
@@ -145,6 +170,7 @@ func TestHTTPHandler_mapsErrorCategoriesToStatusCodes(t *testing.T) {
 			ctrl.dryRunErr = tc.err
 			ctrl.promoteErr = tc.err
 			ctrl.commitErr = tc.err
+			ctrl.batchErr = tc.err
 
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(`{}`)))
@@ -163,7 +189,7 @@ func TestHTTPHandler_mapsErrorCategoriesToStatusCodes(t *testing.T) {
 }
 
 func TestHTTPHandler_rejectsOversizedBodiesWith413(t *testing.T) {
-	paths := []string{"/v1/dry-run", "/v1/releases/REL-1/promote", "/webhooks/git-tag"}
+	paths := []string{"/v1/dry-run", "/v1/releases/REL-1/promote", "/webhooks/git-tag", "/v1/deployments/batch-check"}
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {
 			h, _ := setUpHTTPHandler(t, HTTPConfig{MaxBodyBytes: 4})

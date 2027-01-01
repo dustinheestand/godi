@@ -22,7 +22,7 @@ type authorTrustPolicyPluginModule struct {
 
 	Author source.Source[AuthorScope, domain.AuthorHandle]
 	Trust  source.Source[AuthorScope, domain.TrustLevel]
-	Env    source.Source[GateScope, domain.Environment]
+	Env    source.Source[EnvScope, domain.Environment]
 }
 
 func (m authorTrustPolicyPluginModule) produce(ctx context.Context, s GateScope) (domain.PolicyVerdict, error) {

@@ -334,12 +334,34 @@ var stepDefinitions = []stepMeta{
 			"Cannot unit-test the git show -> LookupAuthorByEmail closure independently without running handleCommitPromote + evaluateGate.",
 		},
 	},
+	{
+		Index:       5,
+		ID:          "step-5",
+		ShortTitle:  "Step 5: 3-Lifetime Batch Check",
+		Title:       "Step 5 — Add POST /v1/deployments/batch-check across 3 scope lifetimes",
+		Requirement: "Evaluate multiple target environments (each with its own artifact list) for one initiating author in a single HTTP request: reuse all 5 per-artifact policies (without freeze.json or ledger writes), and call Directory.LookupAuthor exactly once across all deployments and artifacts.",
+		HonestTakeaway: "A genuinely balanced architectural trade-off. Because Environment originally lived on GateScope and ArtifactScope held one Parent, godi must extract EnvScope and split ArtifactScope into {Author, Env} — a mechanical scope-key ripple across existing Env consumers (validated by fx startup). Conventional Go has a smaller diff, but must write a second imperative errGroup orchestrator (evaluateBatchCheck) that manually keeps LookupAuthor outside the deployment/artifact loops; godi reuses ArtifactAssessment with zero duplicated I/O orchestration, structural 3-lifetime singleflight caching, and 0-collaborator unit tests for every new module.",
+		WinnerBadge: "Tradeoff: smaller diff vs. structural lifetimes",
+		WinnerSide:  "godi",
+		CollabTestGodi: "0 collaborators (pure fx unit tests)",
+		CollabTestConv: "7 collabs (second orchestrator in Service)",
+		HighlightsGodi: []string{
+			"Explicit 3-lifetime scopes (BatchCheckScope -> DeploymentScope -> ArtifactScope{Author, Env}) make it structurally impossible to accidentally move LookupAuthor inside the deployment or artifact loop.",
+			"Reuses the entire ArtifactAssessment subgraph (artifactRecord, signatureCheck, vulnReport, authorProfile -> authorTrust, all 5 artifact policies) with 0 lines changed in setUpIntegration or existing handlers.",
+			"Honest cost: extracting EnvScope from GateScope requires mechanical 1-line fx.In / fakesource scope-key updates on existing Env consumers (caught immediately by fx startup).",
+		},
+		HighlightsConv: []string{
+			"Smaller, localized diff (service.go + handlers.go): no scope-interface split or fx.In key updates across policies.",
+			"Must maintain a second imperative errGroup orchestrator (evaluateBatchCheck) alongside evaluateGate, manually fetching LookupAuthor once outside the nested deployment/artifact loops.",
+			"Verifying 3-lifetime deduplication and policy wiring still requires standing up the 7-collaborator integration harness.",
+		},
+	},
 }
 
 func main() {
 	repoDir := flag.String("repo", "..", "git repository root containing the evolution branches")
-	godiRef := flag.String("godi-ref", "evolution/godi", "git ref for the 5-step godi evolution branch")
-	convRef := flag.String("conv-ref", "evolution/conventional", "git ref for the 5-step conventional evolution branch")
+	godiRef := flag.String("godi-ref", "evolution/godi", "git ref for the 6-step godi evolution branch")
+	convRef := flag.String("conv-ref", "evolution/conventional", "git ref for the 6-step conventional evolution branch")
 	outPath := flag.String("out", "../docs/data.js", "output JS data bundle path")
 	flag.Parse()
 
@@ -480,6 +502,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 	riskTestPath := filepath.Join(repoDir, "demo/gatekeeper/risk_policy_test.go")
 	promoteEnvTestPath := filepath.Join(repoDir, "demo/gatekeeper/promote_env_test.go")
 	commitAuthorTestPath := filepath.Join(repoDir, "demo/gatekeeper/commit_author_test.go")
+	deploymentCheckTestPath := filepath.Join(repoDir, "demo/gatekeeper/deployment_check_test.go")
 
 	convFreezeCode, err := extractGoFunc(convIntegPath, "func TestIntegration_FreezeWindowLiveDiskReload(")
 	if err != nil {
@@ -513,6 +536,15 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 		return testabilityData{}, err
 	}
 	godiCommitAuthorCode, err := extractGoSlice(commitAuthorTestPath, "type commitAuthorController struct", "func TestCommitAuthorSource_propagatesDirectoryBackendError(")
+	if err != nil {
+		return testabilityData{}, err
+	}
+
+	convBatchCode, err := extractGoFunc(convIntegPath, "func TestIntegration_BatchCheckSharesSingleAuthorLookup(")
+	if err != nil {
+		return testabilityData{}, err
+	}
+	godiBatchCode, err := extractGoSlice(deploymentCheckTestPath, "type deploymentCheckController struct", "func TestDeploymentCheckSource_propagatesUpstreamErrors(")
 	if err != nil {
 		return testabilityData{}, err
 	}
@@ -743,6 +775,38 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 					Code:     godiCommitAuthorCode,
 				},
 			},
+			{
+				StepIndex: 5,
+				Title:     "Step 5: Verifying 3-lifetime batch deployment checks",
+				Summary:   "In conventional Go, verifying evaluateBatchCheck's 3-lifetime concurrency (1 LookupAuthor across 2 deployments x 2 artifacts) and artifact-policy reuse goes through the full 7-collaborator integration harness. In godi, deployment_check_test.go and batch_check_test.go verify real fx wiring, scope.Map isolation, and exact parent-lifetime forwarding ({Author: parentAuthor, Env: deploymentScope}) with 0 collaborators.",
+				Conventional: featureTestSide{
+					File:          "demo/conventional/integration_test.go",
+					FuncName:      "TestIntegration_BatchCheckSharesSingleAuthorLookup",
+					Collaborators: 7,
+					CollaboratorList: []string{
+						"artifacts", "directory", "gitrepo", "keystore", "policyfile", "ledger", "clock",
+					},
+					UnrelatedFixtures: []string{
+						"newIntegrationEnv(t) (HTTP muxes + git init + temp dirs)",
+						"env.writeFreezeWindow(...) + env.sign(...) Ed25519 signature",
+						"2 ArtifactRecords + 2 VulnReports + AuthorProfile",
+						"Raw HTTP POST /v1/deployments/batch-check + JSON unmarshal",
+					},
+					Verifies: "3-lifetime author dedup + staging-allowed / prod-blocked behavior through the entire HTTP & collaborator stack.",
+					Code:     convBatchCode,
+				},
+				Godi: featureTestSide{
+					File:             "demo/gatekeeper/deployment_check_test.go",
+					FuncName:         "setUpDeploymentCheck + TestDeploymentCheckSource_*",
+					Collaborators:    0,
+					CollaboratorList: []string{},
+					UnrelatedFixtures: []string{
+						"None — only Env, Artifacts, and ProducingEntries[ArtifactScope] via fakesource",
+					},
+					Verifies: "Real fx wiring, DeploymentScope -> ArtifactScope{Author: parentAuthor, Env: scopeToken} lifetime separation, cache isolation, and error propagation.",
+					Code:     godiBatchCode,
+				},
+			},
 		},
 	}, nil
 }
@@ -809,7 +873,7 @@ func gitOutput(repoDir string, args ...string) (string, error) {
 }
 
 func extractBranchSteps(repoDir, ref, pkgPrefix string) ([]trackCommit, error) {
-	revOut, err := gitOutput(repoDir, "rev-list", "--reverse", "-n", "5", ref)
+	revOut, err := gitOutput(repoDir, "rev-list", "--reverse", "-n", strconv.Itoa(len(stepDefinitions)), ref)
 	if err != nil {
 		return nil, err
 	}
@@ -1108,6 +1172,21 @@ var liveScenarios = []scenarioSpec{
 		Description:  "Active freeze.json + high-risk author 'bob' (score=75): gate_policies block once at GateScope (not repeated 3x per artifact), while authorRiskScore shares 1 Directory lookup with authorTrust.",
 		ActiveFreeze: true,
 		AuthorHandle: "bob",
+		WantStatus:   http.StatusOK,
+	},
+	{
+		ID:     "batch-check",
+		Label:  "POST /v1/deployments/batch-check (3 lifetimes: 1 author, 2 envs)",
+		Method: http.MethodPost,
+		Path:   "/v1/deployments/batch-check",
+		Body:   `{"author":"alice","deployments":[{"env":"staging","artifacts":["api@v1","worker@v1"]},{"env":"prod","artifacts":["api@v1","web@v1"]}]}`,
+		Headers: map[string]string{
+			auth.HeaderCallerSubject: "release-dashboard",
+			auth.HeaderCallerTeam:    "platform",
+		},
+		Description:  "3-lifetime scope hierarchy (BatchCheckScope -> DeploymentScope -> ArtifactScope{Author, Env}): authorProfile/authorTrust compute ONCE across 2 deployments and 4 artifact checks, reusing ArtifactAssessment with 0 freeze.json reads and 0 ledger writes.",
+		ActiveFreeze: true,
+		AuthorHandle: "alice",
 		WantStatus:   http.StatusOK,
 	},
 	{

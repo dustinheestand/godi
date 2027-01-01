@@ -19,7 +19,7 @@ type vulnPolicyPluginModule struct {
 	fx.In
 
 	Vulns source.Source[ArtifactScope, domain.VulnReport]
-	Env   source.Source[GateScope, domain.Environment]
+	Env   source.Source[EnvScope, domain.Environment]
 	Trust source.Source[AuthorScope, domain.TrustLevel]
 }
 
@@ -31,8 +31,8 @@ func (m vulnPolicyPluginModule) produce(ctx context.Context, s ArtifactScope) (d
 	)
 	g := source.NewGroup(ctx)
 	m.Vulns.Fetch(g, s, &rep)
-	m.Env.Fetch(g, s.Parent, &env)
-	m.Trust.Fetch(g, s.Parent, &trust)
+	m.Env.Fetch(g, s.Env, &env)
+	m.Trust.Fetch(g, s.Author, &trust)
 	if err := g.Wait(); err != nil {
 		return domain.PolicyVerdict{}, fmt.Errorf("evaluating vulnerabilities policy: %w", err)
 	}

@@ -16,7 +16,7 @@ import (
 type dryRunWireSources struct {
 	fx.In
 	Author    source.Source[AuthorScope, domain.AuthorHandle]
-	Env       source.Source[GateScope, domain.Environment]
+	Env       source.Source[EnvScope, domain.Environment]
 	Artifacts source.Source[GateScope, []domain.ArtifactID]
 }
 

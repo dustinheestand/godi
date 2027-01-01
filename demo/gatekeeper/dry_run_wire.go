@@ -15,7 +15,7 @@ func dryRunWireModule() fx.Option {
 	return fx.Options(
 		fxscope.From(decodeDryRunPayload, scope.WithName("dryRunPayload")),
 		fxscope.MapCase[AuthorScope, DryRunScope](parseDryRunAuthor, scope.WithName("dryRunAuthor")),
-		fxscope.MapCase[GateScope, DryRunScope](parseDryRunEnv, scope.WithName("dryRunEnv")),
+		fxscope.MapCase[EnvScope, DryRunScope](parseDryRunEnv, scope.WithName("dryRunEnv")),
 		fxscope.MapCase[GateScope, DryRunScope](parseDryRunArtifacts, scope.WithName("dryRunArtifacts")),
 	)
 }

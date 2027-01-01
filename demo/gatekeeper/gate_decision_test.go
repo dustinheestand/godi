@@ -41,7 +41,7 @@ func setUpGateDecision(t *testing.T, scopeToken GateScope) (
 		fx.Supply(
 			fakesource.Producing[AuthorScope](t, scopeToken, &ctrl.author, &ctrl.authorErr),
 			fakesource.Producing[AuthorScope](t, scopeToken, &ctrl.trust, &ctrl.trustErr),
-			fakesource.Producing(t, scopeToken, &ctrl.env, &ctrl.envErr),
+			fakesource.Producing[EnvScope](t, scopeToken, &ctrl.env, &ctrl.envErr),
 			fakesource.Ambient(t, &ctrl.caller, &ctrl.callerErr),
 			fakesource.Producing(t, scopeToken, &ctrl.assessments, &ctrl.assessmentsErr),
 		),

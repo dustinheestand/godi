@@ -39,7 +39,7 @@ Before long you are defining nominal `*Getter` interfaces everywhere and mocking
 |---|---|
 | [`source`](https://pkg.go.dev/github.com/dustinheestand/godi/source) | Core types (`Scope`, `ScopeMarker`, `Source[S, T]`, `Sources[S, T]`, `Ambient[T]`, `Const`, `ConstErr`) and concurrent fetch helpers (`Group`, `NewGroup`, `Source.Fetch`, `Sources.Fetch`, `Sources.FanOut`, `Ambient.Fetch`, `FetchFunc`). |
 | [`scope`](https://pkg.go.dev/github.com/dustinheestand/godi/scope) | Concrete-type singleflight memoization (`Enter`, `EnteredCache`, `Scoped`, `Memoize`, `Map`), extensible polymorphic dispatch (`For`, `Dispatch`), configurable `ErrorCachePolicy`, and optional DAG tracing (`Tracer`, `Recorder`). |
-| [`fxscope`](https://pkg.go.dev/github.com/dustinheestand/godi/fxscope) | Optional Uber `fx` wiring DSL for scoped sources (`From`, `Map`, `MapPure`, `MapCase`), concrete scope registration (`RegisterScope`), and exhaustiveness-checked polymorphic dispatch tables (`Dispatch`, `DispatchOnly`, `ProvideCase`, `ErrMissingDispatchCase`). |
+| [`fxscope`](https://pkg.go.dev/github.com/dustinheestand/godi/fxscope) | Optional Uber `fx` wiring DSL for scoped sources (`From`, `FromCase`, `Map`, `MapPure`, `MapCase`), concrete scope registration (`RegisterScope`), and exhaustiveness-checked polymorphic dispatch tables (`Dispatch`, `DispatchOnly`, `ProvideCase`, `ErrMissingDispatchCase`). |
 | [`fakesource`](https://pkg.go.dev/github.com/dustinheestand/godi/fakesource) | Late-bound unit-test helpers (`Producing`, `Entry`, `ProducingEntries`, `Ambient`) with opaque scope-token mutation detection and entered-subscope verification. |
 
 ---
@@ -166,16 +166,19 @@ Omitting a nominal marker method on purely compositional scopes leverages Go's s
 
 ### Nested scopes, `source.Group`, and `scope.Map`
 
-A child scope is a plain struct holding its parent scope as a field—no lifting adapter needed:
+Marker-interface composition only applies to capabilities sharing the **same cache lifetime** (because `scope.Enter` keys memoization by `reflect.TypeOf(s)`). When a child scope spans multiple parent lifetimes—for example, `POST /v1/deployments/batch-check` where `AuthorScope` lives at the request lifetime (`BatchCheckScope`) while `EnvScope` lives at a per-deployment sub-scope (`DeploymentScope`)—hold each parent lifetime as an explicit field on the child struct rather than flattening parent markers onto the child:
 
 ```go
 type ArtifactScope struct {
-	Parent     GateScope
+	Author     AuthorScope
+	Env        EnvScope
 	ArtifactID ArtifactID
 }
 
 func (ArtifactScope) ThisIsAScope(source.ScopeMarker) {}
 ```
+
+For release-gate RPCs (`GateScope` embeds both `AuthorScope` and `EnvScope`), both fields point to the same request scope (`ArtifactScope{Author: s, Env: s, ArtifactID: id}`). For 3-lifetime batch checks, `Author` points to `BatchCheckScope` while `Env` points to `DeploymentScope`—guaranteeing `AuthorProfile` and `AuthorTrust` compute once across all deployments and artifacts.
 
 Child modules declare per-artifact and parent-scope dependencies directly and fetch them concurrently into plain local values with `source.Group` (`Source.Fetch`, `Sources.Fetch`, `Ambient.Fetch`):
 
@@ -199,7 +202,7 @@ To fan out a child-scope `Source` across a slice (automatically calling `scope.E
 
 ```go
 assessments, err := scope.Map(ctx, artifacts, func(id ArtifactID) ArtifactScope {
-	return ArtifactScope{Parent: s, ArtifactID: id}
+	return ArtifactScope{Author: s, Env: s, ArtifactID: id}
 }, m.Assess)
 ```
 
@@ -274,11 +277,11 @@ func TestAuthorTrust(t *testing.T) {
 
 ## Sample App (`demo/`) & Interactive Comparison (`docs/`)
 
-In steady state, a scoped data graph can look like YAGNI compared to conventional Go. To evaluate the trade-offs honestly—including where conventional Go wins—the repository ships **both** implementations side by side against the same black-box HTTP contract test suite and a verified 5-step parallel evolution history (`Step 0 → Step 4`):
+In steady state, a scoped data graph can look like YAGNI compared to conventional Go. To evaluate the trade-offs honestly—including where conventional Go wins—the repository ships **both** implementations side by side against the same black-box HTTP contract test suite and a verified 6-step parallel evolution history (`Step 0 → Step 5`):
 
-- **[Interactive Comparison App (Live)](https://dustinheestand.github.io/godi/)** ([`docs/index.html`](docs/index.html)) — Zero-install web app (works online or locally via `file://`): step through `Step 0 → Step 4` with real side-by-side `git diff`s and blast-radius maps, compare real side-by-side unit tests and integration test outside-world fake reuse (`16/20` Step-0 `godi` unit tests untouched across all 4 steps), and inspect live `scope.Recorder` singleflight traces from the unmodified `ServiceModule()`.
-- **`demo/gatekeeper/` vs. `demo/conventional/`** — Both implementations share `demo/domain`, `demo/wire`, `demo/collab/*`, and pass the exact same black-box HTTP contract suite ([`demo/contracttest/`](demo/contracttest/contract.go)) at **100.0% statement coverage** (checking HTTP outputs, singleflight lookup counts, parallel branch latency, live `freeze.json` reloads, real Ed25519 verification, and error status mapping).
-- **`evolution/godi` & `evolution/conventional`** — Parallel 5-commit branches implementing the exact same incremental requirements (`Step 0` baseline → `Step 1` live freeze policy → `Step 2` `AuthorRiskScore` diamond → `Step 3` lazy ticket routing → `Step 4` git-tag webhook), verified compiling and passing `-race` at 100.0% coverage at every commit. Regenerate `docs/data.js` anytime with `cd demo && go run ./tools/gencompare`.
+- **[Interactive Comparison App (Live)](https://dustinheestand.github.io/godi/)** ([`docs/index.html`](docs/index.html)) — Zero-install web app (works online or locally via `file://`): step through `Step 0 → Step 5` with real side-by-side `git diff`s and blast-radius maps, compare real side-by-side unit tests and integration test outside-world fake reuse, and inspect live `scope.Recorder` singleflight traces from the unmodified `ServiceModule()`.
+- **`demo/gatekeeper/` vs. `demo/conventional/`** — Both implementations share `demo/domain`, `demo/wire`, `demo/collab/*`, and pass the exact same black-box HTTP contract suite ([`demo/contracttest/`](demo/contracttest/contract.go)) at **100.0% statement coverage** (checking HTTP outputs, singleflight lookup counts, 3-lifetime batch author deduplication, parallel branch latency, live `freeze.json` reloads, real Ed25519 verification, and error status mapping).
+- **`evolution/godi` & `evolution/conventional`** — Parallel 6-commit branches implementing the exact same incremental requirements (`Step 0` baseline → `Step 1` live freeze policy → `Step 2` `AuthorRiskScore` diamond → `Step 3` lazy ticket routing → `Step 4` git-tag webhook → `Step 5` 3-lifetime batch deployment check), verified compiling and passing `-race` at 100.0% coverage at every commit. Regenerate `docs/data.js` anytime with `cd demo && go run ./tools/gencompare`.
 - **[`demo/README.md`](demo/README.md)** — inbound HTTP+JSON endpoints (`POST /v1/dry-run`, `POST /v1/releases/{ticket_id}/promote`, `POST /webhooks/git-tag`), outbound I/O collaborators, and how to run the server & client.
 - **[`demo/EVOLUTION.md`](demo/EVOLUTION.md)** — commit-by-commit walkthrough of adding plugins, splitting nodes, converting sync fields to lazy async lookups, adopting real HTTP+JSON inbound I/O, and replacing in-memory fakes with real domain outbound collaborators.
 - **[`demo/TESTING.md`](demo/TESTING.md)** — `fx`-wired unit testing philosophy, opaque `scopeToken` doubles, and mock-free real collaborator testing.

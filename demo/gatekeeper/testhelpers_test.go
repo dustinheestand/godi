@@ -30,11 +30,18 @@ type opaqueAuthorScope struct{}
 func (opaqueAuthorScope) ThisIsAScope(source.ScopeMarker) {}
 func (opaqueAuthorScope) IsAuthorScope(AuthorScopeMarker) {}
 
+type opaqueEnvScope struct{}
+
+func (opaqueEnvScope) ThisIsAScope(source.ScopeMarker) {}
+func (opaqueEnvScope) IsEnvScope(EnvScopeMarker)       {}
+
 type opaqueGateScope struct {
 	opaqueAuthorScope
+	opaqueEnvScope
 }
 
-func (opaqueGateScope) IsGateScope(GateScopeMarker) {}
+func (opaqueGateScope) ThisIsAScope(source.ScopeMarker) {}
+func (opaqueGateScope) IsGateScope(GateScopeMarker)     {}
 
 // buildWithFx exercises the real fx dependency-injection machinery to construct
 // a module's provided Source or handler under test.

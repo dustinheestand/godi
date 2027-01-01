@@ -46,13 +46,22 @@ type webhookPayload struct {
 	Artifacts []string `json:"artifacts"`
 }
 
-// HTTPHandler returns the net/http router serving all three Release Gatekeeper
+type batchCheckPayload struct {
+	Author      string `json:"author"`
+	Deployments []struct {
+		Env       string   `json:"env"`
+		Artifacts []string `json:"artifacts"`
+	} `json:"deployments"`
+}
+
+// HTTPHandler returns the net/http router serving all four Release Gatekeeper
 // endpoints wrapped with auth.HTTPMiddleware.
 func (s *Service) HTTPHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/dry-run", s.handleDryRun)
 	mux.HandleFunc("POST /v1/releases/{ticket_id}/promote", s.handlePromote)
 	mux.HandleFunc("POST /webhooks/git-tag", s.handleCommitPromote)
+	mux.HandleFunc("POST /v1/deployments/batch-check", s.handleBatchCheck)
 	return auth.HTTPMiddleware(mux)
 }
 
@@ -246,6 +255,49 @@ func (s *Service) handleCommitPromote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wire.WriteJSON(w, http.StatusOK, wire.PromoteResponse{Decision: decision, Receipt: &receipt})
+}
+
+func (s *Service) handleBatchCheck(w http.ResponseWriter, r *http.Request) {
+	raw, err := wire.ReadInboundRequest(r, s.maxBodyBytes)
+	if err != nil {
+		writeHTTPError(w, err)
+		return
+	}
+	payload, err := wire.DecodeJSONStrict[batchCheckPayload](raw.Body)
+	if err != nil {
+		writeHTTPError(w, err)
+		return
+	}
+	author, err := requireField("author", payload.Author)
+	if err != nil {
+		writeHTTPError(w, err)
+		return
+	}
+	if len(payload.Deployments) == 0 {
+		writeHTTPError(w, fmt.Errorf("%w: deployments must contain at least one target", domain.ErrInvalidRequest))
+		return
+	}
+	targets := make([]batchDeploymentInput, len(payload.Deployments))
+	for i, dep := range payload.Deployments {
+		env, err := domain.ParseEnvironment(dep.Env)
+		if err != nil {
+			writeHTTPError(w, fmt.Errorf("deployments[%d].env: %w", i, err))
+			return
+		}
+		artifacts, err := parseArtifacts(fmt.Sprintf("deployments[%d].artifacts", i), dep.Artifacts)
+		if err != nil {
+			writeHTTPError(w, err)
+			return
+		}
+		targets[i] = batchDeploymentInput{env: env, artifacts: artifacts}
+	}
+
+	result, err := s.evaluateBatchCheck(r.Context(), domain.AuthorHandle(author), targets)
+	if err != nil {
+		writeHTTPError(w, err)
+		return
+	}
+	wire.WriteJSON(w, http.StatusOK, wire.BatchCheckResponse{Result: result})
 }
 
 func parseWebhookTagEnv(rawRef string) (domain.Environment, error) {
