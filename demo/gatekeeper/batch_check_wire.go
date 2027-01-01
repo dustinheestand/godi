@@ -14,7 +14,7 @@ import (
 func batchCheckWireModule() fx.Option {
 	return fx.Options(
 		fxscope.From(decodeBatchCheckPayload, scope.WithName("batchCheckPayload")),
-		fxscope.MapCase[AuthorScope, BatchCheckScope](parseBatchCheckAuthor, scope.WithName("batchCheckAuthor")),
+		fxscope.Case[AuthorScope](fxscope.Map[BatchCheckScope](parseBatchCheckAuthor, scope.WithName("batchCheckAuthor"))),
 		fxscope.Map[BatchCheckScope](parseBatchDeployments, scope.WithName("batchCheckDeployments")),
 	)
 }

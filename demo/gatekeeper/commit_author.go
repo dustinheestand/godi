@@ -15,7 +15,7 @@ import (
 )
 
 func provideCommitAuthor() fx.Option {
-	return fxscope.ProvideCase[AuthorScope](commitAuthorModule.produce, scope.WithName("commitAuthor"))
+	return fxscope.Case[AuthorScope](fxscope.Provide(commitAuthorModule.produce, scope.WithName("commitAuthor")))
 }
 
 // commitAuthorModule resolves a git-tag webhook's commit SHA into a domain

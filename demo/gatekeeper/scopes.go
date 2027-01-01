@@ -26,7 +26,7 @@ import (
 type AuthorScopeMarker struct{}
 
 // AuthorScope is a polymorphic marker interface for any concrete RPC scope that
-// can produce a validated domain.AuthorHandle via fxscope.ProvideCase[AuthorScope].
+// can produce a validated domain.AuthorHandle via fxscope.Case[AuthorScope].
 //
 // Because AuthorScope exposes no data getter methods, the Go compiler prevents
 // downstream modules from bypassing injected source.Source[AuthorScope, ...]
@@ -41,8 +41,7 @@ type AuthorScope interface {
 type EnvScopeMarker struct{}
 
 // EnvScope is a polymorphic marker interface for any concrete scope that can
-// produce a validated domain.Environment via fxscope.ProvideCase[EnvScope],
-// fxscope.MapCase[EnvScope, Concrete], or fxscope.FromCase[EnvScope].
+// produce a validated domain.Environment via fxscope.Case[EnvScope].
 type EnvScope interface {
 	source.Scope
 	IsEnvScope(EnvScopeMarker)
@@ -54,7 +53,7 @@ type GateScopeMarker struct{}
 
 // GateScope composes AuthorScope and EnvScope as a polymorphic marker interface
 // for any concrete RPC scope that also produces validated []domain.ArtifactID
-// values via fxscope.ProvideCase[GateScope].
+// values via fxscope.Case[GateScope].
 type GateScope interface {
 	AuthorScope
 	EnvScope

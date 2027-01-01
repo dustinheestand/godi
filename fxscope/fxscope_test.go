@@ -113,7 +113,7 @@ func (asyncEnvModule) produce(_ context.Context, s asyncScope) (envName, error) 
 	return envName("env:" + s.ticket), nil
 }
 
-func TestDispatchAndProvideCase(t *testing.T) {
+func TestDispatchAndCaseWithProvide(t *testing.T) {
 	var (
 		authorSrc source.Source[authorScope, authorHandle]
 		envSrc    source.Source[envScope, envName]
@@ -124,8 +124,8 @@ func TestDispatchAndProvideCase(t *testing.T) {
 		// Two independent dispatch tables sharing the same internal group tag.
 		fxscope.Dispatch[authorScope, authorHandle](),
 		fxscope.Dispatch[envScope, envName](),
-		fxscope.ProvideCase[authorScope](asyncAuthorModule.produce, scope.WithName("asyncAuthor")),
-		fxscope.ProvideCase[envScope](asyncEnvModule.produce, scope.WithName("asyncEnv")),
+		fxscope.Case[authorScope](fxscope.Provide(asyncAuthorModule.produce, scope.WithName("asyncAuthor"))),
+		fxscope.Case[envScope](fxscope.Provide(asyncEnvModule.produce, scope.WithName("asyncEnv"))),
 		fx.Populate(&authorSrc, &envSrc),
 	)
 	app.RequireStart()
@@ -152,13 +152,13 @@ func TestDispatchAndProvideCase(t *testing.T) {
 	}
 }
 
-func TestProvideCaseSupportsFxReplace(t *testing.T) {
+func TestCaseSupportsFxReplace(t *testing.T) {
 	var authorSrc source.Source[authorScope, authorHandle]
 	app := fxtest.New(t,
 		fx.NopLogger,
 		fx.Supply("author:"),
 		fxscope.Dispatch[authorScope, authorHandle](),
-		fxscope.ProvideCase[authorScope](asyncAuthorModule.produce),
+		fxscope.Case[authorScope](fxscope.Provide(asyncAuthorModule.produce)),
 		fx.Replace(source.Const[asyncScope](authorHandle("overridden"))),
 		fx.Populate(&authorSrc),
 	)
@@ -189,7 +189,7 @@ func shoutEnv(e envName) string {
 	return strings.ToUpper(string(e))
 }
 
-func TestFromMapMapPureAndMapCase(t *testing.T) {
+func TestFromMapMapPureAndCase(t *testing.T) {
 	var (
 		envSrc   source.Source[envScope, envName]
 		shoutSrc source.Source[envScope, string]
@@ -198,7 +198,7 @@ func TestFromMapMapPureAndMapCase(t *testing.T) {
 		fx.NopLogger,
 		fxscope.Dispatch[envScope, envName](),
 		fxscope.From(decodeRawTicket),
-		fxscope.MapCase[envScope, asyncScope](parseTicketEnv, scope.WithName("parsedEnv")),
+		fxscope.Case[envScope](fxscope.Map[asyncScope](parseTicketEnv, scope.WithName("parsedEnv"))),
 		fxscope.MapPure[envScope](shoutEnv),
 		fx.Populate(&envSrc, &shoutSrc),
 	)
@@ -231,45 +231,59 @@ func TestFromMapMapPureAndMapCase(t *testing.T) {
 		t.Fatalf("default-named From node stats = %+v, want computes=1", st)
 	}
 	if st := nodes["parsedEnv"]; st.Computes != 1 || st.CacheHits != 1 {
-		t.Fatalf("explicitly-named MapCase node stats = %+v, want computes=1 hits=1", st)
+		t.Fatalf("explicitly-named Case(Map) node stats = %+v, want computes=1 hits=1", st)
 	}
 	if st := nodes["fxscope_test.shoutEnv"]; st.Computes != 1 || st.CacheHits != 1 {
 		t.Fatalf("default-named MapPure node stats = %+v, want computes=1 hits=1", st)
 	}
 
-	// Upstream error from From propagates through MapCase and MapPure cleanly.
+	// Upstream error from From propagates through Map and MapPure cleanly.
 	empty := asyncScope{}
 	emptyCtx := scope.Enter(t.Context(), empty)
 	if _, err := shoutSrc(emptyCtx, empty); err == nil || !strings.Contains(err.Error(), "missing ticket") {
 		t.Fatalf("upstream From error = %v, want missing ticket", err)
 	}
 
-	// Error from MapCase propagates through MapPure cleanly.
+	// Error from Map propagates through MapPure cleanly.
 	bad := asyncScope{ticket: "bad"}
 	badCtx := scope.Enter(t.Context(), bad)
 	if _, err := shoutSrc(badCtx, bad); err == nil || !strings.Contains(err.Error(), "invalid env") {
-		t.Fatalf("MapCase error = %v, want invalid env", err)
+		t.Fatalf("Map error = %v, want invalid env", err)
 	}
 }
 
-func TestFromCase(t *testing.T) {
-	var envSrc source.Source[envScope, envName]
+func TestCaseWithFromAndMapPure(t *testing.T) {
+	var (
+		envSrc    source.Source[envScope, envName]
+		authorSrc source.Source[authorScope, authorHandle]
+	)
 	app := fxtest.New(t,
 		fx.NopLogger,
 		fxscope.Dispatch[envScope, envName](),
-		fxscope.FromCase[envScope](func(s simpleScope) (envName, error) {
+		fxscope.Dispatch[authorScope, authorHandle](),
+		fxscope.Case[envScope](fxscope.From(func(s simpleScope) (envName, error) {
 			return s.env, nil
-		}, scope.WithName("simpleEnv")),
-		fx.Populate(&envSrc),
+		}, scope.WithName("simpleEnv"))),
+		fxscope.From(func(s simpleScope) (string, error) {
+			return string(s.author), nil
+		}),
+		fxscope.Case[authorScope](fxscope.MapPure[simpleScope](func(raw string) authorHandle {
+			return authorHandle("pure:" + raw)
+		}, scope.WithName("simpleAuthor"))),
+		fx.Populate(&envSrc, &authorSrc),
 	)
 	app.RequireStart()
 	defer app.RequireStop()
 
-	s := simpleScope{env: "staging"}
+	s := simpleScope{author: "alice", env: "staging"}
 	ctx := scope.Enter(t.Context(), s)
-	got, err := envSrc(ctx, s)
-	if err != nil || got != "staging" {
-		t.Fatalf("got (%q, %v), want (staging, nil)", got, err)
+	gotEnv, err := envSrc(ctx, s)
+	if err != nil || gotEnv != "staging" {
+		t.Fatalf("env = (%q, %v), want (staging, nil)", gotEnv, err)
+	}
+	gotAuthor, err := authorSrc(ctx, s)
+	if err != nil || gotAuthor != "pure:alice" {
+		t.Fatalf("author = (%q, %v), want (pure:alice, nil)", gotAuthor, err)
 	}
 }
 
@@ -282,16 +296,16 @@ func TestForwardCase(t *testing.T) {
 		app := fxtest.New(t,
 			fx.NopLogger,
 			fxscope.Dispatch[commitScope, string](),
-			fxscope.FromCase[commitScope](func(s gitPushScope) (string, error) {
+			fxscope.Case[commitScope](fxscope.From(func(s gitPushScope) (string, error) {
 				return s.sha, nil
-			}, scope.WithName("pushSHA")),
-			fxscope.FromCase[commitScope](func(s gitTagScope) (string, error) {
+			}, scope.WithName("pushSHA"))),
+			fxscope.Case[commitScope](fxscope.From(func(s gitTagScope) (string, error) {
 				return s.sha, nil
-			}, scope.WithName("tagSHA")),
-			fx.Provide(scope.Scoped(commitAuthorModule.produce, scope.WithName("commitAuthor"))),
+			}, scope.WithName("tagSHA"))),
+			fxscope.Provide(commitAuthorModule.produce, scope.WithName("commitAuthor")),
 			fxscope.Dispatch[authorScope, authorHandle](),
-			fxscope.ForwardCase[authorScope, gitPushScope, commitScope, authorHandle](),
-			fxscope.ForwardCase[authorScope, gitTagScope, commitScope, authorHandle](),
+			fxscope.ForwardCase[authorScope, authorHandle](func(s gitPushScope) commitScope { return s }),
+			fxscope.ForwardCase[authorScope, authorHandle](func(s gitTagScope) commitScope { return s }),
 			fx.Populate(&authorSrc, &commitAuthorSrc),
 		)
 		app.RequireStart()
@@ -330,17 +344,38 @@ func TestForwardCase(t *testing.T) {
 		}
 	})
 
+	t.Run("forwards to an existing concrete-scope source", func(t *testing.T) {
+		var authorSrc source.Source[authorScope, authorHandle]
+		app := fxtest.New(t,
+			fx.NopLogger,
+			fxscope.From(func(s gitPushScope) (authorHandle, error) {
+				return authorHandle("push:" + s.sha), nil
+			}, scope.WithName("pushAuthor")),
+			fxscope.Dispatch[authorScope, authorHandle](),
+			fxscope.ForwardCase[authorScope, authorHandle](func(s gitPushScope) gitPushScope { return s }),
+			fx.Populate(&authorSrc),
+		)
+		app.RequireStart()
+		defer app.RequireStop()
+
+		push := gitPushScope{sha: "ccc"}
+		got, err := authorSrc(scope.Enter(t.Context(), push), push)
+		if err != nil || got != "push:ccc" {
+			t.Fatalf("got (%q, %v), want (push:ccc, nil)", got, err)
+		}
+	})
+
 	t.Run("supports fx.Replace on shared interface source", func(t *testing.T) {
 		var authorSrc source.Source[authorScope, authorHandle]
 		app := fxtest.New(t,
 			fx.NopLogger,
 			fxscope.Dispatch[commitScope, string](),
-			fxscope.FromCase[commitScope](func(s gitPushScope) (string, error) {
+			fxscope.Case[commitScope](fxscope.From(func(s gitPushScope) (string, error) {
 				return s.sha, nil
-			}),
-			fx.Provide(scope.Scoped(commitAuthorModule.produce)),
+			})),
+			fxscope.Provide(commitAuthorModule.produce),
 			fxscope.Dispatch[authorScope, authorHandle](),
-			fxscope.ForwardCase[authorScope, gitPushScope, commitScope, authorHandle](),
+			fxscope.ForwardCase[authorScope, authorHandle](func(s gitPushScope) commitScope { return s }),
 			fx.Replace(source.Const[commitScope](authorHandle("replaced"))),
 			fx.Populate(&authorSrc),
 		)
@@ -359,7 +394,7 @@ func TestForwardCase(t *testing.T) {
 			fx.NopLogger,
 			fx.Supply(source.Const[commitScope](authorHandle("alice"))),
 			fxscope.Dispatch[authorScope, authorHandle](),
-			fxscope.ForwardCase[authorScope, gitPushScope, commitScope, authorHandle](),
+			fxscope.ForwardCase[authorScope, authorHandle](func(s gitPushScope) commitScope { return s }),
 			fxscope.Dispatch[envScope, envName](),
 			fx.Populate(&envSrc),
 		)
@@ -383,7 +418,7 @@ func TestForwardCase(t *testing.T) {
 			fx.NopLogger,
 			fx.Supply(nilSrc),
 			fxscope.Dispatch[authorScope, authorHandle](),
-			fxscope.ForwardCase[authorScope, gitPushScope, commitScope, authorHandle](),
+			fxscope.ForwardCase[authorScope, authorHandle](func(s gitPushScope) commitScope { return s }),
 			fx.Populate(&authorSrc),
 		)
 		if err := app.Err(); err == nil || !strings.Contains(err.Error(), "fxscope.ForwardCase: nil source") {
@@ -397,10 +432,10 @@ func TestForwardCase(t *testing.T) {
 			fx.NopLogger,
 			fx.Supply(source.Const[commitScope](authorHandle("alice"))),
 			fxscope.Dispatch[authorScope, authorHandle](),
-			fxscope.ForwardCase[authorScope, gitPushScope, commitScope, authorHandle](),
-			fxscope.FromCase[authorScope](func(gitPushScope) (authorHandle, error) {
+			fxscope.ForwardCase[authorScope, authorHandle](func(s gitPushScope) commitScope { return s }),
+			fxscope.Case[authorScope](fxscope.From(func(gitPushScope) (authorHandle, error) {
 				return "dup", nil
-			}),
+			})),
 			fx.Populate(&authorSrc),
 		)
 		if err := app.Err(); err == nil || !strings.Contains(err.Error(), "duplicate Case") {
@@ -421,31 +456,9 @@ func TestValidationReturnsFxError(t *testing.T) {
 			wantSub: "must be an interface scope type",
 		},
 		{
-			name:    "ProvideCase nil fn",
-			opt:     fxscope.ProvideCase[authorScope, asyncAuthorModule, asyncScope, authorHandle](nil),
+			name:    "Provide nil fn",
+			opt:     fxscope.Provide[asyncAuthorModule, asyncScope, authorHandle](nil),
 			wantSub: "nil fn",
-		},
-		{
-			name:    "ProvideCase non-interface Iface",
-			opt:     fxscope.ProvideCase[simpleScope](asyncAuthorModule.produce),
-			wantSub: "must be an interface scope type",
-		},
-		{
-			name: "ProvideCase interface Concrete",
-			opt: fxscope.ProvideCase[authorScope](func(_ struct{}, _ context.Context, _ authorScope) (authorHandle, error) {
-				return "", nil
-			}),
-			wantSub: "must be a concrete scope type",
-		},
-		{
-			name: "ProvideCase Concrete does not implement Iface",
-			opt: func() fx.Option {
-				type nonAuthor struct{ source.Scope }
-				return fxscope.ProvideCase[authorScope](func(_ struct{}, _ context.Context, _ nonAuthor) (authorHandle, error) {
-					return "", nil
-				})
-			}(),
-			wantSub: "does not implement",
 		},
 		{
 			name:    "From nil fn",
@@ -463,48 +476,32 @@ func TestValidationReturnsFxError(t *testing.T) {
 			wantSub: "nil fn",
 		},
 		{
-			name:    "MapCase nil fn",
-			opt:     fxscope.MapCase[envScope, asyncScope, string, envName](nil),
-			wantSub: "nil fn",
+			name:    "Case zero Binding",
+			opt:     fxscope.Case[authorScope](fxscope.Binding[asyncScope, authorHandle]{}),
+			wantSub: "zero Binding",
 		},
 		{
-			name:    "MapCase non-interface Iface",
-			opt:     fxscope.MapCase[simpleScope, asyncScope](parseTicketEnv),
+			name:    "Case propagates inner Binding fx.Error",
+			opt:     fxscope.Case[authorScope](fxscope.From[asyncScope, authorHandle](nil)),
+			wantSub: "fxscope.From: nil fn",
+		},
+		{
+			name:    "Case non-interface Iface",
+			opt:     fxscope.Case[simpleScope](fxscope.Provide(asyncAuthorModule.produce)),
 			wantSub: "must be an interface scope type",
 		},
 		{
-			name:    "MapCase interface Concrete",
-			opt:     fxscope.MapCase[envScope, envScope](parseTicketEnv),
+			name:    "Case interface Concrete",
+			opt:     fxscope.Case[envScope](fxscope.MapPure[envScope](shoutEnv)),
 			wantSub: "must be a concrete scope type",
 		},
 		{
-			name: "MapCase Concrete does not implement Iface",
+			name: "Case Concrete does not implement Iface",
 			opt: func() fx.Option {
-				type nonEnv struct{ source.Scope }
-				return fxscope.MapCase[envScope, nonEnv](parseTicketEnv)
-			}(),
-			wantSub: "does not implement",
-		},
-		{
-			name:    "FromCase nil fn",
-			opt:     fxscope.FromCase[envScope, asyncScope, envName](nil),
-			wantSub: "nil fn",
-		},
-		{
-			name:    "FromCase non-interface Iface",
-			opt:     fxscope.FromCase[simpleScope](func(s asyncScope) (envName, error) { return envName(s.ticket), nil }),
-			wantSub: "must be an interface scope type",
-		},
-		{
-			name:    "FromCase interface Concrete",
-			opt:     fxscope.FromCase[envScope](func(envScope) (envName, error) { return "", nil }),
-			wantSub: "must be a concrete scope type",
-		},
-		{
-			name: "FromCase Concrete does not implement Iface",
-			opt: func() fx.Option {
-				type nonEnv struct{ source.Scope }
-				return fxscope.FromCase[envScope](func(nonEnv) (envName, error) { return "", nil })
+				type nonAuthor struct{ source.Scope }
+				return fxscope.Case[authorScope](fxscope.From(func(nonAuthor) (authorHandle, error) {
+					return "", nil
+				}))
 			}(),
 			wantSub: "does not implement",
 		},
@@ -514,34 +511,29 @@ func TestValidationReturnsFxError(t *testing.T) {
 			wantSub: "must be a concrete scope type",
 		},
 		{
+			name:    "ForwardCase nil asSource",
+			opt:     fxscope.ForwardCase[authorScope, authorHandle, gitPushScope, commitScope](nil),
+			wantSub: "nil asSource",
+		},
+		{
 			name:    "ForwardCase non-interface TargetIface",
-			opt:     fxscope.ForwardCase[gitPushScope, gitPushScope, commitScope, authorHandle](),
+			opt:     fxscope.ForwardCase[gitPushScope, authorHandle](func(s gitPushScope) commitScope { return s }),
 			wantSub: "must be an interface scope type",
 		},
 		{
 			name:    "ForwardCase interface Concrete",
-			opt:     fxscope.ForwardCase[authorScope, authorScope, commitScope, authorHandle](),
+			opt:     fxscope.ForwardCase[authorScope, authorHandle](func(s authorScope) commitScope { return nil }),
 			wantSub: "must be a concrete scope type",
 		},
 		{
 			name:    "ForwardCase Concrete does not implement TargetIface",
-			opt:     fxscope.ForwardCase[envScope, gitTagScope, commitScope, authorHandle](),
+			opt:     fxscope.ForwardCase[envScope, authorHandle](func(s gitTagScope) commitScope { return s }),
 			wantSub: "does not implement",
 		},
 		{
-			name:    "ForwardCase non-interface SourceIface",
-			opt:     fxscope.ForwardCase[authorScope, gitPushScope, gitPushScope, authorHandle](),
-			wantSub: "must be an interface scope type",
-		},
-		{
-			name:    "ForwardCase identical TargetIface and SourceIface",
-			opt:     fxscope.ForwardCase[authorScope, gitPushScope, authorScope, authorHandle](),
+			name:    "ForwardCase identical TargetIface and SourceScope",
+			opt:     fxscope.ForwardCase[authorScope, authorHandle](func(s gitPushScope) authorScope { return s }),
 			wantSub: "must differ from target interface",
-		},
-		{
-			name:    "ForwardCase Concrete does not implement SourceIface",
-			opt:     fxscope.ForwardCase[authorScope, asyncScope, commitScope, authorHandle](),
-			wantSub: "does not implement",
 		},
 	}
 
@@ -581,13 +573,13 @@ func TestDispatch_startupExhaustiveness(t *testing.T) {
 		}
 	})
 
-	t.Run("missing case for scope auto-registered via ProvideCase on another interface fails startup", func(t *testing.T) {
+	t.Run("missing case for scope auto-registered via Provide fails startup", func(t *testing.T) {
 		var envSrc source.Source[envScope, envName]
 		app := fx.New(
 			fx.NopLogger,
 			fx.Supply("author:"),
 			fxscope.Dispatch[envScope, envName](),
-			fxscope.ProvideCase[authorScope](asyncAuthorModule.produce),
+			fxscope.Provide(asyncAuthorModule.produce),
 			fx.Populate(&envSrc),
 		)
 		err := app.Err()
@@ -640,7 +632,7 @@ func TestDispatch_startupExhaustiveness(t *testing.T) {
 			fxscope.Dispatch[envScope, envName](),
 			fxscope.RegisterScope[asyncScope](),
 			fxscope.RegisterScope[unrelatedConcreteScope](),
-			fxscope.ProvideCase[envScope](asyncEnvModule.produce),
+			fxscope.Case[envScope](fxscope.Provide(asyncEnvModule.produce)),
 			fx.Populate(&envSrc),
 		)
 		app.RequireStart()
@@ -659,7 +651,7 @@ func TestDispatch_duplicateCaseFailsStartup(t *testing.T) {
 	app := fx.New(
 		fx.NopLogger,
 		fxscope.Dispatch[envScope, envName](),
-		fxscope.ProvideCase[envScope](asyncEnvModule.produce),
+		fxscope.Case[envScope](fxscope.Provide(asyncEnvModule.produce)),
 		dupCase,
 		fx.Populate(&envSrc),
 	)

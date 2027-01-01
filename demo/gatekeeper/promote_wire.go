@@ -20,8 +20,8 @@ func promoteWireModule() fx.Option {
 	return fx.Options(
 		fxscope.From(decodePromotePayload, scope.WithName("promotePayload")),
 		fxscope.From(extractPromoteTicket, scope.WithName("promoteTicket")),
-		fxscope.MapCase[AuthorScope, PromoteScope](parsePromoteAuthor, scope.WithName("promoteAuthor")),
-		fxscope.MapCase[GateScope, PromoteScope](parsePromoteArtifacts, scope.WithName("promoteArtifacts")),
+		fxscope.Case[AuthorScope](fxscope.Map[PromoteScope](parsePromoteAuthor, scope.WithName("promoteAuthor"))),
+		fxscope.Case[GateScope](fxscope.Map[PromoteScope](parsePromoteArtifacts, scope.WithName("promoteArtifacts"))),
 		fxscope.Map[PromoteScope](parsePromoteRequestedEnv, scope.WithName("promoteRequestedEnv")),
 	)
 }

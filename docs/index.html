@@ -273,7 +273,7 @@
               <tr>
                 <td><strong>Sync &rarr; Async Boundary Evolution</strong></td>
                 <td><span class="matrix-tag tag-manual">Leaky</span> Making Promote&rsquo;s env or Webhook&rsquo;s author async forces changing <code class="mono">evaluateInput</code> into closures and editing untouched <code class="mono">handleDryRun</code> / <code class="mono">handlePromote</code>.</td>
-                <td><span class="matrix-tag tag-structural">Polymorphic</span> <code class="mono">fxscope.ProvideCase</code> hides sync vs. async behind <code class="mono">Source[GateScope, Environment]</code>; untouched endpoints have 0 lines changed.</td>
+                <td><span class="matrix-tag tag-structural">Polymorphic</span> <code class="mono">fxscope.Case</code> hides sync vs. async behind <code class="mono">Source[GateScope, Environment]</code>; untouched endpoints have 0 lines changed.</td>
               </tr>
               <tr>
                 <td><strong>Multi-Lifetime &amp; Keyed Entity Reuse</strong></td>

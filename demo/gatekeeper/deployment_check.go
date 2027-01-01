@@ -14,9 +14,9 @@ import (
 
 func provideDeploymentCheck() fx.Option {
 	return fx.Options(
-		fxscope.FromCase[EnvScope](extractDeploymentEnv, scope.WithName("deploymentEnv")),
+		fxscope.Case[EnvScope](fxscope.From(extractDeploymentEnv, scope.WithName("deploymentEnv"))),
 		fxscope.From(extractDeploymentArtifacts, scope.WithName("deploymentArtifacts")),
-		fx.Provide(scope.Scoped(deploymentCheckModule.produce, scope.WithName("deploymentCheck"))),
+		fxscope.Provide(deploymentCheckModule.produce, scope.WithName("deploymentCheck")),
 	)
 }
 

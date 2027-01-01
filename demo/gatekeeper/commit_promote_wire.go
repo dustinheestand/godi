@@ -21,8 +21,8 @@ func commitPromoteWireModule() fx.Option {
 		fxscope.From(decodeWebhookPayload, scope.WithName("commitPromotePayload")),
 		fxscope.From(extractWebhookTicket, scope.WithName("commitPromoteTicket")),
 		fxscope.Map[CommitPromoteScope](parseWebhookSHA, scope.WithName("commitPromoteSHA")),
-		fxscope.MapCase[EnvScope, CommitPromoteScope](parseWebhookEnv, scope.WithName("commitPromoteEnv")),
-		fxscope.MapCase[GateScope, CommitPromoteScope](parseWebhookArtifacts, scope.WithName("commitPromoteArtifacts")),
+		fxscope.Case[EnvScope](fxscope.Map[CommitPromoteScope](parseWebhookEnv, scope.WithName("commitPromoteEnv"))),
+		fxscope.Case[GateScope](fxscope.Map[CommitPromoteScope](parseWebhookArtifacts, scope.WithName("commitPromoteArtifacts"))),
 	)
 }
 

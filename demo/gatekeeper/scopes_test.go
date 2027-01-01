@@ -53,7 +53,7 @@ func (stubArtifactsCaseModule) produce(_ context.Context, _ DryRunScope) ([]doma
 func TestBoundaryAuthorHandle_routesRegisteredCase(t *testing.T) {
 	sut := buildWithFx[source.Source[AuthorScope, domain.AuthorHandle]](t,
 		boundaryInputsModule(),
-		fxscope.ProvideCase[AuthorScope](stubAuthorCaseModule.produce),
+		fxscope.Case[AuthorScope](fxscope.Provide(stubAuthorCaseModule.produce)),
 	)
 
 	scopeToken := CommitPromoteScope{}
@@ -78,7 +78,7 @@ func TestBoundaryAuthorHandle_unhandledScopeReturnsError(t *testing.T) {
 func TestBoundaryEnvironment_routesRegisteredCase(t *testing.T) {
 	sut := buildWithFx[source.Source[EnvScope, domain.Environment]](t,
 		boundaryInputsModule(),
-		fxscope.ProvideCase[EnvScope](stubEnvCaseModule.produce),
+		fxscope.Case[EnvScope](fxscope.Provide(stubEnvCaseModule.produce)),
 	)
 
 	scopeToken := PromoteScope{}
@@ -103,7 +103,7 @@ func TestBoundaryEnvironment_unhandledScopeReturnsError(t *testing.T) {
 func TestBoundaryArtifactIDs_routesRegisteredCase(t *testing.T) {
 	sut := buildWithFx[source.Source[GateScope, []domain.ArtifactID]](t,
 		boundaryInputsModule(),
-		fxscope.ProvideCase[GateScope](stubArtifactsCaseModule.produce),
+		fxscope.Case[GateScope](fxscope.Provide(stubArtifactsCaseModule.produce)),
 	)
 
 	scopeToken := DryRunScope{}
