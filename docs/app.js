@@ -1493,7 +1493,7 @@
           <div class="kpi">
             <div class="kpi-label">Prod LOC</div>
             <div class="kpi-val">${s.conventional.prodLines}</div>
-            <div class="kpi-sub">9 mock interfaces</div>
+            <div class="kpi-sub">11 mock interfaces</div>
           </div>
           <div class="kpi">
             <div class="kpi-label">Test Files / LOC</div>
