@@ -658,3 +658,179 @@ func TestEnteredCache(t *testing.T) {
 		t.Fatalf("nil interface scope got err %v, want ErrScopeNotEntered", err)
 	}
 }
+
+type keyedEntityScope struct{ id string }
+
+func (keyedEntityScope) ThisIsAScope(source.ScopeMarker) {}
+func (k keyedEntityScope) ID() string                    { return k.id }
+
+func TestEnterKeyed_coalescesSameKeyAndIsolatesDistinctKeys(t *testing.T) {
+	var (
+		mu      sync.Mutex
+		counts  = make(map[string]int)
+		gate    = make(chan struct{})
+		started = make(chan struct{}, 4)
+	)
+	concreteSrc := scope.Memoize(func(_ context.Context, s keyedEntityScope) (string, error) {
+		mu.Lock()
+		counts[s.id]++
+		mu.Unlock()
+		started <- struct{}{}
+		<-gate
+		return "entity:" + s.id, nil
+	}, scope.WithName("keyedEntity"))
+
+	// Also verify polymorphic interface sources share the same per-key cache.
+	var ifaceCalls atomic.Int32
+	ifaceSrc := scope.Memoize(func(_ context.Context, s ifaceScope) (string, error) {
+		ifaceCalls.Add(1)
+		return "iface:" + s.ID(), nil
+	}, scope.WithName("keyedIface"))
+
+	ctx := scope.EnterKeyed[keyedEntityScope](t.Context())
+
+	keys := []string{"api@v1", "api@v1", "web@v1", "api@v1", "web@v1"}
+	got := make([]string, len(keys))
+	errs := make([]error, len(keys))
+	var wg sync.WaitGroup
+	for i, k := range keys {
+		wg.Go(func() {
+			got[i], errs[i] = concreteSrc(ctx, keyedEntityScope{id: k})
+		})
+	}
+
+	// Both distinct keys start concurrently while duplicate waiters coalesce.
+	<-started
+	<-started
+	time.Sleep(15 * time.Millisecond)
+	close(gate)
+	wg.Wait()
+
+	for i, k := range keys {
+		if errs[i] != nil || got[i] != "entity:"+k {
+			t.Fatalf("worker %d (%s) got (%q, %v), want (entity:%s, nil)", i, k, got[i], errs[i], k)
+		}
+	}
+	mu.Lock()
+	apiCount, webCount := counts["api@v1"], counts["web@v1"]
+	mu.Unlock()
+	if apiCount != 1 || webCount != 1 {
+		t.Fatalf("expected 1 compute per unique key, got api@v1=%d web@v1=%d", apiCount, webCount)
+	}
+
+	// Polymorphic interface calls partition by key too.
+	for range 2 {
+		if v, err := ifaceSrc(ctx, keyedEntityScope{id: "api@v1"}); err != nil || v != "iface:api@v1" {
+			t.Fatalf("iface api@v1 = (%q, %v)", v, err)
+		}
+		if v, err := ifaceSrc(ctx, keyedEntityScope{id: "web@v1"}); err != nil || v != "iface:web@v1" {
+			t.Fatalf("iface web@v1 = (%q, %v)", v, err)
+		}
+	}
+	if ifaceCalls.Load() != 2 {
+		t.Fatalf("expected 2 polymorphic computes (1 per unique key), got %d", ifaceCalls.Load())
+	}
+}
+
+func TestEnterKeyed_enteredCacheAndShadowing(t *testing.T) {
+	if _, err := scope.EnteredCache(t.Context(), keyedEntityScope{id: "a"}); !errors.Is(err, scope.ErrScopeNotEntered) {
+		t.Fatalf("not entered err = %v, want ErrScopeNotEntered", err)
+	}
+
+	outerCtx := scope.EnterKeyed[keyedEntityScope](t.Context())
+	ha1, err := scope.EnteredCache(outerCtx, keyedEntityScope{id: "a"})
+	if err != nil {
+		t.Fatalf("EnteredCache a1: %v", err)
+	}
+	ha2, err := scope.EnteredCache(outerCtx, keyedEntityScope{id: "a"})
+	if err != nil {
+		t.Fatalf("EnteredCache a2: %v", err)
+	}
+	hb, err := scope.EnteredCache(outerCtx, keyedEntityScope{id: "b"})
+	if err != nil {
+		t.Fatalf("EnteredCache b: %v", err)
+	}
+	if ha1 != ha2 {
+		t.Fatal("expected identical cache handle for same key in same EnterKeyed pool")
+	}
+	if ha1 == hb {
+		t.Fatal("expected distinct cache handles for different keys in EnterKeyed pool")
+	}
+
+	innerCtx := scope.EnterKeyed[keyedEntityScope](outerCtx)
+	haInner, err := scope.EnteredCache(innerCtx, keyedEntityScope{id: "a"})
+	if err != nil {
+		t.Fatalf("EnteredCache inner a: %v", err)
+	}
+	if haInner == ha1 {
+		t.Fatal("expected inner EnterKeyed pool to shadow outer pool")
+	}
+}
+
+type badNestedInterfaceHolder struct {
+	Inner ifaceScope
+}
+
+type badStructWithInterfaceField struct {
+	Parent ifaceScope
+	ID     string
+}
+
+func (badStructWithInterfaceField) ThisIsAScope(source.ScopeMarker) {}
+
+type badStructWithNestedInterface struct {
+	Holder badNestedInterfaceHolder
+}
+
+func (badStructWithNestedInterface) ThisIsAScope(source.ScopeMarker) {}
+
+type badStructWithInterfaceArray struct {
+	Items [2]ifaceScope
+}
+
+func (badStructWithInterfaceArray) ThisIsAScope(source.ScopeMarker) {}
+
+func TestEnterKeyed_panicsOnInterfaceOrInterfaceContainingScope(t *testing.T) {
+	cases := []struct {
+		name    string
+		run     func()
+		wantSub string
+	}{
+		{
+			name:    "interface scope type",
+			run:     func() { _ = scope.EnterKeyed[ifaceScope](t.Context()) },
+			wantSub: "must be a concrete scope type",
+		},
+		{
+			name:    "direct interface field",
+			run:     func() { _ = scope.EnterKeyed[badStructWithInterfaceField](t.Context()) },
+			wantSub: "contains interface field Parent",
+		},
+		{
+			name:    "nested struct interface field",
+			run:     func() { _ = scope.EnterKeyed[badStructWithNestedInterface](t.Context()) },
+			wantSub: "contains interface field Holder.Inner",
+		},
+		{
+			name:    "array of interface field",
+			run:     func() { _ = scope.EnterKeyed[badStructWithInterfaceArray](t.Context()) },
+			wantSub: "contains interface field Items",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var recovered any
+			func() {
+				defer func() { recovered = recover() }()
+				tc.run()
+			}()
+			if recovered == nil {
+				t.Fatalf("expected panic containing %q, got none", tc.wantSub)
+			}
+			if !strings.Contains(fmt.Sprint(recovered), tc.wantSub) {
+				t.Fatalf("panic = %q, want substring %q", fmt.Sprint(recovered), tc.wantSub)
+			}
+		})
+	}
+}

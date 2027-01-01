@@ -126,15 +126,27 @@ type DeploymentScope struct {
 func (DeploymentScope) ThisIsAScope(source.ScopeMarker) {}
 func (DeploymentScope) IsEnvScope(EnvScopeMarker)       {}
 
-// ArtifactScope is a concrete per-artifact sub-scope holding separate Author
-// and Env parent scope handles. For release-gate RPCs both reference the same
-// GateScope (request lifetime); for batch checks Author references
-// BatchCheckScope (request lifetime) while Env references DeploymentScope
-// (per-deployment lifetime).
+// ArtifactEntityScope is a pure comparable entity scope keyed by ArtifactID.
+// Entering it once per HTTP request via scope.EnterKeyed[ArtifactEntityScope](ctx)
+// lets artifactRecord, signatureCheck, and vulnReport deduplicate by ID across
+// multiple deployments while per-deployment policy verdicts remain isolated on
+// ArtifactScope.
+type ArtifactEntityScope struct {
+	ID domain.ArtifactID
+}
+
+func (ArtifactEntityScope) ThisIsAScope(source.ScopeMarker) {}
+
+// ArtifactScope is a concrete per-artifact evaluation sub-scope holding
+// separate Author, Env, and Entity handles. For release-gate RPCs Author and
+// Env both reference GateScope (request lifetime); for batch checks Author
+// references BatchCheckScope (request lifetime) while Env references
+// DeploymentScope (per-deployment lifetime), and Entity references the
+// request-keyed ArtifactEntityScope pool.
 type ArtifactScope struct {
-	Author     AuthorScope
-	Env        EnvScope
-	ArtifactID domain.ArtifactID
+	Author AuthorScope
+	Env    EnvScope
+	Entity ArtifactEntityScope
 }
 
 func (ArtifactScope) ThisIsAScope(source.ScopeMarker) {}
@@ -145,9 +157,9 @@ func boundaryInputsModule() fx.Option {
 		fxscope.DispatchOnly[EnvScope, domain.Environment](),
 		fxscope.DispatchOnly[GateScope, []domain.ArtifactID](),
 		fx.Provide(
-			func() source.Source[ArtifactScope, domain.ArtifactID] {
-				return func(_ context.Context, s ArtifactScope) (domain.ArtifactID, error) {
-					return s.ArtifactID, nil
+			func() source.Source[ArtifactEntityScope, domain.ArtifactID] {
+				return func(_ context.Context, s ArtifactEntityScope) (domain.ArtifactID, error) {
+					return s.ID, nil
 				}
 			},
 		),

@@ -24,14 +24,14 @@ type artifactRecordController struct {
 	artifacts     *artifactstest.Controller
 }
 
-func setUpArtifactRecord(t *testing.T, scopeToken ArtifactScope) (
-	source.Source[ArtifactScope, domain.ArtifactRecord],
+func setUpArtifactRecord(t *testing.T, scopeToken ArtifactEntityScope) (
+	source.Source[ArtifactEntityScope, domain.ArtifactRecord],
 	*artifactRecordController,
 ) {
 	t.Helper()
 	artMod, artCtrl := artifactstest.Module(t)
 	ctrl := &artifactRecordController{artifacts: artCtrl}
-	sut := buildWithFx[source.Source[ArtifactScope, domain.ArtifactRecord]](t,
+	sut := buildWithFx[source.Source[ArtifactEntityScope, domain.ArtifactRecord]](t,
 		provideArtifactRecord(),
 		artMod,
 		fx.Supply(&http.Client{}, fakesource.Producing(t, scopeToken, &ctrl.artifactID, &ctrl.artifactIDErr)),
@@ -40,7 +40,7 @@ func setUpArtifactRecord(t *testing.T, scopeToken ArtifactScope) (
 }
 
 func TestArtifactRecordSource_looksUpSeededArtifact(t *testing.T) {
-	scopeToken := ArtifactScope{}
+	scopeToken := ArtifactEntityScope{}
 	sut, ctrl := setUpArtifactRecord(t, scopeToken)
 	want := domain.ArtifactRecord{
 		ID:        "api@v1",
@@ -64,7 +64,7 @@ func TestArtifactRecordSource_looksUpSeededArtifact(t *testing.T) {
 }
 
 func TestArtifactRecordSource_notFoundForUnknownArtifact(t *testing.T) {
-	scopeToken := ArtifactScope{}
+	scopeToken := ArtifactEntityScope{}
 	sut, ctrl := setUpArtifactRecord(t, scopeToken)
 	ctrl.artifactID = "missing@v0"
 
@@ -75,7 +75,7 @@ func TestArtifactRecordSource_notFoundForUnknownArtifact(t *testing.T) {
 }
 
 func TestArtifactRecordSource_propagatesArtifactIDErrorWithoutCallingClient(t *testing.T) {
-	scopeToken := ArtifactScope{}
+	scopeToken := ArtifactEntityScope{}
 	sut, ctrl := setUpArtifactRecord(t, scopeToken)
 	boom := errors.New("id source error")
 	ctrl.artifactID = "api@v1"
@@ -91,7 +91,7 @@ func TestArtifactRecordSource_propagatesArtifactIDErrorWithoutCallingClient(t *t
 }
 
 func TestArtifactRecordSource_propagatesClientBackendError(t *testing.T) {
-	scopeToken := ArtifactScope{}
+	scopeToken := ArtifactEntityScope{}
 	sut, ctrl := setUpArtifactRecord(t, scopeToken)
 	ctrl.artifactID = "api@v1"
 	ctrl.artifacts.FailArtifactLookups(http.StatusServiceUnavailable)

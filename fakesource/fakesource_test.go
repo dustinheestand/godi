@@ -237,3 +237,30 @@ func TestProducingEntries_flagsUnexpectedAndDuplicateScopes(t *testing.T) {
 		}
 	})
 }
+
+type keyedScope struct{ ID string }
+
+func (keyedScope) ThisIsAScope(scope.ScopeMarker) {}
+
+func TestProducingEntries_worksWithEnterKeyed(t *testing.T) {
+	entries := []fakesource.Entry[keyedScope, string]{
+		{Scope: keyedScope{ID: "api@v1"}, Value: "rec-api"},
+		{Scope: keyedScope{ID: "web@v1"}, Value: "rec-web"},
+	}
+	src := fakesource.ProducingEntries(t, &entries)
+
+	ctx := scope.EnterKeyed[keyedScope](t.Context())
+	for _, want := range []struct {
+		id  string
+		val string
+	}{
+		{"api@v1", "rec-api"},
+		{"api@v1", "rec-api"},
+		{"web@v1", "rec-web"},
+	} {
+		got, err := src(ctx, keyedScope{ID: want.id})
+		if err != nil || got != want.val {
+			t.Fatalf("key %s: got (%q, %v), want (%q, nil)", want.id, got, err, want.val)
+		}
+	}
+}

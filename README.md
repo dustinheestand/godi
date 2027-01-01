@@ -38,7 +38,7 @@ Before long you are defining nominal `*Getter` interfaces everywhere and mocking
 | Package | Responsibility |
 |---|---|
 | [`source`](https://pkg.go.dev/github.com/dustinheestand/godi/source) | Core types (`Scope`, `ScopeMarker`, `Source[S, T]`, `Sources[S, T]`, `Ambient[T]`, `Const`, `ConstErr`) and concurrent fetch helpers (`Group`, `NewGroup`, `Source.Fetch`, `Sources.Fetch`, `Sources.FanOut`, `Ambient.Fetch`, `FetchFunc`). |
-| [`scope`](https://pkg.go.dev/github.com/dustinheestand/godi/scope) | Concrete-type singleflight memoization (`Enter`, `EnteredCache`, `Scoped`, `Memoize`, `Map`), extensible polymorphic dispatch (`For`, `Dispatch`), configurable `ErrorCachePolicy`, and optional DAG tracing (`Tracer`, `Recorder`). |
+| [`scope`](https://pkg.go.dev/github.com/dustinheestand/godi/scope) | Concrete-type and value-keyed singleflight memoization (`Enter`, `EnterKeyed`, `EnteredCache`, `Scoped`, `Memoize`, `Map`), extensible polymorphic dispatch (`For`, `Dispatch`), configurable `ErrorCachePolicy`, and optional DAG tracing (`Tracer`, `Recorder`). |
 | [`fxscope`](https://pkg.go.dev/github.com/dustinheestand/godi/fxscope) | Optional Uber `fx` wiring DSL for scoped sources (`From`, `FromCase`, `Map`, `MapPure`, `MapCase`), concrete scope registration (`RegisterScope`), and exhaustiveness-checked polymorphic dispatch tables (`Dispatch`, `DispatchOnly`, `ProvideCase`, `ErrMissingDispatchCase`). |
 | [`fakesource`](https://pkg.go.dev/github.com/dustinheestand/godi/fakesource) | Late-bound unit-test helpers (`Producing`, `Entry`, `ProducingEntries`, `Ambient`) with opaque scope-token mutation detection and entered-subscope verification. |
 
@@ -169,16 +169,36 @@ Omitting a nominal marker method on purely compositional scopes leverages Go's s
 Marker-interface composition only applies to capabilities sharing the **same cache lifetime** (because `scope.Enter` keys memoization by `reflect.TypeOf(s)`). When a child scope spans multiple parent lifetimes—for example, `POST /v1/deployments/batch-check` where `AuthorScope` lives at the request lifetime (`BatchCheckScope`) while `EnvScope` lives at a per-deployment sub-scope (`DeploymentScope`)—hold each parent lifetime as an explicit field on the child struct rather than flattening parent markers onto the child:
 
 ```go
+// Pure comparable entity scope keyed by ArtifactID (entered once per HTTP
+// request via scope.EnterKeyed[ArtifactEntityScope](ctx)).
+type ArtifactEntityScope struct {
+	ID ArtifactID
+}
+
+func (ArtifactEntityScope) ThisIsAScope(source.ScopeMarker) {}
+
 type ArtifactScope struct {
-	Author     AuthorScope
-	Env        EnvScope
-	ArtifactID ArtifactID
+	Author AuthorScope
+	Env    EnvScope
+	Entity ArtifactEntityScope
 }
 
 func (ArtifactScope) ThisIsAScope(source.ScopeMarker) {}
 ```
 
-For release-gate RPCs (`GateScope` embeds both `AuthorScope` and `EnvScope`), both fields point to the same request scope (`ArtifactScope{Author: s, Env: s, ArtifactID: id}`). For 3-lifetime batch checks, `Author` points to `BatchCheckScope` while `Env` points to `DeploymentScope`—guaranteeing `AuthorProfile` and `AuthorTrust` compute once across all deployments and artifacts.
+For release-gate RPCs (`GateScope` embeds both `AuthorScope` and `EnvScope`), both parent handles point to the same request scope (`ArtifactScope{Author: s, Env: s, Entity: ArtifactEntityScope{ID: id}}`). For 3-lifetime batch checks, `Author` points to `BatchCheckScope` while `Env` points to `DeploymentScope`—guaranteeing `AuthorProfile` and `AuthorTrust` compute once across all deployments and artifacts—while `Entity` hits the request-scoped `scope.EnterKeyed[ArtifactEntityScope](ctx)` pool so repeated artifacts (such as `"api@v1"` checked in both `staging` and `prod`) are fetched, scanned, and Ed25519-verified **once** per request.
+
+### Request-scoped value-keyed entity pools (`scope.EnterKeyed`)
+
+Marker interfaces on a request scope model a *single* role per concrete scope (`PromoteScope` can only hold one `AuthorScope` cache). When one request evaluates the same subgraph for **multiple instances of an entity**—such as two roles (`Initiator` + `Reviewer`), repeated `ArtifactRecord.BuiltBy` authors across a bundle, or `"api@v1"` appearing in both `staging` and `prod` deployments—attach a request-scoped, value-keyed pool via `scope.EnterKeyed[K](ctx)`:
+
+```go
+ctx = scope.EnterKeyed[ArtifactEntityScope](ctx)
+```
+
+- **Value-keyed singleflight:** Concurrent or repeated calls with equal `K` values coalesce onto one singleflight cache; distinct `K` values get isolated caches and run concurrently.
+- **Zero changes to `source`, `fxscope`, or `fakesource`:** Polymorphic sources defined over any interface `K` implements share the per-key cache automatically, and `fakesource.ProducingEntries` works unchanged.
+- **Pure value keys only:** `EnterKeyed[K]` validates at entry that `K` is a concrete comparable type containing no interface fields (avoiding Go's runtime map-key panic on interfaces holding non-comparable structs). All per-key caches inherit `ctx`'s lifetime and are garbage-collected when the request finishes.
 
 Child modules declare per-artifact and parent-scope dependencies directly and fetch them concurrently into plain local values with `source.Group` (`Source.Fetch`, `Sources.Fetch`, `Ambient.Fetch`):
 
@@ -202,7 +222,7 @@ To fan out a child-scope `Source` across a slice (automatically calling `scope.E
 
 ```go
 assessments, err := scope.Map(ctx, artifacts, func(id ArtifactID) ArtifactScope {
-	return ArtifactScope{Author: s, Env: s, ArtifactID: id}
+	return ArtifactScope{Author: s, Env: s, Entity: ArtifactEntityScope{ID: id}}
 }, m.Assess)
 ```
 

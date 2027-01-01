@@ -18,7 +18,7 @@ func provideVulnPolicy() fx.Option {
 type vulnPolicyPluginModule struct {
 	fx.In
 
-	Vulns source.Source[ArtifactScope, domain.VulnReport]
+	Vulns source.Source[ArtifactEntityScope, domain.VulnReport]
 	Env   source.Source[EnvScope, domain.Environment]
 	Trust source.Source[AuthorScope, domain.TrustLevel]
 }
@@ -30,7 +30,7 @@ func (m vulnPolicyPluginModule) produce(ctx context.Context, s ArtifactScope) (d
 		trust domain.TrustLevel
 	)
 	g := source.NewGroup(ctx)
-	m.Vulns.Fetch(g, s, &rep)
+	m.Vulns.Fetch(g, s.Entity, &rep)
 	m.Env.Fetch(g, s.Env, &env)
 	m.Trust.Fetch(g, s.Author, &trust)
 	if err := g.Wait(); err != nil {

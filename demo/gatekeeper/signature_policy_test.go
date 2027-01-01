@@ -31,7 +31,7 @@ func setUpSignature(t *testing.T, scopeToken ArtifactScope) (
 	sut := buildPolicyWithFx(t,
 		provideSignaturePolicy(),
 		fx.Supply(
-			fakesource.Producing(t, scopeToken, &ctrl.sigCheck, &ctrl.sigCheckErr),
+			fakesource.Producing(t, scopeToken.Entity, &ctrl.sigCheck, &ctrl.sigCheckErr),
 			fakesource.Producing[EnvScope](t, scopeToken.Env, &ctrl.env, &ctrl.envErr),
 			fakesource.Producing[AuthorScope](t, scopeToken.Author, &ctrl.trust, &ctrl.trustErr),
 		),

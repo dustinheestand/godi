@@ -46,9 +46,11 @@ type integrationEnv struct {
 	emails        map[string]domain.AuthorHandle
 	ticketRoutes  map[domain.TicketID]domain.Environment
 	signingPrivs  map[string]ed25519.PrivateKey
-	authorLookups map[domain.AuthorHandle]int
-	ticketLookups map[domain.TicketID]int
-	emailLookups  map[string]int
+	authorLookups   map[domain.AuthorHandle]int
+	ticketLookups   map[domain.TicketID]int
+	emailLookups    map[string]int
+	artifactLookups map[domain.ArtifactID]int
+	vulnLookups     map[string]int
 	failVulns     bool
 	failAuthors   bool
 
@@ -94,9 +96,11 @@ func newIntegrationEnv(t *testing.T) *integrationEnv {
 		emails:        make(map[string]domain.AuthorHandle),
 		ticketRoutes:  make(map[domain.TicketID]domain.Environment),
 		signingPrivs:  make(map[string]ed25519.PrivateKey),
-		authorLookups: make(map[domain.AuthorHandle]int),
-		ticketLookups: make(map[domain.TicketID]int),
-		emailLookups:  make(map[string]int),
+		authorLookups:   make(map[domain.AuthorHandle]int),
+		ticketLookups:   make(map[domain.TicketID]int),
+		emailLookups:    make(map[string]int),
+		artifactLookups: make(map[domain.ArtifactID]int),
+		vulnLookups:     make(map[string]int),
 		keystoreStore: &keystore.Store{FS: os.DirFS(keysDir)},
 		policyStore:   &policyfile.Store{FS: os.DirFS(configDir), FreezePath: policyfile.DefaultFreezePath},
 		gitRepoClient: &gitrepo.Client{RepoDir: repoDir},
@@ -136,6 +140,7 @@ func (e *integrationEnv) artifactsMux() http.Handler {
 	mux.HandleFunc("GET /v1/artifacts/", func(w http.ResponseWriter, r *http.Request) {
 		rawID, _ := url.PathUnescape(strings.TrimPrefix(r.URL.Path, "/v1/artifacts/"))
 		e.mu.Lock()
+		e.artifactLookups[domain.ArtifactID(rawID)]++
 		art, ok := e.artifacts[domain.ArtifactID(rawID)]
 		e.mu.Unlock()
 		if !ok {
@@ -155,6 +160,7 @@ func (e *integrationEnv) artifactsMux() http.Handler {
 	mux.HandleFunc("GET /v1/scans/", func(w http.ResponseWriter, r *http.Request) {
 		digest, _ := url.PathUnescape(strings.TrimPrefix(r.URL.Path, "/v1/scans/"))
 		e.mu.Lock()
+		e.vulnLookups[digest]++
 		fail := e.failVulns
 		rep, ok := e.vulns[digest]
 		e.mu.Unlock()
@@ -585,5 +591,13 @@ func TestIntegration_BatchCheckSharesSingleAuthorLookup(t *testing.T) {
 	}
 	if env.authorLookups["alice"] != 1 {
 		t.Fatalf("expected 1 author lookup across 2 deployments x 2 artifacts, got %d", env.authorLookups["alice"])
+	}
+	if env.artifactLookups["api@v1"] != 1 || env.artifactLookups["canary@v1"] != 1 {
+		t.Fatalf("expected 1 artifact lookup per unique ID across staging+prod, got api=%d canary=%d",
+			env.artifactLookups["api@v1"], env.artifactLookups["canary@v1"])
+	}
+	if env.vulnLookups["sha256:api"] != 1 || env.vulnLookups["sha256:canary"] != 1 {
+		t.Fatalf("expected 1 vuln lookup per unique digest across staging+prod, got api=%d canary=%d",
+			env.vulnLookups["sha256:api"], env.vulnLookups["sha256:canary"])
 	}
 }

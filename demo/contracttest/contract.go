@@ -548,6 +548,17 @@ func Run(t *testing.T, newHandler Factory) {
 		if h.dir.AuthorLookupCount("alice") != 1 {
 			t.Fatalf("expected 1 directory author lookup across 2 deployments x 2 artifacts, got %d", h.dir.AuthorLookupCount("alice"))
 		}
+		if h.art.ArtifactLookupCount("api@v1") != 1 || h.art.ArtifactLookupCount("canary@v1") != 1 {
+			t.Fatalf("expected 1 artifact lookup per unique ID across staging+prod, got api=%d canary=%d",
+				h.art.ArtifactLookupCount("api@v1"), h.art.ArtifactLookupCount("canary@v1"))
+		}
+		if h.art.VulnLookupCount("sha256:api@v1") != 1 || h.art.VulnLookupCount("sha256:canary@v1") != 1 {
+			t.Fatalf("expected 1 vuln lookup per unique digest across staging+prod, got api=%d canary=%d",
+				h.art.VulnLookupCount("sha256:api@v1"), h.art.VulnLookupCount("sha256:canary@v1"))
+		}
+		if h.ks.LookupCount("releng-2026") != 1 {
+			t.Fatalf("expected 1 keystore verify for api@v1 across staging+prod, got %d", h.ks.LookupCount("releng-2026"))
+		}
 		if h.pf.ReadCount() != 0 {
 			t.Fatalf("expected 0 freeze.json reads during batch-check, got %d", h.pf.ReadCount())
 		}

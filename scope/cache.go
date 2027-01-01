@@ -44,12 +44,116 @@ type scopeCacheKey struct {
 //
 // Enter captures ctx as the scope's root lifetime context: cancelling ctx
 // cancels all in-flight singleflight computations owned by this scope.
+//
+// For comparable entity scopes whose cache should be partitioned by scope value
+// within a request lifetime (deduplicating repeated lookups for the same key
+// across sibling or nested scopes), see EnterKeyed.
 func Enter(ctx context.Context, s Scope) context.Context {
 	t := reflect.TypeOf(s)
 	if t == nil {
 		return ctx
 	}
 	return enterType(ctx, t)
+}
+
+// EnterKeyed attaches a request-scoped, value-keyed memoization pool to ctx
+// for comparable concrete scope type S.
+//
+// Unlike Enter—which creates one cache per concrete type—EnterKeyed partitions
+// caches by the value of S within ctx's lifetime:
+//   - Repeated or concurrent calls with equal S values (for example, the same
+//     ArtifactEntityScope{ID: "api@v1"} across multiple deployments, or
+//     AuthorEntityScope{Handle: "bob"} across multiple policies) coalesce onto
+//     a single singleflight cache entry.
+//   - Distinct S values receive isolated caches and run concurrently without
+//     blocking one another.
+//   - Polymorphic sources defined over any interface that S implements share
+//     the same per-key cache automatically.
+//   - All per-key caches inherit ctx as their root lifetime context and are
+//     garbage-collected when ctx ends (zero global state).
+//   - Calling EnterKeyed[S] (or Enter with S) on a derived context shadows any
+//     outer pool or cache for S.
+//
+// S must be a concrete comparable scope type containing no interface fields
+// (Go allows interface fields in comparable structs, which would panic at
+// runtime if populated with a non-comparable concrete type). Passing an
+// interface type or a struct/array containing an interface field panics
+// immediately.
+func EnterKeyed[S interface {
+	Scope
+	comparable
+}](ctx context.Context) context.Context {
+	t := reflect.TypeFor[S]()
+	if err := validateKeyedScopeType(t); err != nil {
+		panic(err)
+	}
+	p := &keyedScopePool[S]{
+		scopeName: t.String(),
+		rootCtx:   ctx,
+		caches:    make(map[S]*scopeCache),
+	}
+	return context.WithValue(ctx, scopeCacheKey{typ: t}, scopePool(p))
+}
+
+func validateKeyedScopeType(t reflect.Type) error {
+	if t.Kind() == reflect.Interface {
+		return fmt.Errorf("scope.EnterKeyed: %s must be a concrete scope type, not an interface", t)
+	}
+	if field, ok := findInterfaceField(t); ok {
+		return fmt.Errorf("scope.EnterKeyed: %s contains interface field %s (keyed scopes must hold only concrete comparable value fields)", t, field)
+	}
+	return nil
+}
+
+func findInterfaceField(t reflect.Type) (string, bool) {
+	switch t.Kind() {
+	case reflect.Interface:
+		return t.String(), true
+	case reflect.Array:
+		return findInterfaceField(t.Elem())
+	case reflect.Struct:
+		for i := range t.NumField() {
+			f := t.Field(i)
+			if f.Type.Kind() == reflect.Interface {
+				return f.Name, true
+			}
+			if sub, ok := findInterfaceField(f.Type); ok {
+				return f.Name + "." + sub, true
+			}
+		}
+	}
+	return "", false
+}
+
+type scopePool interface {
+	cacheFor(s Scope) *scopeCache
+}
+
+type keyedScopePool[S interface {
+	Scope
+	comparable
+}] struct {
+	scopeName string
+	rootCtx   context.Context
+
+	mu     sync.Mutex
+	caches map[S]*scopeCache
+}
+
+func (p *keyedScopePool[S]) cacheFor(s Scope) *scopeCache {
+	key := s.(S)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if c, ok := p.caches[key]; ok {
+		return c
+	}
+	c := &scopeCache{
+		scopeName: p.scopeName,
+		rootCtx:   p.rootCtx,
+		flights:   make(map[*int]*flight),
+	}
+	p.caches[key] = c
+	return c
 }
 
 func enterType(ctx context.Context, t reflect.Type) context.Context {
@@ -81,11 +185,17 @@ func lookupCache[S Scope](ctx context.Context, s S) (*scopeCache, error) {
 	if t == nil {
 		return nil, fmt.Errorf("%w: <nil> %s", ErrScopeNotEntered, reflect.TypeFor[S]())
 	}
-	c, ok := ctx.Value(scopeCacheKey{typ: t}).(*scopeCache)
-	if !ok || c == nil {
-		return nil, fmt.Errorf("%w: %s", ErrScopeNotEntered, t)
+	switch v := ctx.Value(scopeCacheKey{typ: t}).(type) {
+	case *scopeCache:
+		if v != nil {
+			return v, nil
+		}
+	case scopePool:
+		if v != nil {
+			return v.cacheFor(s), nil
+		}
 	}
-	return c, nil
+	return nil, fmt.Errorf("%w: %s", ErrScopeNotEntered, t)
 }
 
 type scopeCache struct {

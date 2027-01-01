@@ -30,7 +30,7 @@ func setUpArtifactAssessment(t *testing.T, scopeToken ArtifactScope) (
 	ctrl := &artifactAssessmentController{}
 	sut := buildWithFx[source.Source[ArtifactScope, domain.ArtifactAssessment]](t,
 		provideArtifactAssessment(),
-		fx.Supply(fakesource.Producing(t, scopeToken, &ctrl.artifact, &ctrl.artifactErr)),
+		fx.Supply(fakesource.Producing(t, scopeToken.Entity, &ctrl.artifact, &ctrl.artifactErr)),
 		supplyArtifactPolicy(fakesource.Producing(t, scopeToken, &ctrl.verdict1, &ctrl.verdict1Err)),
 		supplyArtifactPolicy(fakesource.Producing(t, scopeToken, &ctrl.verdict2, &ctrl.verdict2Err)),
 	)
@@ -130,7 +130,7 @@ func TestArtifactAssessmentSource_noPolicyPluginsRegistered(t *testing.T) {
 	art := domain.ArtifactRecord{ID: "api@v1", Digest: "sha256:empty"}
 	sut := buildWithFx[source.Source[ArtifactScope, domain.ArtifactAssessment]](t,
 		provideArtifactAssessment(),
-		fx.Supply(fakesource.Producing(t, scopeToken, &art, nil)),
+		fx.Supply(fakesource.Producing(t, scopeToken.Entity, &art, nil)),
 	)
 
 	ctx := scope.Enter(t.Context(), scopeToken)

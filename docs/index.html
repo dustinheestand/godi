@@ -211,7 +211,7 @@
             <i class="dot dot-conv"></i> When Conventional Go Wins (godi IS YAGNI)
           </h3>
           <ul class="verdict-list">
-            <li><strong>Less production code at every step:</strong> Conventional Go is genuinely more compact (~1,000 prod LOC vs. ~2,102 prod LOC at Step 5) because it skips per-node module structs and <code class="mono">fx</code> wiring.</li>
+            <li><strong>Less production code at every step:</strong> Conventional Go is genuinely more compact (~1,009 prod LOC vs. ~2,116 prod LOC at Step 5) because it skips per-node module structs and <code class="mono">fx</code> wiring.</li>
             <li><strong>Simple CRUD or 1&ndash;2 stable endpoints:</strong> As Step 0 proves, a clean Go <code class="mono">Service</code> struct fits in 3 files (~642 LOC) and reads top-to-bottom in five minutes.</li>
             <li><strong>Integration tests are cheap enough on their own:</strong> When standing up all collaborators in tests is trivial and you don&rsquo;t mind editing the central test harness on each feature, you don&rsquo;t need per-node graph boundaries.</li>
             <li><strong>Zero appetite for DI container conventions:</strong> <code class="mono">godi</code> pairs with Uber <code class="mono">fx</code>; teams that dislike DI containers pay a real learning cost.</li>
@@ -223,7 +223,7 @@
             <i class="dot dot-godi"></i> When godi Pays Off (Verifiability &amp; Evolution)
           </h3>
           <ul class="verdict-list">
-            <li><strong>Untouched behavior-preservation proofs:</strong> 16 of 20 Step-0 unit test files had <strong>0 lines modified</strong> across Steps 1&ndash;4 (9/20 even after Step 5&rsquo;s <code class="mono">EnvScope</code> extraction), and extracting <code class="mono">AuthorRiskScore</code> at Step 2 edited <strong>0 existing integration tests</strong> (0 lines changed in <code class="mono">setUpIntegration</code>).</li>
+            <li><strong>Untouched behavior-preservation proofs:</strong> 16 of 20 Step-0 unit test files had <strong>0 lines modified</strong> across Steps 1&ndash;4 (before Step 5&rsquo;s <code class="mono">EnvScope</code> + <code class="mono">ArtifactEntityScope</code> extraction), and extracting <code class="mono">AuthorRiskScore</code> at Step 2 edited <strong>0 existing integration tests</strong> (0 lines changed in <code class="mono">setUpIntegration</code>).</li>
             <li><strong>Tightly scoped, mock-free feature unit tests:</strong> Every new node is verified with real <code class="mono">fx</code> wiring using real collaborators only where it directly touches stateful/external dependencies and plain data (<code class="mono">fakesource.Producing</code>) for everything else&mdash;avoiding both full-service harnesses and nominal <code class="mono">*Getter</code> mock sprawl.</li>
             <li><strong>Reusable outside-world fakes in integration tests:</strong> Each collaborator package that interfaces with the outside world owns ONE behavioral <code class="mono">*test</code> fake, reused verbatim from 1-node unit tests to full unmodified <code class="mono">ServiceModule()</code> integration tests&mdash;with zero internal edge cutoffs.</li>
             <li><strong>Cross-cutting plugins &amp; structural concurrency:</strong> Adding <code class="mono">freeze-window</code>, lazy ticket routing, or a permissive git-tag webhook never edits <code class="mono">DryRun</code>, <code class="mono">gateDecision</code>, or existing policies; singleflight dedup and fan-out are structural.</li>
@@ -247,13 +247,13 @@
             <tbody>
               <tr>
                 <td><strong>Production LOC &amp; Baseline Simplicity</strong></td>
-                <td><span class="matrix-tag tag-win-conv">Winner</span> 3 prod files (1,000 LOC at Step 5), plain structs, less code written per addition.</td>
-                <td>33 prod files (2,102 LOC at Step 5); explicit per-node modules and <code class="mono">fx</code> wiring cost more lines up front and per feature.</td>
+                <td><span class="matrix-tag tag-win-conv">Winner</span> 3 prod files (1,009 LOC at Step 5), plain structs, less code written per addition.</td>
+                <td>33 prod files (2,116 LOC at Step 5); explicit per-node modules and <code class="mono">fx</code> wiring cost more lines up front and per feature.</td>
               </tr>
               <tr>
                 <td><strong>Behavior Preservation (Untouched Unit Tests)</strong></td>
                 <td><span class="matrix-tag tag-manual">Coupled</span> Every step modifies <code class="mono">service.go</code>, <code class="mono">handlers.go</code>, and <code class="mono">service_test.go</code> (updating existing <code class="mono">Config{}</code> setups).</td>
-                <td><span class="matrix-tag tag-structural">Preserved</span> 16/20 Step-0 unit test files had 0 lines modified across Steps 1&ndash;4 (9/20 across all 5 steps including Step 5&rsquo;s <code class="mono">EnvScope</code> split).</td>
+                <td><span class="matrix-tag tag-structural">Preserved</span> 16/20 Step-0 unit test files had 0 lines modified across Steps 1&ndash;4 (4/20 untouched across all 5 steps including Step 5&rsquo;s <code class="mono">EnvScope</code> + <code class="mono">ArtifactEntityScope</code> refactor).</td>
               </tr>
               <tr>
                 <td><strong>Unit-Testing New Feature Wiring</strong></td>
@@ -276,9 +276,9 @@
                 <td><span class="matrix-tag tag-structural">Polymorphic</span> <code class="mono">fxscope.ProvideCase</code> hides sync vs. async behind <code class="mono">Source[GateScope, Environment]</code>; untouched endpoints have 0 lines changed.</td>
               </tr>
               <tr>
-                <td><strong>Multi-Lifetime Reuse (3+ Nesting Levels)</strong></td>
-                <td><span class="matrix-tag tag-manual">Second Orchestrator</span> Smaller Step 5 diff, but adds a second hand-coded <code class="mono">errGroup</code> (<code class="mono">evaluateBatchCheck</code>) manually keeping <code class="mono">LookupAuthor</code> outside nested deployment/artifact loops.</td>
-                <td><span class="matrix-tag tag-structural">Explicit Lifetimes</span> Extracting <code class="mono">EnvScope</code> + <code class="mono">ArtifactScope{Author, Env}</code> has a mechanical <code class="mono">fx.In</code> ripple, then reuses <code class="mono">ArtifactAssessment</code> with 0 duplicated I/O and structural 3-lifetime caching.</td>
+                <td><strong>Multi-Lifetime &amp; Keyed Entity Reuse</strong></td>
+                <td><span class="matrix-tag tag-manual">Second Orchestrator</span> Smaller Step 5 diff, but adds a second hand-coded <code class="mono">errGroup</code> (<code class="mono">evaluateBatchCheck</code>) with manual <code class="mono">uniqueIDs</code> dedup and expands <code class="mono">integrationEnv</code>.</td>
+                <td><span class="matrix-tag tag-structural">Explicit + Keyed</span> Splitting <code class="mono">EnvScope</code> + keyed <code class="mono">ArtifactEntityScope</code> (<code class="mono">scope.EnterKeyed</code>) has a mechanical <code class="mono">fx.In</code> ripple, then deduplicates both author (1&times;) and shared artifacts (3&times; vs. 4&times;) with 0 dedup loops.</td>
               </tr>
               <tr>
                 <td><strong>Untrusted Inbound Wire Safety</strong></td>

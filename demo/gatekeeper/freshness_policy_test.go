@@ -32,7 +32,7 @@ func setUpFreshness(t *testing.T, scopeToken ArtifactScope, maxAge time.Duration
 	sut := buildPolicyWithFx(t,
 		provideFreshnessPolicy(),
 		fx.Supply(
-			fakesource.Producing(t, scopeToken, &ctrl.artifact, &ctrl.artifactErr),
+			fakesource.Producing(t, scopeToken.Entity, &ctrl.artifact, &ctrl.artifactErr),
 			fakesource.Producing[EnvScope](t, scopeToken.Env, &ctrl.env, &ctrl.envErr),
 			fakesource.Ambient(t, &ctrl.now, &ctrl.nowErr),
 			FreshnessConfig{MaxProdAge: maxAge},

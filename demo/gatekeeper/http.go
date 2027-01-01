@@ -11,6 +11,7 @@ import (
 	"github.com/dustinheestand/godi/demo/collab/ledger"
 	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/demo/wire"
+	"github.com/dustinheestand/godi/scope"
 )
 
 // HTTPConfig configures the HTTP transport layer.
@@ -54,7 +55,8 @@ func jsonRoute[Resp any](
 			writeHTTPError(w, err)
 			return
 		}
-		resp, err := fn(r.Context(), req)
+		ctx := scope.EnterKeyed[ArtifactEntityScope](r.Context())
+		resp, err := fn(ctx, req)
 		if err != nil {
 			writeHTTPError(w, err)
 			return

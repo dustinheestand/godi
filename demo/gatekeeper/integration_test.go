@@ -785,6 +785,17 @@ func TestIntegration_BatchCheckSharesSingleAuthorLookupAcrossThreeLifetimes(t *t
 	if ctrl.directory.AuthorLookupCount("alice") != 1 {
 		t.Fatalf("expected 1 directory author lookup across 2 deployments x 2 artifacts, got %d", ctrl.directory.AuthorLookupCount("alice"))
 	}
+	if ctrl.artifacts.ArtifactLookupCount("api@v1") != 1 || ctrl.artifacts.ArtifactLookupCount("canary@v1") != 1 {
+		t.Fatalf("expected 1 artifact lookup per unique ID across staging+prod via EnterKeyed, got api=%d canary=%d",
+			ctrl.artifacts.ArtifactLookupCount("api@v1"), ctrl.artifacts.ArtifactLookupCount("canary@v1"))
+	}
+	if ctrl.artifacts.VulnLookupCount(signedDigest) != 1 || ctrl.artifacts.VulnLookupCount(unsignedDigest) != 1 {
+		t.Fatalf("expected 1 vuln lookup per unique digest across staging+prod, got api=%d canary=%d",
+			ctrl.artifacts.VulnLookupCount(signedDigest), ctrl.artifacts.VulnLookupCount(unsignedDigest))
+	}
+	if ctrl.keystore.LookupCount("releng-2026") != 1 {
+		t.Fatalf("expected 1 keystore verify for api@v1 across staging+prod, got %d", ctrl.keystore.LookupCount("releng-2026"))
+	}
 	if ctrl.policyFile.ReadCount() != 0 {
 		t.Fatalf("expected 0 freeze.json reads during batch-check, got %d", ctrl.policyFile.ReadCount())
 	}

@@ -178,3 +178,25 @@ func ExampleDispatch() {
 	// Output:
 	// alice | resolved:tok-42
 }
+
+type entityScope struct{ ID string }
+
+func (entityScope) ThisIsAScope(scope.ScopeMarker) {}
+
+func ExampleEnterKeyed() {
+	var calls atomic.Int32
+	fetch := scope.Memoize(func(_ context.Context, s entityScope) (string, error) {
+		calls.Add(1)
+		return "record:" + s.ID, nil
+	})
+
+	ctx := scope.EnterKeyed[entityScope](context.Background())
+
+	a1, _ := fetch(ctx, entityScope{ID: "api@v1"})
+	a2, _ := fetch(ctx, entityScope{ID: "api@v1"})
+	b1, _ := fetch(ctx, entityScope{ID: "web@v1"})
+
+	fmt.Printf("%s | %s | %s | computes=%d\n", a1, a2, b1, calls.Load())
+	// Output:
+	// record:api@v1 | record:api@v1 | record:web@v1 | computes=2
+}

@@ -222,8 +222,10 @@ type batchDeploymentInput struct {
 }
 
 // evaluateBatchCheck is a second imperative orchestrator coordinating 3
-// lifetimes by hand: 1 request-level LookupAuthor outside the loops, N
-// deployment environments, and M concurrent per-artifact fetches.
+// lifetimes and cross-deployment artifact deduplication by hand: 1
+// request-level LookupAuthor outside the loops, a manually deduplicated
+// uniqueIDs map for shared artifacts across deployments, and per-deployment
+// policy evaluation.
 func (s *Service) evaluateBatchCheck(
 	ctx context.Context,
 	author domain.AuthorHandle,
@@ -235,13 +237,21 @@ func (s *Service) evaluateBatchCheck(
 	}
 	now := s.now()
 
+	var uniqueIDs []domain.ArtifactID
+	indexByID := make(map[domain.ArtifactID]int)
+	for _, dep := range deployments {
+		for _, id := range dep.artifacts {
+			if _, seen := indexByID[id]; !seen {
+				indexByID[id] = len(uniqueIDs)
+				uniqueIDs = append(uniqueIDs, id)
+			}
+		}
+	}
+
 	var (
 		trust   domain.TrustLevel
-		fetched = make([][]fetchedArtifact, len(deployments))
+		fetched = make([]fetchedArtifact, len(uniqueIDs))
 	)
-	for i, dep := range deployments {
-		fetched[i] = make([]fetchedArtifact, len(dep.artifacts))
-	}
 
 	g := newErrGroup(ctx)
 	g.Go(func(ctx context.Context) error {
@@ -253,17 +263,15 @@ func (s *Service) evaluateBatchCheck(
 		return nil
 	})
 
-	for i, dep := range deployments {
-		for j, id := range dep.artifacts {
-			g.Go(func(ctx context.Context) error {
-				fa, err := s.fetchArtifactData(ctx, id)
-				if err != nil {
-					return err
-				}
-				fetched[i][j] = fa
-				return nil
-			})
-		}
+	for i, id := range uniqueIDs {
+		g.Go(func(ctx context.Context) error {
+			fa, err := s.fetchArtifactData(ctx, id)
+			if err != nil {
+				return err
+			}
+			fetched[i] = fa
+			return nil
+		})
 	}
 
 	if err := g.Wait(); err != nil {
@@ -281,9 +289,10 @@ func (s *Service) evaluateBatchCheck(
 		check := domain.DeploymentCheck{
 			TargetEnv:   dep.env,
 			Allowed:     true,
-			Assessments: make([]domain.ArtifactAssessment, len(fetched[i])),
+			Assessments: make([]domain.ArtifactAssessment, len(dep.artifacts)),
 		}
-		for j, fa := range fetched[i] {
+		for j, id := range dep.artifacts {
+			fa := fetched[indexByID[id]]
 			a := s.assessFetchedArtifact(fa, dep.env, trust, now)
 			check.Assessments[j] = a
 			if !a.Allowed {

@@ -98,7 +98,8 @@ Only per-RPC wire modules (`dry_run_wire.go`, `promote_wire.go`, `commit_promote
 
 - `AuthorScope`, `EnvScope`, and `GateScope` are **pure marker interfaces** (`ThisIsAScope(source.ScopeMarker)`, `IsAuthorScope(AuthorScopeMarker)`, `IsEnvScope(EnvScopeMarker)`, `IsGateScope(GateScopeMarker)`) with zero data getters, making it compile-time impossible for downstream modules to bypass `source.Source` and read wire fields directly. Taking a package-qualified empty `struct{}` marker prevents silent cross-package interface collisions while keeping method names distinct so one concrete scope can implement multiple boundary capabilities. Purely compositional derived scopes embed boundary scopes without adding a marker method of their own.
 - Name the scope variable `scopeToken` and leave all its fields zero-valued unless the module under test traverses parent scope handles:
-  - `ArtifactScope{}` for modules that only pass `s` to `ArtifactScope` sources (`artifact_record`, `signature_check`, `vuln_report`, `artifact_assessment`, `regex_policy`).
+  - `ArtifactEntityScope{}` for request-keyed entity modules (`artifact_record`, `signature_check`, `vuln_report`).
+  - `ArtifactScope{}` for per-artifact evaluation modules that only read `s.Entity` and per-artifact plugins (`artifact_assessment`, `regex_policy`).
   - `ArtifactScope{Author: opaqueAuthorScope{}, Env: opaqueEnvScope{}}` (or `ArtifactScope{Env: opaqueEnvScope{}}`) only for per-artifact modules that forward `s.Author` / `s.Env` to parent-lifetime sources (`signature_policy`, `vuln_policy`, `freshness_policy`).
   - `DeploymentScope{Parent: opaqueAuthorScope{}}` for per-deployment fan-out (`deployment_check`), keeping request-level `AuthorScope` separate from per-deployment `EnvScope`.
   - `opaqueGateScope{}` for request-level `GateScope` modules and `gate_policies` plugins (`freeze_window`, `freeze_policy`, `risk_policy`, `author_trust_policy`, `artifact_assessments`, `gate_decision`).

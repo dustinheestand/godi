@@ -125,10 +125,10 @@ func TestBoundaryArtifactIDs_unhandledScopeReturnsError(t *testing.T) {
 	}
 }
 
-func TestBoundaryArtifactID_extractsFromArtifactScope(t *testing.T) {
-	sut := buildWithFx[source.Source[ArtifactScope, domain.ArtifactID]](t, boundaryInputsModule())
+func TestBoundaryArtifactID_extractsFromArtifactEntityScope(t *testing.T) {
+	sut := buildWithFx[source.Source[ArtifactEntityScope, domain.ArtifactID]](t, boundaryInputsModule())
 
-	got, err := sut(t.Context(), ArtifactScope{ArtifactID: "api@v1"})
+	got, err := sut(t.Context(), ArtifactEntityScope{ID: "api@v1"})
 	if err != nil {
 		t.Fatalf("sut: %v", err)
 	}

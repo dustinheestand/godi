@@ -78,7 +78,7 @@ func TestDeploymentCheckSource_buildsDeploymentCheckAndSeparatesParentLifetimes(
 	ctrl.artifacts = []domain.ArtifactID{"api@v1", "web@v1"}
 	ctrl.assessments = []fakesource.Entry[ArtifactScope, domain.ArtifactAssessment]{
 		{
-			Scope: ArtifactScope{Author: parentAuthor, Env: scopeToken, ArtifactID: "api@v1"},
+			Scope: ArtifactScope{Author: parentAuthor, Env: scopeToken, Entity: ArtifactEntityScope{ID: "api@v1"}},
 			Value: domain.ArtifactAssessment{
 				ArtifactID: "api@v1",
 				Digest:     "sha256:1",
@@ -87,7 +87,7 @@ func TestDeploymentCheckSource_buildsDeploymentCheckAndSeparatesParentLifetimes(
 			},
 		},
 		{
-			Scope: ArtifactScope{Author: parentAuthor, Env: scopeToken, ArtifactID: "web@v1"},
+			Scope: ArtifactScope{Author: parentAuthor, Env: scopeToken, Entity: ArtifactEntityScope{ID: "web@v1"}},
 			Value: domain.ArtifactAssessment{
 				ArtifactID: "web@v1",
 				Digest:     "sha256:2",
@@ -157,7 +157,7 @@ func TestDeploymentCheckSource_propagatesUpstreamErrors(t *testing.T) {
 			ctrl.artifactsErr = tc.artifactsErr
 			ctrl.artifacts = []domain.ArtifactID{"api@v1"}
 			ctrl.assessments = []fakesource.Entry[ArtifactScope, domain.ArtifactAssessment]{
-				{Scope: ArtifactScope{Author: parentAuthor, Env: scopeToken, ArtifactID: "api@v1"}, Err: tc.assessErr},
+				{Scope: ArtifactScope{Author: parentAuthor, Env: scopeToken, Entity: ArtifactEntityScope{ID: "api@v1"}}, Err: tc.assessErr},
 			}
 
 			ctx := scope.Enter(t.Context(), scopeToken)

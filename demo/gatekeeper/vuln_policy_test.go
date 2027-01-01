@@ -31,7 +31,7 @@ func setUpVulnPolicy(t *testing.T, scopeToken ArtifactScope) (
 	sut := buildPolicyWithFx(t,
 		provideVulnPolicy(),
 		fx.Supply(
-			fakesource.Producing(t, scopeToken, &ctrl.vulns, &ctrl.vulnsErr),
+			fakesource.Producing(t, scopeToken.Entity, &ctrl.vulns, &ctrl.vulnsErr),
 			fakesource.Producing[EnvScope](t, scopeToken.Env, &ctrl.env, &ctrl.envErr),
 			fakesource.Producing[AuthorScope](t, scopeToken.Author, &ctrl.trust, &ctrl.trustErr),
 		),

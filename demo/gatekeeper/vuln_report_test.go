@@ -23,14 +23,14 @@ type vulnReportController struct {
 	artifacts   *artifactstest.Controller
 }
 
-func setUpVulnReport(t *testing.T, scopeToken ArtifactScope) (
-	source.Source[ArtifactScope, domain.VulnReport],
+func setUpVulnReport(t *testing.T, scopeToken ArtifactEntityScope) (
+	source.Source[ArtifactEntityScope, domain.VulnReport],
 	*vulnReportController,
 ) {
 	t.Helper()
 	artMod, artCtrl := artifactstest.Module(t)
 	ctrl := &vulnReportController{artifacts: artCtrl}
-	sut := buildWithFx[source.Source[ArtifactScope, domain.VulnReport]](t,
+	sut := buildWithFx[source.Source[ArtifactEntityScope, domain.VulnReport]](t,
 		provideVulnReport(),
 		artMod,
 		fx.Supply(&http.Client{}, fakesource.Producing(t, scopeToken, &ctrl.artifact, &ctrl.artifactErr)),
@@ -39,7 +39,7 @@ func setUpVulnReport(t *testing.T, scopeToken ArtifactScope) (
 }
 
 func TestVulnReportSource_looksUpReportByArtifactDigest(t *testing.T) {
-	scopeToken := ArtifactScope{}
+	scopeToken := ArtifactEntityScope{}
 	sut, ctrl := setUpVulnReport(t, scopeToken)
 	want := domain.VulnReport{ArtifactID: "api@v1", Critical: 0, High: 2, Medium: 5}
 	ctrl.artifact = domain.ArtifactRecord{ID: "api@v1", Digest: "sha256:d1"}
@@ -56,7 +56,7 @@ func TestVulnReportSource_looksUpReportByArtifactDigest(t *testing.T) {
 }
 
 func TestVulnReportSource_notFoundWhenScanReportMissing(t *testing.T) {
-	scopeToken := ArtifactScope{}
+	scopeToken := ArtifactEntityScope{}
 	sut, ctrl := setUpVulnReport(t, scopeToken)
 	ctrl.artifact = domain.ArtifactRecord{ID: "api@v1", Digest: "sha256:unscanned"}
 
@@ -67,7 +67,7 @@ func TestVulnReportSource_notFoundWhenScanReportMissing(t *testing.T) {
 }
 
 func TestVulnReportSource_propagatesArtifactErrorWithoutCallingClient(t *testing.T) {
-	scopeToken := ArtifactScope{}
+	scopeToken := ArtifactEntityScope{}
 	sut, ctrl := setUpVulnReport(t, scopeToken)
 	boom := errors.New("artifact failed")
 	ctrl.artifact = domain.ArtifactRecord{Digest: "sha256:d1"}
@@ -83,7 +83,7 @@ func TestVulnReportSource_propagatesArtifactErrorWithoutCallingClient(t *testing
 }
 
 func TestVulnReportSource_propagatesClientBackendError(t *testing.T) {
-	scopeToken := ArtifactScope{}
+	scopeToken := ArtifactEntityScope{}
 	sut, ctrl := setUpVulnReport(t, scopeToken)
 	ctrl.artifact = domain.ArtifactRecord{Digest: "sha256:d1"}
 	ctrl.artifacts.FailVulnLookups(http.StatusServiceUnavailable)

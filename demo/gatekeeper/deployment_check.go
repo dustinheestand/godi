@@ -52,7 +52,7 @@ func (m deploymentCheckModule) produce(ctx context.Context, s DeploymentScope) (
 			return nil, err
 		}
 		return scope.Map(ctx, ids, func(id domain.ArtifactID) ArtifactScope {
-			return ArtifactScope{Author: s.Parent, Env: s, ArtifactID: id}
+			return ArtifactScope{Author: s.Parent, Env: s, Entity: ArtifactEntityScope{ID: id}}
 		}, m.Assess)
 	}, &assessments)
 	if err := g.Wait(); err != nil {

@@ -1130,8 +1130,8 @@
       {
         id: "artifactRecord",
         x: 235, y: 356, w: 180, h: 68,
-        title: isBatch ? "artifactRecord (x4)" : "artifactRecord (x3)",
-        sub: "ArtifactScope HTTP RPC",
+        title: "artifactRecord (x3)",
+        sub: isBatch ? "Keyed EntityScope (dedup!)" : "ArtifactEntityScope RPC",
         matchNodes: ["artifactRecord"],
         io: "HTTP Artifacts API",
       },
@@ -1162,7 +1162,7 @@
       {
         id: "signatureCheck",
         x: 460, y: 294, w: 176, h: 64,
-        title: isBatch ? "signatureCheck (x4)" : "signatureCheck (x3)",
+        title: "signatureCheck (x3)",
         sub: "fs.FS PEM + Ed25519",
         matchNodes: ["signatureCheck"],
         io: "Ed25519 crypto verify",
@@ -1170,7 +1170,7 @@
       {
         id: "vulnReport",
         x: 460, y: 374, w: 176, h: 64,
-        title: isBatch ? "vulnReport (x4)" : "vulnReport (x3)",
+        title: "vulnReport (x3)",
         sub: "HTTP Scanner RPC",
         matchNodes: ["vulnReport"],
         io: "HTTP Vuln Scanner",
