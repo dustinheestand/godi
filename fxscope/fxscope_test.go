@@ -24,26 +24,11 @@ type authorScope interface {
 	isAuthorScope(authorScopeMarker)
 }
 
-type syncAuthorScope interface {
-	authorScope
-	Author() authorHandle
-}
-
 type envScopeMarker struct{}
 
 type envScope interface {
 	source.Scope
 	isEnvScope(envScopeMarker)
-}
-
-type syncEnvScope interface {
-	envScope
-	Env() envName
-}
-
-type unrelatedScope interface {
-	source.Scope
-	Other() string
 }
 
 type simpleScope struct {
@@ -54,8 +39,6 @@ type simpleScope struct {
 func (simpleScope) ThisIsAScope(source.ScopeMarker) {}
 func (simpleScope) isAuthorScope(authorScopeMarker) {}
 func (simpleScope) isEnvScope(envScopeMarker)       {}
-func (s simpleScope) Author() authorHandle          { return s.author }
-func (s simpleScope) Env() envName                  { return s.env }
 
 type asyncScope struct {
 	sha    string
@@ -139,24 +122,14 @@ func TestDispatchAndProvideCase(t *testing.T) {
 		fx.NopLogger,
 		fx.Supply("author:"),
 		// Two independent dispatch tables sharing the same internal group tag.
-		fxscope.Dispatch[authorScope](syncAuthorScope.Author),
-		fxscope.Dispatch[envScope](syncEnvScope.Env),
+		fxscope.Dispatch[authorScope, authorHandle](),
+		fxscope.Dispatch[envScope, envName](),
 		fxscope.ProvideCase[authorScope](asyncAuthorModule.produce, scope.WithName("asyncAuthor")),
 		fxscope.ProvideCase[envScope](asyncEnvModule.produce, scope.WithName("asyncEnv")),
 		fx.Populate(&authorSrc, &envSrc),
 	)
 	app.RequireStart()
 	defer app.RequireStop()
-
-	// Sync fallback scopes work without any registered case.
-	gotAuthor, err := authorSrc(t.Context(), simpleScope{author: "alice", env: "prod"})
-	if err != nil || gotAuthor != "alice" {
-		t.Fatalf("sync author = (%q, %v), want (alice, nil)", gotAuthor, err)
-	}
-	gotEnv, err := envSrc(t.Context(), simpleScope{author: "alice", env: "prod"})
-	if err != nil || gotEnv != "prod" {
-		t.Fatalf("sync env = (%q, %v), want (prod, nil)", gotEnv, err)
-	}
 
 	// Async cases route independently and run inside the entered concrete scope.
 	s := asyncScope{sha: "abc", ticket: "T-1"}
@@ -179,34 +152,12 @@ func TestDispatchAndProvideCase(t *testing.T) {
 	}
 }
 
-func TestDispatchOnly(t *testing.T) {
-	var envSrc source.Source[envScope, envName]
-	app := fxtest.New(t,
-		fx.NopLogger,
-		fxscope.DispatchOnly[envScope, envName](),
-		fxscope.ProvideCase[envScope](asyncEnvModule.produce),
-		fx.Populate(&envSrc),
-	)
-	app.RequireStart()
-	defer app.RequireStop()
-
-	s := asyncScope{ticket: "REL-7"}
-	ctx := scope.Enter(t.Context(), s)
-	got, err := envSrc(ctx, s)
-	if err != nil || got != "env:REL-7" {
-		t.Fatalf("got (%q, %v), want (env:REL-7, nil)", got, err)
-	}
-	if _, err := envSrc(t.Context(), simpleScope{env: "prod"}); !errors.Is(err, scope.ErrUnhandledScope) {
-		t.Fatalf("unregistered scope err = %v, want ErrUnhandledScope", err)
-	}
-}
-
 func TestProvideCaseSupportsFxReplace(t *testing.T) {
 	var authorSrc source.Source[authorScope, authorHandle]
 	app := fxtest.New(t,
 		fx.NopLogger,
 		fx.Supply("author:"),
-		fxscope.Dispatch[authorScope](syncAuthorScope.Author),
+		fxscope.Dispatch[authorScope, authorHandle](),
 		fxscope.ProvideCase[authorScope](asyncAuthorModule.produce),
 		fx.Replace(source.Const[asyncScope](authorHandle("overridden"))),
 		fx.Populate(&authorSrc),
@@ -245,7 +196,7 @@ func TestFromMapMapPureAndMapCase(t *testing.T) {
 	)
 	app := fxtest.New(t,
 		fx.NopLogger,
-		fxscope.DispatchOnly[envScope, envName](),
+		fxscope.Dispatch[envScope, envName](),
 		fxscope.From(decodeRawTicket),
 		fxscope.MapCase[envScope, asyncScope](parseTicketEnv, scope.WithName("parsedEnv")),
 		fxscope.MapPure[envScope](shoutEnv),
@@ -305,7 +256,7 @@ func TestFromCase(t *testing.T) {
 	var envSrc source.Source[envScope, envName]
 	app := fxtest.New(t,
 		fx.NopLogger,
-		fxscope.DispatchOnly[envScope, envName](),
+		fxscope.Dispatch[envScope, envName](),
 		fxscope.FromCase[envScope](func(s simpleScope) (envName, error) {
 			return s.env, nil
 		}, scope.WithName("simpleEnv")),
@@ -330,7 +281,7 @@ func TestForwardCase(t *testing.T) {
 		)
 		app := fxtest.New(t,
 			fx.NopLogger,
-			fxscope.DispatchOnly[commitScope, string](),
+			fxscope.Dispatch[commitScope, string](),
 			fxscope.FromCase[commitScope](func(s gitPushScope) (string, error) {
 				return s.sha, nil
 			}, scope.WithName("pushSHA")),
@@ -338,7 +289,7 @@ func TestForwardCase(t *testing.T) {
 				return s.sha, nil
 			}, scope.WithName("tagSHA")),
 			fx.Provide(scope.Scoped(commitAuthorModule.produce, scope.WithName("commitAuthor"))),
-			fxscope.DispatchOnly[authorScope, authorHandle](),
+			fxscope.Dispatch[authorScope, authorHandle](),
 			fxscope.ForwardCase[authorScope, gitPushScope, commitScope, authorHandle](),
 			fxscope.ForwardCase[authorScope, gitTagScope, commitScope, authorHandle](),
 			fx.Populate(&authorSrc, &commitAuthorSrc),
@@ -383,12 +334,12 @@ func TestForwardCase(t *testing.T) {
 		var authorSrc source.Source[authorScope, authorHandle]
 		app := fxtest.New(t,
 			fx.NopLogger,
-			fxscope.DispatchOnly[commitScope, string](),
+			fxscope.Dispatch[commitScope, string](),
 			fxscope.FromCase[commitScope](func(s gitPushScope) (string, error) {
 				return s.sha, nil
 			}),
 			fx.Provide(scope.Scoped(commitAuthorModule.produce)),
-			fxscope.DispatchOnly[authorScope, authorHandle](),
+			fxscope.Dispatch[authorScope, authorHandle](),
 			fxscope.ForwardCase[authorScope, gitPushScope, commitScope, authorHandle](),
 			fx.Replace(source.Const[commitScope](authorHandle("replaced"))),
 			fx.Populate(&authorSrc),
@@ -407,9 +358,9 @@ func TestForwardCase(t *testing.T) {
 		app := fx.New(
 			fx.NopLogger,
 			fx.Supply(source.Const[commitScope](authorHandle("alice"))),
-			fxscope.DispatchOnly[authorScope, authorHandle](),
+			fxscope.Dispatch[authorScope, authorHandle](),
 			fxscope.ForwardCase[authorScope, gitPushScope, commitScope, authorHandle](),
-			fxscope.DispatchOnly[envScope, envName](),
+			fxscope.Dispatch[envScope, envName](),
 			fx.Populate(&envSrc),
 		)
 		err := app.Err()
@@ -431,7 +382,7 @@ func TestForwardCase(t *testing.T) {
 		app := fx.New(
 			fx.NopLogger,
 			fx.Supply(nilSrc),
-			fxscope.DispatchOnly[authorScope, authorHandle](),
+			fxscope.Dispatch[authorScope, authorHandle](),
 			fxscope.ForwardCase[authorScope, gitPushScope, commitScope, authorHandle](),
 			fx.Populate(&authorSrc),
 		)
@@ -445,7 +396,7 @@ func TestForwardCase(t *testing.T) {
 		app := fx.New(
 			fx.NopLogger,
 			fx.Supply(source.Const[commitScope](authorHandle("alice"))),
-			fxscope.DispatchOnly[authorScope, authorHandle](),
+			fxscope.Dispatch[authorScope, authorHandle](),
 			fxscope.ForwardCase[authorScope, gitPushScope, commitScope, authorHandle](),
 			fxscope.FromCase[authorScope](func(gitPushScope) (authorHandle, error) {
 				return "dup", nil
@@ -465,28 +416,8 @@ func TestValidationReturnsFxError(t *testing.T) {
 		wantSub string
 	}{
 		{
-			name:    "Dispatch nil syncFn",
-			opt:     fxscope.Dispatch[authorScope, syncAuthorScope, authorHandle](nil),
-			wantSub: "nil syncFn",
-		},
-		{
 			name:    "Dispatch non-interface Iface",
-			opt:     fxscope.Dispatch[simpleScope](syncAuthorScope.Author),
-			wantSub: "must be an interface scope type",
-		},
-		{
-			name:    "Dispatch non-interface Sync",
-			opt:     fxscope.Dispatch[authorScope](func(s simpleScope) authorHandle { return s.author }),
-			wantSub: "must be an interface scope type",
-		},
-		{
-			name:    "Dispatch Sync does not implement Iface",
-			opt:     fxscope.Dispatch[authorScope](unrelatedScope.Other),
-			wantSub: "does not implement",
-		},
-		{
-			name:    "DispatchOnly non-interface Iface",
-			opt:     fxscope.DispatchOnly[simpleScope, string](),
+			opt:     fxscope.Dispatch[simpleScope, string](),
 			wantSub: "must be an interface scope type",
 		},
 		{
@@ -501,7 +432,7 @@ func TestValidationReturnsFxError(t *testing.T) {
 		},
 		{
 			name: "ProvideCase interface Concrete",
-			opt: fxscope.ProvideCase[authorScope](func(_ struct{}, _ context.Context, _ syncAuthorScope) (authorHandle, error) {
+			opt: fxscope.ProvideCase[authorScope](func(_ struct{}, _ context.Context, _ authorScope) (authorHandle, error) {
 				return "", nil
 			}),
 			wantSub: "must be a concrete scope type",
@@ -543,7 +474,7 @@ func TestValidationReturnsFxError(t *testing.T) {
 		},
 		{
 			name:    "MapCase interface Concrete",
-			opt:     fxscope.MapCase[envScope, syncEnvScope](parseTicketEnv),
+			opt:     fxscope.MapCase[envScope, envScope](parseTicketEnv),
 			wantSub: "must be a concrete scope type",
 		},
 		{
@@ -566,7 +497,7 @@ func TestValidationReturnsFxError(t *testing.T) {
 		},
 		{
 			name:    "FromCase interface Concrete",
-			opt:     fxscope.FromCase[envScope](func(s syncEnvScope) (envName, error) { return s.Env(), nil }),
+			opt:     fxscope.FromCase[envScope](func(envScope) (envName, error) { return "", nil }),
 			wantSub: "must be a concrete scope type",
 		},
 		{
@@ -589,7 +520,7 @@ func TestValidationReturnsFxError(t *testing.T) {
 		},
 		{
 			name:    "ForwardCase interface Concrete",
-			opt:     fxscope.ForwardCase[authorScope, syncAuthorScope, commitScope, authorHandle](),
+			opt:     fxscope.ForwardCase[authorScope, authorScope, commitScope, authorHandle](),
 			wantSub: "must be a concrete scope type",
 		},
 		{
@@ -628,12 +559,12 @@ func TestValidationReturnsFxError(t *testing.T) {
 	}
 }
 
-func TestDispatchOnly_startupExhaustiveness(t *testing.T) {
+func TestDispatch_startupExhaustiveness(t *testing.T) {
 	t.Run("missing case for explicitly registered scope fails startup", func(t *testing.T) {
 		var envSrc source.Source[envScope, envName]
 		app := fx.New(
 			fx.NopLogger,
-			fxscope.DispatchOnly[envScope, envName](),
+			fxscope.Dispatch[envScope, envName](),
 			fxscope.RegisterScope[unhandledScope](),
 			fxscope.RegisterScope[unhandledScope](), // duplicate registration deduplicated
 			fxscope.RegisterScope[unrelatedConcreteScope](),
@@ -643,7 +574,7 @@ func TestDispatchOnly_startupExhaustiveness(t *testing.T) {
 		if !errors.Is(err, fxscope.ErrMissingDispatchCase) {
 			t.Fatalf("got err %v, want ErrMissingDispatchCase", err)
 		}
-		for _, want := range []string{"fxscope.DispatchOnly", "fxscope_test.unhandledScope", "fxscope_test.envScope"} {
+		for _, want := range []string{"fxscope.Dispatch", "fxscope_test.unhandledScope", "fxscope_test.envScope"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Fatalf("err %q missing substring %q", err.Error(), want)
 			}
@@ -655,7 +586,7 @@ func TestDispatchOnly_startupExhaustiveness(t *testing.T) {
 		app := fx.New(
 			fx.NopLogger,
 			fx.Supply("author:"),
-			fxscope.DispatchOnly[envScope, envName](),
+			fxscope.Dispatch[envScope, envName](),
 			fxscope.ProvideCase[authorScope](asyncAuthorModule.produce),
 			fx.Populate(&envSrc),
 		)
@@ -672,7 +603,7 @@ func TestDispatchOnly_startupExhaustiveness(t *testing.T) {
 		var envSrc source.Source[envScope, envName]
 		app := fx.New(
 			fx.NopLogger,
-			fxscope.DispatchOnly[envScope, envName](),
+			fxscope.Dispatch[envScope, envName](),
 			fxscope.From(decodeRawTicket),
 			fx.Populate(&envSrc),
 		)
@@ -686,7 +617,7 @@ func TestDispatchOnly_startupExhaustiveness(t *testing.T) {
 		var envSrc source.Source[envScope, envName]
 		app := fx.New(
 			fx.NopLogger,
-			fxscope.DispatchOnly[envScope, envName](),
+			fxscope.Dispatch[envScope, envName](),
 			fxscope.RegisterScope[unhandledScope](),
 			fxscope.RegisterScope[simpleScope](),
 			fxscope.RegisterScope[unhandledScope](),
@@ -706,7 +637,7 @@ func TestDispatchOnly_startupExhaustiveness(t *testing.T) {
 		var envSrc source.Source[envScope, envName]
 		app := fxtest.New(t,
 			fx.NopLogger,
-			fxscope.DispatchOnly[envScope, envName](),
+			fxscope.Dispatch[envScope, envName](),
 			fxscope.RegisterScope[asyncScope](),
 			fxscope.RegisterScope[unrelatedConcreteScope](),
 			fxscope.ProvideCase[envScope](asyncEnvModule.produce),
@@ -717,82 +648,22 @@ func TestDispatchOnly_startupExhaustiveness(t *testing.T) {
 	})
 }
 
-func TestDispatch_startupExhaustiveness(t *testing.T) {
-	t.Run("sync fallback satisfies registered concrete scope without explicit case", func(t *testing.T) {
-		var authorSrc source.Source[authorScope, authorHandle]
-		app := fxtest.New(t,
-			fx.NopLogger,
-			fx.Supply("author:"),
-			fxscope.Dispatch[authorScope](syncAuthorScope.Author),
-			fxscope.RegisterScope[simpleScope](),
-			fxscope.RegisterScope[asyncScope](),
-			fxscope.RegisterScope[unrelatedConcreteScope](),
-			fxscope.ProvideCase[authorScope](asyncAuthorModule.produce),
-			fx.Populate(&authorSrc),
-		)
-		app.RequireStart()
-		defer app.RequireStop()
-	})
-
-	t.Run("non-sync registered scope without case fails startup", func(t *testing.T) {
-		var authorSrc source.Source[authorScope, authorHandle]
-		app := fx.New(
-			fx.NopLogger,
-			fxscope.Dispatch[authorScope](syncAuthorScope.Author),
-			fxscope.RegisterScope[simpleScope](),
-			fxscope.RegisterScope[unhandledScope](),
-			fx.Populate(&authorSrc),
-		)
-		err := app.Err()
-		if !errors.Is(err, fxscope.ErrMissingDispatchCase) {
-			t.Fatalf("got err %v, want ErrMissingDispatchCase", err)
-		}
-		for _, want := range []string{"fxscope.Dispatch", "fxscope_test.unhandledScope", "fxscope_test.syncAuthorScope"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Fatalf("err %q missing substring %q", err.Error(), want)
-			}
-		}
-	})
-}
-
-func TestDispatchAndDispatchOnly_duplicateCaseFailsStartup(t *testing.T) {
-	t.Run("Dispatch", func(t *testing.T) {
-		var envSrc source.Source[envScope, envName]
-		dupCase := fx.Provide(fx.Annotate(
-			func() (scope.Case[envScope, envName], error) {
-				return scope.For[envScope](source.Const[asyncScope](envName("dup")))
-			},
-			fx.ResultTags(`group:"godi_scope_cases"`),
-		))
-		app := fx.New(
-			fx.NopLogger,
-			fxscope.Dispatch[envScope](syncEnvScope.Env),
-			fxscope.ProvideCase[envScope](asyncEnvModule.produce),
-			dupCase,
-			fx.Populate(&envSrc),
-		)
-		if err := app.Err(); err == nil || !strings.Contains(err.Error(), "duplicate Case") {
-			t.Fatalf("got err %v, want duplicate Case", err)
-		}
-	})
-
-	t.Run("DispatchOnly", func(t *testing.T) {
-		var envSrc source.Source[envScope, envName]
-		dupCase := fx.Provide(fx.Annotate(
-			func() (scope.Case[envScope, envName], error) {
-				return scope.For[envScope](source.Const[asyncScope](envName("dup")))
-			},
-			fx.ResultTags(`group:"godi_scope_cases"`),
-		))
-		app := fx.New(
-			fx.NopLogger,
-			fxscope.DispatchOnly[envScope, envName](),
-			fxscope.ProvideCase[envScope](asyncEnvModule.produce),
-			dupCase,
-			fx.Populate(&envSrc),
-		)
-		if err := app.Err(); err == nil || !strings.Contains(err.Error(), "duplicate Case") {
-			t.Fatalf("got err %v, want duplicate Case", err)
-		}
-	})
+func TestDispatch_duplicateCaseFailsStartup(t *testing.T) {
+	var envSrc source.Source[envScope, envName]
+	dupCase := fx.Provide(fx.Annotate(
+		func() (scope.Case[envScope, envName], error) {
+			return scope.For[envScope](source.Const[asyncScope](envName("dup")))
+		},
+		fx.ResultTags(`group:"godi_scope_cases"`),
+	))
+	app := fx.New(
+		fx.NopLogger,
+		fxscope.Dispatch[envScope, envName](),
+		fxscope.ProvideCase[envScope](asyncEnvModule.produce),
+		dupCase,
+		fx.Populate(&envSrc),
+	)
+	if err := app.Err(); err == nil || !strings.Contains(err.Error(), "duplicate Case") {
+		t.Fatalf("got err %v, want duplicate Case", err)
+	}
 }

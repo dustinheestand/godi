@@ -153,9 +153,9 @@ func (ArtifactScope) ThisIsAScope(source.ScopeMarker) {}
 
 func boundaryInputsModule() fx.Option {
 	return fx.Options(
-		fxscope.DispatchOnly[AuthorScope, domain.AuthorHandle](),
-		fxscope.DispatchOnly[EnvScope, domain.Environment](),
-		fxscope.DispatchOnly[GateScope, []domain.ArtifactID](),
+		fxscope.Dispatch[AuthorScope, domain.AuthorHandle](),
+		fxscope.Dispatch[EnvScope, domain.Environment](),
+		fxscope.Dispatch[GateScope, []domain.ArtifactID](),
 		fx.Provide(
 			func() source.Source[ArtifactEntityScope, domain.ArtifactID] {
 				return func(_ context.Context, s ArtifactEntityScope) (domain.ArtifactID, error) {

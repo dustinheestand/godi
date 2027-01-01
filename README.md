@@ -39,7 +39,7 @@ Before long you are defining nominal `*Getter` interfaces everywhere and mocking
 |---|---|
 | [`source`](https://pkg.go.dev/github.com/dustinheestand/godi/source) | Core types (`Scope`, `ScopeMarker`, `Source[S, T]`, `Sources[S, T]`, `Ambient[T]`, `Const`, `ConstErr`) and concurrent fetch helpers (`Group`, `NewGroup`, `Source.Fetch`, `Sources.Fetch`, `Sources.FanOut`, `Ambient.Fetch`, `FetchFunc`). |
 | [`scope`](https://pkg.go.dev/github.com/dustinheestand/godi/scope) | Concrete-type and value-keyed singleflight memoization (`Enter`, `EnterKeyed`, `EnteredCache`, `Scoped`, `Memoize`, `Map`), extensible polymorphic dispatch (`For`, `Dispatch`), configurable `ErrorCachePolicy`, and optional DAG tracing (`Tracer`, `Recorder`). |
-| [`fxscope`](https://pkg.go.dev/github.com/dustinheestand/godi/fxscope) | Optional Uber `fx` wiring DSL for scoped sources (`From`, `FromCase`, `Map`, `MapPure`, `MapCase`), concrete scope registration (`RegisterScope`), and exhaustiveness-checked polymorphic dispatch tables (`Dispatch`, `DispatchOnly`, `ProvideCase`, `ForwardCase`, `ErrMissingDispatchCase`). |
+| [`fxscope`](https://pkg.go.dev/github.com/dustinheestand/godi/fxscope) | Optional Uber `fx` wiring DSL for scoped sources (`From`, `FromCase`, `Map`, `MapPure`, `MapCase`), concrete scope registration (`RegisterScope`), and exhaustiveness-checked polymorphic dispatch tables (`Dispatch`, `ProvideCase`, `ForwardCase`, `ErrMissingDispatchCase`). |
 | [`fakesource`](https://pkg.go.dev/github.com/dustinheestand/godi/fakesource) | Late-bound unit-test helpers (`Producing`, `Entry`, `ProducingEntries`, `Ambient`) with opaque scope-token mutation detection and entered-subscope verification. |
 
 ---
@@ -111,7 +111,7 @@ Inbound requests across different RPCs are rarely uniform—one endpoint sends a
 Rather than eagerly mapping wire payloads into a unified domain request struct before entering the graph, define narrow **polymorphic scope marker interfaces** and wrap each endpoint's raw wire request directly in its concrete scope:
 
 ```go
-// Boundary capability scopes: each owns DispatchOnly inputs and defines an
+// Boundary capability scopes: each owns fxscope.Dispatch inputs and defines an
 // exported empty marker struct + uniquely named marker method.
 type AuthorScopeMarker struct{}
 
@@ -129,18 +129,18 @@ type GateScope interface {
 }
 ```
 
-Each RPC wraps its raw inbound wire snapshot in a concrete scope struct (`DryRunScope`, `PromoteScope`, `CommitPromoteScope`) and registers memoized, fallible boundary `Source` providers into `fxscope.DispatchOnly` tables via `fxscope.ProvideCase` (or uses `fxscope.Dispatch` when simple scopes have infallible synchronous accessors). Because `AuthorScope` and `GateScope` expose no data getters, downstream modules are forced at compile time to consume typed `source.Source[AuthorScope, ...]` / `source.Source[GateScope, ...]` values:
+Each RPC wraps its raw inbound wire snapshot in a concrete scope struct (`DryRunScope`, `PromoteScope`, `CommitPromoteScope`) and registers memoized, fallible boundary `Source` providers into `fxscope.Dispatch` tables via `fxscope.ProvideCase`, `fxscope.MapCase`, or `fxscope.FromCase`. Because `AuthorScope` and `GateScope` expose no data getters, downstream modules are forced at compile time to consume typed `source.Source[AuthorScope, ...]` / `source.Source[GateScope, ...]` values:
 
 - **Collision-proof marker methods:** Passing a package-qualified empty `struct{}` (`source.ScopeMarker`, `AuthorScopeMarker`, `GateScopeMarker`) makes silent cross-package interface collisions impossible—even if two packages pick the same method name, their signatures differ, and combining them on one concrete scope is a compile error rather than silent aliasing. Because Go has no method overloading, each boundary scope still uses a distinct method name (`IsAuthorScope`, `IsGateScope`) so one concrete RPC scope can implement multiple capabilities.
-- **Startup exhaustiveness verification (`fxscope.RegisterScope` / `fxscope.ErrMissingDispatchCase`):** `ProvideCase`, `FromCase`, `MapCase`, `ForwardCase`, `From`, and `Map` register concrete scopes automatically, and RPC handlers declare their concrete scope explicitly via `fxscope.RegisterScope[Concrete]()`. At `fx` startup, every wired `DispatchOnly` and `Dispatch` table verifies that every registered concrete scope implementing its interface has a matching case (or satisfies `Dispatch`'s sync fallback), turning forgotten cases into startup errors instead of runtime `scope.ErrUnhandledScope` failures on cold branches.
+- **Startup exhaustiveness verification (`fxscope.RegisterScope` / `fxscope.ErrMissingDispatchCase`):** `ProvideCase`, `FromCase`, `MapCase`, `ForwardCase`, `From`, and `Map` register concrete scopes automatically, and RPC handlers declare their concrete scope explicitly via `fxscope.RegisterScope[Concrete]()`. At `fx` startup, every wired `Dispatch` table verifies that every registered concrete scope implementing its interface has a matching case, turning forgotten cases into startup errors instead of runtime `scope.ErrUnhandledScope` failures on cold branches.
 - The entire shared data graph is wired **once** in `fx` (no generics, no `fx.Private`, no type assertions).
 - **Concrete-type cache sharing:** `scope.Enter(ctx, PromoteScope{Req: rawReq})` attaches a single cache keyed by concrete type `PromoteScope`. Every source defined over `AuthorScope`, `GateScope`, or `PromoteScope`—including singleflight JSON body decoding—automatically shares that cache.
-- **Inbound parsing = outbound I/O (`fxscope.DispatchOnly` / `fxscope.ProvideCase`):** Decoding JSON once (`commitPromotePayload`), validating a webhook tag ref (`refs/tags/<env>/<tag>`), falling back to an async ticket-routing lookup when `destination.env` is omitted, or resolving `CommitSHA -> CommitRecord -> AuthorEmail -> AuthorHandle` are all lazy, memoized `(T, error)` nodes—none of them run eagerly if unused or overridden.
+- **Inbound parsing = outbound I/O (`fxscope.Dispatch` / `fxscope.ProvideCase`):** Decoding JSON once (`commitPromotePayload`), validating a webhook tag ref (`refs/tags/<env>/<tag>`), falling back to an async ticket-routing lookup when `destination.env` is omitted, or resolving `CommitSHA -> CommitRecord -> AuthorEmail -> AuthorHandle` are all lazy, memoized `(T, error)` nodes—none of them run eagerly if unused or overridden.
 - Adding a new RPC scope requires **zero rewiring** of downstream modules, plugins are plain `fx.Option` values, and unmodified `ServiceModule()` integration tests reuse the behavioral `*test` fakes from each outside-world collaborator directly.
 
 ### Composing and evolving polymorphic scopes at scale
 
-In a larger program, distinguish **boundary capability scopes** (which own `fxscope.DispatchOnly` inputs and carry a nominal marker method taking a named `struct{}` argument) from **purely compositional derived scopes** (which introduce *no* new boundary inputs and only combine existing capabilities):
+In a larger program, distinguish **boundary capability scopes** (which own `fxscope.Dispatch` inputs and carry a nominal marker method taking a named `struct{}` argument) from **purely compositional derived scopes** (which introduce *no* new boundary inputs and only combine existing capabilities):
 
 ```go
 // Purely compositional scope: embeds AuthorScope, FooScope, and BarScope

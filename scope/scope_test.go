@@ -334,16 +334,22 @@ type asyncScope struct{ raw string }
 func (asyncScope) ThisIsAScope(source.ScopeMarker) {}
 func (a asyncScope) ID() string                    { return "" }
 
-func TestDispatchRoutesToAsyncCaseAndFallback(t *testing.T) {
+func TestDispatchRoutesByConcreteScope(t *testing.T) {
 	var asyncCalls atomic.Int32
 	asyncAdapter := scope.Memoize(func(_ context.Context, s asyncScope) (string, error) {
 		asyncCalls.Add(1)
 		return "async:" + s.raw, nil
 	})
 
+	directCase, err := scope.For[ifaceScope](func(_ context.Context, s concreteIfaceScope) (string, error) {
+		return "direct:" + s.id, nil
+	})
+	if err != nil {
+		t.Fatalf("scope.For direct: %v", err)
+	}
 	asyncCase, err := scope.For[ifaceScope](asyncAdapter)
 	if err != nil {
-		t.Fatalf("scope.For: %v", err)
+		t.Fatalf("scope.For async: %v", err)
 	}
 	if got := asyncCase.ConcreteType(); got != reflect.TypeFor[asyncScope]() {
 		t.Fatalf("ConcreteType() = %v, want %v", got, reflect.TypeFor[asyncScope]())
@@ -352,24 +358,19 @@ func TestDispatchRoutesToAsyncCaseAndFallback(t *testing.T) {
 	if got := zeroCase.ConcreteType(); got != nil {
 		t.Fatalf("zero Case.ConcreteType() = %v, want nil", got)
 	}
-	dispatched, err := scope.Dispatch(
-		[]scope.Case[ifaceScope, string]{asyncCase},
-		func(_ context.Context, s ifaceScope) (string, error) {
-			return "sync:" + s.ID(), nil
-		},
-	)
+	dispatched, err := scope.Dispatch(directCase, asyncCase)
 	if err != nil {
 		t.Fatalf("scope.Dispatch: %v", err)
 	}
 
-	// Sync concrete scope hits fallback without touching asyncAdapter.
-	syncS := concreteIfaceScope{id: "7"}
-	syncCtx := scope.Enter(t.Context(), syncS)
-	if got, err := dispatched(syncCtx, syncS); err != nil || got != "sync:7" {
-		t.Fatalf("sync got (%q, %v), want (sync:7, nil)", got, err)
+	// Concrete scope routes directly to its case without touching asyncAdapter.
+	directS := concreteIfaceScope{id: "7"}
+	directCtx := scope.Enter(t.Context(), directS)
+	if got, err := dispatched(directCtx, directS); err != nil || got != "direct:7" {
+		t.Fatalf("direct got (%q, %v), want (direct:7, nil)", got, err)
 	}
 	if asyncCalls.Load() != 0 {
-		t.Fatalf("expected asyncAdapter not called for sync scope, got %d", asyncCalls.Load())
+		t.Fatalf("expected asyncAdapter not called for direct scope, got %d", asyncCalls.Load())
 	}
 
 	// Async concrete scope routes lazily to asyncAdapter and memoizes on asyncScope's cache.
@@ -385,8 +386,8 @@ func TestDispatchRoutesToAsyncCaseAndFallback(t *testing.T) {
 	}
 }
 
-func TestDispatchReturnsErrUnhandledScopeWithoutFallback(t *testing.T) {
-	dispatched, err := scope.Dispatch[ifaceScope, string](nil, nil)
+func TestDispatchReturnsErrUnhandledScope(t *testing.T) {
+	dispatched, err := scope.Dispatch[ifaceScope, string]()
 	if err != nil {
 		t.Fatalf("scope.Dispatch: %v", err)
 	}
@@ -414,7 +415,7 @@ func TestForAndDispatchValidationErrors(t *testing.T) {
 		t.Fatal("expected error when Concrete does not implement Iface")
 	}
 
-	if _, err := scope.Dispatch([]scope.Case[ifaceScope, string]{{}}, nil); err == nil {
+	if _, err := scope.Dispatch(scope.Case[ifaceScope, string]{}); err == nil {
 		t.Fatal("expected error for zero-valued Case")
 	}
 
@@ -426,7 +427,7 @@ func TestForAndDispatchValidationErrors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("For c2: %v", err)
 	}
-	if _, err := scope.Dispatch([]scope.Case[ifaceScope, string]{c1, c2}, nil); err == nil {
+	if _, err := scope.Dispatch(c1, c2); err == nil {
 		t.Fatal("expected error for duplicate Case")
 	}
 }

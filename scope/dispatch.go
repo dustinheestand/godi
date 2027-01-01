@@ -10,7 +10,7 @@ import (
 )
 
 // ErrUnhandledScope is returned by a Dispatch source when no registered Case
-// matches the concrete scope type and no fallback was supplied.
+// matches the concrete scope type.
 var ErrUnhandledScope = errors.New("scope: no handler registered for concrete scope type")
 
 // Case adapts a concrete scope's source.Source into an extensible Dispatch
@@ -29,10 +29,9 @@ func (c Case[Iface, T]) ConcreteType() reflect.Type {
 // For binds a concrete-scope source.Source[Concrete, T] into a Case for
 // polymorphic interface scope Iface.
 //
-// Use For when an RPC needs an arbitrarily complex, lazily evaluated async
-// module tree to produce an input required by a polymorphic scope (rather than
-// reading it synchronously from a method on the scope). Contribute Cases into
-// a MultiBinder group and combine them with Dispatch.
+// Use For so each concrete scope registers its own lazy, memoized boundary
+// source without exposing getter methods on the polymorphic marker interface.
+// Combine Cases with Dispatch.
 //
 // For returns an error if src is nil, if Iface is not an interface type, or if
 // Concrete is not a concrete type implementing Iface.
@@ -62,17 +61,12 @@ func For[Iface Scope, Concrete Scope, T any](src source.Source[Concrete, T]) (Ca
 // Dispatch builds a source.Source[Iface, T] that lazily routes each call in
 // O(1) by reflect.TypeOf(s) to the matching Case.
 //
-// If no Case matches s's concrete type:
-//   - If fallback is non-nil, fallback(ctx, s) is invoked (for example, calling
-//     a synchronous accessor interface on simple scopes).
-//   - Otherwise, an error wrapping ErrUnhandledScope is returned.
+// If no Case matches s's concrete type (or s is nil), an error wrapping
+// ErrUnhandledScope is returned.
 //
 // Dispatch returns an error if any Case is zero-valued or if two Cases register
 // the same concrete scope type.
-func Dispatch[Iface Scope, T any](
-	cases []Case[Iface, T],
-	fallback source.Source[Iface, T],
-) (source.Source[Iface, T], error) {
+func Dispatch[Iface Scope, T any](cases ...Case[Iface, T]) (source.Source[Iface, T], error) {
 	table := make(map[reflect.Type]source.Source[Iface, T], len(cases))
 	for _, c := range cases {
 		if c.concreteType == nil || c.source == nil {
@@ -92,9 +86,6 @@ func Dispatch[Iface Scope, T any](
 		}
 		if fn, ok := table[t]; ok {
 			return fn(ctx, s)
-		}
-		if fallback != nil {
-			return fallback(ctx, s)
 		}
 		return zero, fmt.Errorf("%w: %s", ErrUnhandledScope, t)
 	}, nil

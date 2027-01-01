@@ -9,8 +9,8 @@
 // scope interface it implements, while entering a nested child scope via
 // Enter(ctx, child) gives the child an isolated cache.
 //
-// For polymorphic scope interfaces where some concrete scopes require a lazy
-// async tree of modules to derive a boundary input, see For and Dispatch.
+// For polymorphic marker scope interfaces where each concrete scope registers
+// its own lazy boundary source, see For and Dispatch.
 //
 // Singleflight cancellation semantics:
 //   - Concurrent callers of the same memoized source within the same scope

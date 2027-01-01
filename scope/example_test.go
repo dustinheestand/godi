@@ -139,10 +139,10 @@ type polyScope interface {
 	isPolyScope(polyScopeMarker)
 }
 
-type syncPolyScope struct{ user string }
+type directPolyScope struct{ user string }
 
-func (syncPolyScope) ThisIsAScope(scope.ScopeMarker) {}
-func (syncPolyScope) isPolyScope(polyScopeMarker)    {}
+func (directPolyScope) ThisIsAScope(scope.ScopeMarker) {}
+func (directPolyScope) isPolyScope(polyScopeMarker)    {}
 
 type asyncPolyScope struct{ token string }
 
@@ -150,25 +150,25 @@ func (asyncPolyScope) ThisIsAScope(scope.ScopeMarker) {}
 func (asyncPolyScope) isPolyScope(polyScopeMarker)    {}
 
 func ExampleDispatch() {
+	directCase, err := scope.For[polyScope](func(_ context.Context, s directPolyScope) (string, error) {
+		return s.user, nil
+	})
+	if err != nil {
+		panic(err)
+	}
 	resolveToken := scope.Memoize(func(_ context.Context, s asyncPolyScope) (string, error) {
 		return "resolved:" + s.token, nil
 	})
-
 	asyncCase, err := scope.For[polyScope](resolveToken)
 	if err != nil {
 		panic(err)
 	}
-	userSrc, err := scope.Dispatch(
-		[]scope.Case[polyScope, string]{asyncCase},
-		func(_ context.Context, s polyScope) (string, error) {
-			return s.(syncPolyScope).user, nil
-		},
-	)
+	userSrc, err := scope.Dispatch(directCase, asyncCase)
 	if err != nil {
 		panic(err)
 	}
 
-	s1 := syncPolyScope{user: "alice"}
+	s1 := directPolyScope{user: "alice"}
 	u1, _ := userSrc(scope.Enter(context.Background(), s1), s1)
 
 	s2 := asyncPolyScope{token: "tok-42"}
