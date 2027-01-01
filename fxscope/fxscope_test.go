@@ -76,6 +76,43 @@ type unrelatedConcreteScope struct{}
 
 func (unrelatedConcreteScope) ThisIsAScope(source.ScopeMarker) {}
 
+type commitScopeMarker struct{}
+
+type commitScope interface {
+	source.Scope
+	isCommitScope(commitScopeMarker)
+}
+
+type gitPushScope struct {
+	sha string
+}
+
+func (gitPushScope) ThisIsAScope(source.ScopeMarker) {}
+func (gitPushScope) isAuthorScope(authorScopeMarker) {}
+func (gitPushScope) isCommitScope(commitScopeMarker) {}
+func (gitPushScope) isEnvScope(envScopeMarker)       {}
+
+type gitTagScope struct {
+	sha string
+}
+
+func (gitTagScope) ThisIsAScope(source.ScopeMarker) {}
+func (gitTagScope) isAuthorScope(authorScopeMarker) {}
+func (gitTagScope) isCommitScope(commitScopeMarker) {}
+
+type commitAuthorModule struct {
+	fx.In
+	SHA source.Source[commitScope, string]
+}
+
+func (m commitAuthorModule) produce(ctx context.Context, s commitScope) (authorHandle, error) {
+	sha, err := m.SHA(ctx, s)
+	if err != nil {
+		return "", err
+	}
+	return authorHandle("commit:" + sha), nil
+}
+
 type asyncAuthorModule struct {
 	fx.In
 	Prefix string
@@ -285,6 +322,142 @@ func TestFromCase(t *testing.T) {
 	}
 }
 
+func TestForwardCase(t *testing.T) {
+	t.Run("forwards multiple concrete scopes to shared interface source without double memoization", func(t *testing.T) {
+		var (
+			authorSrc       source.Source[authorScope, authorHandle]
+			commitAuthorSrc source.Source[commitScope, authorHandle]
+		)
+		app := fxtest.New(t,
+			fx.NopLogger,
+			fxscope.DispatchOnly[commitScope, string](),
+			fxscope.FromCase[commitScope](func(s gitPushScope) (string, error) {
+				return s.sha, nil
+			}, scope.WithName("pushSHA")),
+			fxscope.FromCase[commitScope](func(s gitTagScope) (string, error) {
+				return s.sha, nil
+			}, scope.WithName("tagSHA")),
+			fx.Provide(scope.Scoped(commitAuthorModule.produce, scope.WithName("commitAuthor"))),
+			fxscope.DispatchOnly[authorScope, authorHandle](),
+			fxscope.ForwardCase[authorScope, gitPushScope, commitScope, authorHandle](),
+			fxscope.ForwardCase[authorScope, gitTagScope, commitScope, authorHandle](),
+			fx.Populate(&authorSrc, &commitAuthorSrc),
+		)
+		app.RequireStart()
+		defer app.RequireStop()
+
+		push := gitPushScope{sha: "aaa"}
+		rec := scope.NewRecorder()
+		pushCtx := scope.WithTracer(scope.Enter(t.Context(), push), rec)
+
+		got1, err := authorSrc(pushCtx, push)
+		if err != nil || got1 != "commit:aaa" {
+			t.Fatalf("authorSrc(push) = (%q, %v), want (commit:aaa, nil)", got1, err)
+		}
+		got2, err := authorSrc(pushCtx, push)
+		if err != nil || got2 != "commit:aaa" {
+			t.Fatalf("second authorSrc(push) = (%q, %v), want (commit:aaa, nil)", got2, err)
+		}
+		gotDirect, err := commitAuthorSrc(pushCtx, push)
+		if err != nil || gotDirect != "commit:aaa" {
+			t.Fatalf("commitAuthorSrc(push) = (%q, %v), want (commit:aaa, nil)", gotDirect, err)
+		}
+
+		nodes := make(map[string]scope.NodeStats)
+		for _, st := range rec.Stats() {
+			nodes[st.Node] = st
+		}
+		if st := nodes["commitAuthor"]; st.Computes != 1 || st.CacheHits != 2 {
+			t.Fatalf("commitAuthor stats = %+v, want computes=1 cacheHits=2", st)
+		}
+
+		tag := gitTagScope{sha: "bbb"}
+		tagCtx := scope.Enter(t.Context(), tag)
+		gotTag, err := authorSrc(tagCtx, tag)
+		if err != nil || gotTag != "commit:bbb" {
+			t.Fatalf("authorSrc(tag) = (%q, %v), want (commit:bbb, nil)", gotTag, err)
+		}
+	})
+
+	t.Run("supports fx.Replace on shared interface source", func(t *testing.T) {
+		var authorSrc source.Source[authorScope, authorHandle]
+		app := fxtest.New(t,
+			fx.NopLogger,
+			fxscope.DispatchOnly[commitScope, string](),
+			fxscope.FromCase[commitScope](func(s gitPushScope) (string, error) {
+				return s.sha, nil
+			}),
+			fx.Provide(scope.Scoped(commitAuthorModule.produce)),
+			fxscope.DispatchOnly[authorScope, authorHandle](),
+			fxscope.ForwardCase[authorScope, gitPushScope, commitScope, authorHandle](),
+			fx.Replace(source.Const[commitScope](authorHandle("replaced"))),
+			fx.Populate(&authorSrc),
+		)
+		app.RequireStart()
+		defer app.RequireStop()
+
+		got, err := authorSrc(t.Context(), gitPushScope{sha: "aaa"})
+		if err != nil || got != "replaced" {
+			t.Fatalf("got (%q, %v), want (replaced, nil)", got, err)
+		}
+	})
+
+	t.Run("registers concrete scope for startup exhaustiveness", func(t *testing.T) {
+		var envSrc source.Source[envScope, envName]
+		app := fx.New(
+			fx.NopLogger,
+			fx.Supply(source.Const[commitScope](authorHandle("alice"))),
+			fxscope.DispatchOnly[authorScope, authorHandle](),
+			fxscope.ForwardCase[authorScope, gitPushScope, commitScope, authorHandle](),
+			fxscope.DispatchOnly[envScope, envName](),
+			fx.Populate(&envSrc),
+		)
+		err := app.Err()
+		if !errors.Is(err, fxscope.ErrMissingDispatchCase) {
+			t.Fatalf("got err %v, want ErrMissingDispatchCase", err)
+		}
+		for _, want := range []string{"fxscope_test.gitPushScope", "fxscope_test.envScope"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("err %q missing substring %q", err.Error(), want)
+			}
+		}
+	})
+
+	t.Run("nil injected source fails startup", func(t *testing.T) {
+		var (
+			nilSrc    source.Source[commitScope, authorHandle]
+			authorSrc source.Source[authorScope, authorHandle]
+		)
+		app := fx.New(
+			fx.NopLogger,
+			fx.Supply(nilSrc),
+			fxscope.DispatchOnly[authorScope, authorHandle](),
+			fxscope.ForwardCase[authorScope, gitPushScope, commitScope, authorHandle](),
+			fx.Populate(&authorSrc),
+		)
+		if err := app.Err(); err == nil || !strings.Contains(err.Error(), "fxscope.ForwardCase: nil source") {
+			t.Fatalf("got err %v, want nil source error", err)
+		}
+	})
+
+	t.Run("duplicate case with ForwardCase fails startup", func(t *testing.T) {
+		var authorSrc source.Source[authorScope, authorHandle]
+		app := fx.New(
+			fx.NopLogger,
+			fx.Supply(source.Const[commitScope](authorHandle("alice"))),
+			fxscope.DispatchOnly[authorScope, authorHandle](),
+			fxscope.ForwardCase[authorScope, gitPushScope, commitScope, authorHandle](),
+			fxscope.FromCase[authorScope](func(gitPushScope) (authorHandle, error) {
+				return "dup", nil
+			}),
+			fx.Populate(&authorSrc),
+		)
+		if err := app.Err(); err == nil || !strings.Contains(err.Error(), "duplicate Case") {
+			t.Fatalf("got err %v, want duplicate Case", err)
+		}
+	})
+}
+
 func TestValidationReturnsFxError(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -408,6 +581,36 @@ func TestValidationReturnsFxError(t *testing.T) {
 			name:    "RegisterScope interface type",
 			opt:     fxscope.RegisterScope[authorScope](),
 			wantSub: "must be a concrete scope type",
+		},
+		{
+			name:    "ForwardCase non-interface TargetIface",
+			opt:     fxscope.ForwardCase[gitPushScope, gitPushScope, commitScope, authorHandle](),
+			wantSub: "must be an interface scope type",
+		},
+		{
+			name:    "ForwardCase interface Concrete",
+			opt:     fxscope.ForwardCase[authorScope, syncAuthorScope, commitScope, authorHandle](),
+			wantSub: "must be a concrete scope type",
+		},
+		{
+			name:    "ForwardCase Concrete does not implement TargetIface",
+			opt:     fxscope.ForwardCase[envScope, gitTagScope, commitScope, authorHandle](),
+			wantSub: "does not implement",
+		},
+		{
+			name:    "ForwardCase non-interface SourceIface",
+			opt:     fxscope.ForwardCase[authorScope, gitPushScope, gitPushScope, authorHandle](),
+			wantSub: "must be an interface scope type",
+		},
+		{
+			name:    "ForwardCase identical TargetIface and SourceIface",
+			opt:     fxscope.ForwardCase[authorScope, gitPushScope, authorScope, authorHandle](),
+			wantSub: "must differ from target interface",
+		},
+		{
+			name:    "ForwardCase Concrete does not implement SourceIface",
+			opt:     fxscope.ForwardCase[authorScope, asyncScope, commitScope, authorHandle](),
+			wantSub: "does not implement",
 		},
 	}
 

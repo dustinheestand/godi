@@ -6,8 +6,9 @@
 //
 // Typical usage combines declarative boundary/transform helpers (From, FromCase,
 // Map, MapPure, MapCase) with full fx.In modules (ProvideCase, scope.Scoped),
-// concrete scope registration (RegisterScope), and polymorphic dispatch tables
-// (Dispatch, DispatchOnly) that verify exhaustiveness at fx startup:
+// concrete-to-interface case forwarding (ForwardCase), concrete scope
+// registration (RegisterScope), and polymorphic dispatch tables (Dispatch,
+// DispatchOnly) that verify exhaustiveness at fx startup:
 //
 //	// Boundary wiring (once per polymorphic input):
 //	fxscope.DispatchOnly[AuthorScope, AuthorHandle]()
@@ -46,14 +47,14 @@ var ErrMissingDispatchCase = errors.New("fxscope: missing dispatch case")
 
 const (
 	// caseGroupTag is the shared fx MultiBinder group tag used by Dispatch,
-	// DispatchOnly, ProvideCase, and MapCase. Because Uber dig keys value groups
-	// by (groupName, elementType), distinct (Iface, T) pairs never collide even
-	// when sharing this single tag.
+	// DispatchOnly, ProvideCase, FromCase, MapCase, and ForwardCase. Because
+	// Uber dig keys value groups by (groupName, elementType), distinct
+	// (Iface, T) pairs never collide even when sharing this single tag.
 	caseGroupTag = `group:"godi_scope_cases"`
 
 	// scopeGroupTag collects concrete scope types registered via RegisterScope,
-	// ProvideCase, MapCase, From, and Map so Dispatch and DispatchOnly can verify
-	// exhaustiveness at fx startup.
+	// ProvideCase, FromCase, MapCase, ForwardCase, From, and Map so Dispatch
+	// and DispatchOnly can verify exhaustiveness at fx startup.
 	scopeGroupTag = `group:"godi_concrete_scopes"`
 )
 
@@ -65,9 +66,10 @@ type registeredScope struct {
 // Dispatch and DispatchOnly table verifies at startup that Concrete is covered
 // for every polymorphic scope interface it implements.
 //
-// ProvideCase, MapCase, From, and Map register concrete scopes automatically;
-// call RegisterScope explicitly alongside RPC handlers (or sync-only concrete
-// scopes) so completely unwired scopes are caught at fx startup too.
+// ProvideCase, FromCase, MapCase, ForwardCase, From, and Map register concrete
+// scopes automatically; call RegisterScope explicitly alongside RPC handlers
+// (or sync-only concrete scopes) so completely unwired scopes are caught at fx
+// startup too.
 //
 // Calling RegisterScope multiple times for the same concrete type is safe
 // (registrations are deduplicated). Passing an interface type returns an
@@ -101,8 +103,9 @@ func maybeProvideConcreteScope[S scope.Scope]() fx.Option {
 
 // Dispatch provides a source.Source[Iface, T] that routes each call lazily by
 // concrete scope type:
-//  1. If a case was registered for the concrete scope via ProvideCase[Iface] or
-//     MapCase[Iface, Concrete], that scoped source is invoked.
+//  1. If a case was registered for the concrete scope via ProvideCase[Iface],
+//     FromCase[Iface], MapCase[Iface, Concrete], or ForwardCase[Iface, ...],
+//     that scoped source is invoked.
 //  2. Otherwise, if the concrete scope implements Sync, syncFn(s) is returned.
 //  3. Otherwise, an error wrapping scope.ErrUnhandledScope is returned.
 //
@@ -110,9 +113,9 @@ func maybeProvideConcreteScope[S scope.Scope]() fx.Option {
 // expressions such as fxscope.Dispatch[AuthorScope](SyncAuthorScope.AuthorHandle).
 //
 // At fx startup, Dispatch verifies that every concrete scope registered via
-// RegisterScope, ProvideCase, MapCase, From, or Map that implements Iface
-// either has a registered case or implements Sync, failing with
-// ErrMissingDispatchCase if any are uncovered.
+// RegisterScope, ProvideCase, FromCase, MapCase, ForwardCase, From, or Map
+// that implements Iface either has a registered case or implements Sync,
+// failing with ErrMissingDispatchCase if any are uncovered.
 //
 // Misconfiguration (nil syncFn, non-interface Iface or Sync, Sync not
 // implementing Iface, duplicate cases, or missing cases for registered concrete
@@ -159,13 +162,14 @@ func Dispatch[Iface scope.Scope, Sync scope.Scope, T any](
 }
 
 // DispatchOnly provides a source.Source[Iface, T] that routes strictly to cases
-// registered via ProvideCase[Iface] or MapCase[Iface, Concrete], returning an
-// error wrapping scope.ErrUnhandledScope for any concrete scope without a
-// registered case.
+// registered via ProvideCase[Iface], FromCase[Iface], MapCase[Iface, Concrete],
+// or ForwardCase[Iface, ...], returning an error wrapping
+// scope.ErrUnhandledScope for any concrete scope without a registered case.
 //
 // At fx startup, DispatchOnly verifies that every concrete scope registered via
-// RegisterScope, ProvideCase, MapCase, From, or Map that implements Iface has a
-// registered case, failing with ErrMissingDispatchCase if any are missing.
+// RegisterScope, ProvideCase, FromCase, MapCase, ForwardCase, From, or Map
+// that implements Iface has a registered case, failing with
+// ErrMissingDispatchCase if any are missing.
 //
 // Misconfiguration (non-interface Iface, duplicate cases, or missing cases for
 // registered concrete scopes) is reported via fx.Error / fx startup errors
@@ -351,6 +355,63 @@ func MapCase[Iface, Concrete scope.Scope, In, Out any](
 				fx.ResultTags(caseGroupTag),
 			),
 		),
+	)
+}
+
+// ForwardCase registers concrete scope Concrete into TargetIface's dispatch
+// table by forwarding calls to an existing polymorphic
+// source.Source[SourceIface, T] from DI.
+//
+// Use ForwardCase when multiple concrete RPC scopes share a common
+// sub-capability (for example, CommitScope) whose derived
+// source.Source[CommitScope, T] should satisfy a broader polymorphic dispatch
+// table (for example, AuthorScope) without duplicating per-RPC cases or
+// introducing ambiguous multi-interface dispatch:
+//
+//	fxscope.ForwardCase[AuthorScope, GitPushScope, CommitScope, AuthorHandle]()
+//	fxscope.ForwardCase[AuthorScope, GitTagScope, CommitScope, AuthorHandle]()
+//
+// ForwardCase does not add an extra memoization layer—memoization stays on the
+// target source.Source[SourceIface, T] (keyed by Concrete's concrete type) so
+// callers via TargetIface and callers via SourceIface share one singleflight
+// cache entry. It also does not provide source.Source[Concrete, T] in fx.
+// Concrete is registered automatically for startup exhaustiveness verification.
+//
+// Misconfiguration (non-interface TargetIface or SourceIface, identical
+// TargetIface and SourceIface, interface Concrete, Concrete not implementing
+// both TargetIface and SourceIface, or a nil injected source) is reported via
+// fx.Error / fx startup errors rather than panicking.
+func ForwardCase[TargetIface, Concrete, SourceIface scope.Scope, T any]() fx.Option {
+	if err := validateCaseTypes[TargetIface, Concrete]("fxscope.ForwardCase"); err != nil {
+		return fx.Error(err)
+	}
+	it := reflect.TypeFor[TargetIface]()
+	ct := reflect.TypeFor[Concrete]()
+	st := reflect.TypeFor[SourceIface]()
+	if st.Kind() != reflect.Interface {
+		return fx.Error(fmt.Errorf("fxscope.ForwardCase: %s must be an interface scope type", st))
+	}
+	if st == it {
+		return fx.Error(fmt.Errorf("fxscope.ForwardCase: source interface %s must differ from target interface", st))
+	}
+	if !ct.Implements(st) {
+		return fx.Error(fmt.Errorf("fxscope.ForwardCase: concrete scope %s does not implement %s", ct, st))
+	}
+	return fx.Options(
+		fx.Provide(
+			fx.Annotate(
+				func(src source.Source[SourceIface, T]) (scope.Case[TargetIface, T], error) {
+					if src == nil {
+						return scope.Case[TargetIface, T]{}, errors.New("fxscope.ForwardCase: nil source")
+					}
+					return scope.For[TargetIface](source.Source[Concrete, T](func(ctx context.Context, s Concrete) (T, error) {
+						return src(ctx, any(s).(SourceIface))
+					}))
+				},
+				fx.ResultTags(caseGroupTag),
+			),
+		),
+		provideConcreteScope(ct),
 	)
 }
 
