@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -343,6 +344,13 @@ func TestDispatchRoutesToAsyncCaseAndFallback(t *testing.T) {
 	asyncCase, err := scope.For[ifaceScope](asyncAdapter)
 	if err != nil {
 		t.Fatalf("scope.For: %v", err)
+	}
+	if got := asyncCase.ConcreteType(); got != reflect.TypeFor[asyncScope]() {
+		t.Fatalf("ConcreteType() = %v, want %v", got, reflect.TypeFor[asyncScope]())
+	}
+	var zeroCase scope.Case[ifaceScope, string]
+	if got := zeroCase.ConcreteType(); got != nil {
+		t.Fatalf("zero Case.ConcreteType() = %v, want nil", got)
 	}
 	dispatched, err := scope.Dispatch(
 		[]scope.Case[ifaceScope, string]{asyncCase},

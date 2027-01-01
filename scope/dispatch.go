@@ -20,6 +20,12 @@ type Case[Iface Scope, T any] struct {
 	source       source.Source[Iface, T]
 }
 
+// ConcreteType returns the concrete scope type handled by this Case, or nil
+// for a zero-valued Case.
+func (c Case[Iface, T]) ConcreteType() reflect.Type {
+	return c.concreteType
+}
+
 // For binds a concrete-scope source.Source[Concrete, T] into a Case for
 // polymorphic interface scope Iface.
 //

@@ -5,11 +5,15 @@
 // only in wiring code that uses go.uber.org/fx.
 //
 // Typical usage combines declarative boundary/transform helpers (From, Map,
-// MapPure, MapCase) with full fx.In modules (ProvideCase, scope.Scoped) and
-// polymorphic dispatch tables (Dispatch, DispatchOnly):
+// MapPure, MapCase) with full fx.In modules (ProvideCase, scope.Scoped),
+// concrete scope registration (RegisterScope), and polymorphic dispatch tables
+// (Dispatch, DispatchOnly) that verify exhaustiveness at fx startup:
 //
 //	// Boundary wiring (once per polymorphic input):
 //	fxscope.DispatchOnly[AuthorScope, AuthorHandle]()
+//
+//	// Concrete RPC scope registration (alongside handler wiring):
+//	fxscope.RegisterScope[DryRunScope]()
 //
 //	// Pure boundary extraction and field projections (zero fx.In structs):
 //	fxscope.From(decodePayload, scope.WithName("payload"))
@@ -26,6 +30,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 
 	"go.uber.org/fx"
@@ -34,11 +39,65 @@ import (
 	"github.com/dustinheestand/godi/source"
 )
 
-// caseGroupTag is the shared fx MultiBinder group tag used by Dispatch,
-// DispatchOnly, ProvideCase, and MapCase. Because Uber dig keys value groups by
-// (groupName, elementType), distinct (Iface, T) pairs never collide even when
-// sharing this single tag.
-const caseGroupTag = `group:"godi_scope_cases"`
+// ErrMissingDispatchCase is returned at fx startup by Dispatch or DispatchOnly
+// when a registered concrete scope implements the dispatch table's interface
+// scope without a matching case (or sync fallback for Dispatch).
+var ErrMissingDispatchCase = errors.New("fxscope: missing dispatch case")
+
+const (
+	// caseGroupTag is the shared fx MultiBinder group tag used by Dispatch,
+	// DispatchOnly, ProvideCase, and MapCase. Because Uber dig keys value groups
+	// by (groupName, elementType), distinct (Iface, T) pairs never collide even
+	// when sharing this single tag.
+	caseGroupTag = `group:"godi_scope_cases"`
+
+	// scopeGroupTag collects concrete scope types registered via RegisterScope,
+	// ProvideCase, MapCase, From, and Map so Dispatch and DispatchOnly can verify
+	// exhaustiveness at fx startup.
+	scopeGroupTag = `group:"godi_concrete_scopes"`
+)
+
+type registeredScope struct {
+	concreteType reflect.Type
+}
+
+// RegisterScope declares concrete scope type Concrete in fx so every wired
+// Dispatch and DispatchOnly table verifies at startup that Concrete is covered
+// for every polymorphic scope interface it implements.
+//
+// ProvideCase, MapCase, From, and Map register concrete scopes automatically;
+// call RegisterScope explicitly alongside RPC handlers (or sync-only concrete
+// scopes) so completely unwired scopes are caught at fx startup too.
+//
+// Calling RegisterScope multiple times for the same concrete type is safe
+// (registrations are deduplicated). Passing an interface type returns an
+// fx.Error.
+func RegisterScope[Concrete scope.Scope]() fx.Option {
+	ct := reflect.TypeFor[Concrete]()
+	if ct.Kind() == reflect.Interface {
+		return fx.Error(fmt.Errorf("fxscope.RegisterScope: %s must be a concrete scope type, not an interface", ct))
+	}
+	return provideConcreteScope(ct)
+}
+
+func provideConcreteScope(ct reflect.Type) fx.Option {
+	return fx.Provide(
+		fx.Annotate(
+			func() registeredScope {
+				return registeredScope{concreteType: ct}
+			},
+			fx.ResultTags(scopeGroupTag),
+		),
+	)
+}
+
+func maybeProvideConcreteScope[S scope.Scope]() fx.Option {
+	st := reflect.TypeFor[S]()
+	if st.Kind() == reflect.Interface {
+		return fx.Options()
+	}
+	return provideConcreteScope(st)
+}
 
 // Dispatch provides a source.Source[Iface, T] that routes each call lazily by
 // concrete scope type:
@@ -50,9 +109,14 @@ const caseGroupTag = `group:"godi_scope_cases"`
 // Sync and T are inferred from syncFn, allowing concise interface method
 // expressions such as fxscope.Dispatch[AuthorScope](SyncAuthorScope.AuthorHandle).
 //
+// At fx startup, Dispatch verifies that every concrete scope registered via
+// RegisterScope, ProvideCase, MapCase, From, or Map that implements Iface
+// either has a registered case or implements Sync, failing with
+// ErrMissingDispatchCase if any are uncovered.
+//
 // Misconfiguration (nil syncFn, non-interface Iface or Sync, Sync not
-// implementing Iface, or duplicate cases) is reported via fx.Error / fx startup
-// errors rather than panicking.
+// implementing Iface, duplicate cases, or missing cases for registered concrete
+// scopes) is reported via fx.Error / fx startup errors rather than panicking.
 func Dispatch[Iface scope.Scope, Sync scope.Scope, T any](
 	syncFn func(Sync) T,
 ) fx.Option {
@@ -72,8 +136,8 @@ func Dispatch[Iface scope.Scope, Sync scope.Scope, T any](
 	}
 	return fx.Provide(
 		fx.Annotate(
-			func(cases []scope.Case[Iface, T]) (source.Source[Iface, T], error) {
-				return scope.Dispatch(cases, func(_ context.Context, s Iface) (T, error) {
+			func(cases []scope.Case[Iface, T], scopes []registeredScope) (source.Source[Iface, T], error) {
+				src, err := scope.Dispatch(cases, func(_ context.Context, s Iface) (T, error) {
 					if syncScope, ok := any(s).(Sync); ok {
 						return syncFn(syncScope), nil
 					}
@@ -81,8 +145,15 @@ func Dispatch[Iface scope.Scope, Sync scope.Scope, T any](
 					return zero, fmt.Errorf("%w: %T neither implements %s nor has a registered case",
 						scope.ErrUnhandledScope, s, st)
 				})
+				if err != nil {
+					return nil, err
+				}
+				if err := verifyExhaustive[Iface, T]("fxscope.Dispatch", cases, scopes, st); err != nil {
+					return nil, err
+				}
+				return src, nil
 			},
-			fx.ParamTags(caseGroupTag),
+			fx.ParamTags(caseGroupTag, scopeGroupTag),
 		),
 	)
 }
@@ -92,8 +163,13 @@ func Dispatch[Iface scope.Scope, Sync scope.Scope, T any](
 // error wrapping scope.ErrUnhandledScope for any concrete scope without a
 // registered case.
 //
-// Misconfiguration (non-interface Iface or duplicate cases) is reported via
-// fx.Error / fx startup errors rather than panicking.
+// At fx startup, DispatchOnly verifies that every concrete scope registered via
+// RegisterScope, ProvideCase, MapCase, From, or Map that implements Iface has a
+// registered case, failing with ErrMissingDispatchCase if any are missing.
+//
+// Misconfiguration (non-interface Iface, duplicate cases, or missing cases for
+// registered concrete scopes) is reported via fx.Error / fx startup errors
+// rather than panicking.
 func DispatchOnly[Iface scope.Scope, T any]() fx.Option {
 	it := reflect.TypeFor[Iface]()
 	if it.Kind() != reflect.Interface {
@@ -101,10 +177,17 @@ func DispatchOnly[Iface scope.Scope, T any]() fx.Option {
 	}
 	return fx.Provide(
 		fx.Annotate(
-			func(cases []scope.Case[Iface, T]) (source.Source[Iface, T], error) {
-				return scope.Dispatch(cases, nil)
+			func(cases []scope.Case[Iface, T], scopes []registeredScope) (source.Source[Iface, T], error) {
+				src, err := scope.Dispatch(cases, nil)
+				if err != nil {
+					return nil, err
+				}
+				if err := verifyExhaustive[Iface, T]("fxscope.DispatchOnly", cases, scopes, nil); err != nil {
+					return nil, err
+				}
+				return src, nil
 			},
-			fx.ParamTags(caseGroupTag),
+			fx.ParamTags(caseGroupTag, scopeGroupTag),
 		),
 	)
 }
@@ -138,6 +221,7 @@ func ProvideCase[Iface scope.Scope, M any, Concrete scope.Scope, T any](
 				fx.ResultTags(caseGroupTag),
 			),
 		),
+		provideConcreteScope(reflect.TypeFor[Concrete]()),
 	)
 }
 
@@ -155,11 +239,14 @@ func From[S scope.Scope, T any](
 		return fx.Error(errors.New("fxscope.From: nil fn"))
 	}
 	allOpts := withDefaultName(fn, opts)
-	return fx.Provide(func() source.Source[S, T] {
-		return scope.Memoize(func(_ context.Context, s S) (T, error) {
-			return fn(s)
-		}, allOpts...)
-	})
+	return fx.Options(
+		fx.Provide(func() source.Source[S, T] {
+			return scope.Memoize(func(_ context.Context, s S) (T, error) {
+				return fn(s)
+			}, allOpts...)
+		}),
+		maybeProvideConcreteScope[S](),
+	)
 }
 
 // Map lifts a fallible pure transform fn (In -> (Out, error)) into a memoized
@@ -177,16 +264,19 @@ func Map[S scope.Scope, In, Out any](
 		return fx.Error(errors.New("fxscope.Map: nil fn"))
 	}
 	allOpts := withDefaultName(fn, opts)
-	return fx.Provide(func(in source.Source[S, In]) source.Source[S, Out] {
-		return scope.Memoize(func(ctx context.Context, s S) (Out, error) {
-			v, err := in(ctx, s)
-			if err != nil {
-				var zero Out
-				return zero, err
-			}
-			return fn(v)
-		}, allOpts...)
-	})
+	return fx.Options(
+		fx.Provide(func(in source.Source[S, In]) source.Source[S, Out] {
+			return scope.Memoize(func(ctx context.Context, s S) (Out, error) {
+				v, err := in(ctx, s)
+				if err != nil {
+					var zero Out
+					return zero, err
+				}
+				return fn(v)
+			}, allOpts...)
+		}),
+		maybeProvideConcreteScope[S](),
+	)
 }
 
 // MapPure lifts an infallible pure transform fn (In -> Out) into a memoized
@@ -234,6 +324,49 @@ func MapCase[Iface, Concrete scope.Scope, In, Out any](
 			),
 		),
 	)
+}
+
+func verifyExhaustive[Iface scope.Scope, T any](
+	caller string,
+	cases []scope.Case[Iface, T],
+	scopes []registeredScope,
+	syncType reflect.Type,
+) error {
+	it := reflect.TypeFor[Iface]()
+	covered := make(map[reflect.Type]bool, len(cases))
+	for _, c := range cases {
+		covered[c.ConcreteType()] = true
+	}
+	seen := make(map[reflect.Type]bool, len(scopes))
+	var missing []string
+	for _, rs := range scopes {
+		ct := rs.concreteType
+		if seen[ct] {
+			continue
+		}
+		seen[ct] = true
+		if !ct.Implements(it) {
+			continue
+		}
+		if covered[ct] {
+			continue
+		}
+		if syncType != nil && ct.Implements(syncType) {
+			continue
+		}
+		missing = append(missing, ct.String())
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	slices.Sort(missing)
+	srcDesc := fmt.Sprintf("Source[%s, %s]", it, reflect.TypeFor[T]())
+	if syncType != nil {
+		return fmt.Errorf("%w (%s for %s): concrete scope(s) %s implement %s without implementing %s or registering a case",
+			ErrMissingDispatchCase, caller, srcDesc, strings.Join(missing, ", "), it, syncType)
+	}
+	return fmt.Errorf("%w (%s for %s): concrete scope(s) %s implement %s without a registered case",
+		ErrMissingDispatchCase, caller, srcDesc, strings.Join(missing, ", "), it)
 }
 
 func validateCaseTypes[Iface, Concrete scope.Scope](caller string) error {

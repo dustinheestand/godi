@@ -129,3 +129,42 @@ func TestBoundaryArtifactID_extractsFromArtifactScope(t *testing.T) {
 		t.Fatalf("ArtifactID mismatch (-want +got):\n%s", diff)
 	}
 }
+
+func TestBoundaryAuthorHandle_failsStartupWhenRegisteredScopeMissingCase(t *testing.T) {
+	var dst source.Source[AuthorScope, domain.AuthorHandle]
+	app := fx.New(
+		fx.NopLogger,
+		boundaryInputsModule(),
+		fxscope.RegisterScope[unhandledAuthorScope](),
+		fx.Populate(&dst),
+	)
+	if !errors.Is(app.Err(), fxscope.ErrMissingDispatchCase) {
+		t.Fatalf("got err %v, want ErrMissingDispatchCase", app.Err())
+	}
+}
+
+func TestBoundaryEnvironment_failsStartupWhenRegisteredScopeMissingCase(t *testing.T) {
+	var dst source.Source[GateScope, domain.Environment]
+	app := fx.New(
+		fx.NopLogger,
+		boundaryInputsModule(),
+		fxscope.RegisterScope[unhandledGateScope](),
+		fx.Populate(&dst),
+	)
+	if !errors.Is(app.Err(), fxscope.ErrMissingDispatchCase) {
+		t.Fatalf("got err %v, want ErrMissingDispatchCase", app.Err())
+	}
+}
+
+func TestBoundaryArtifactIDs_failsStartupWhenRegisteredScopeMissingCase(t *testing.T) {
+	var dst source.Source[GateScope, []domain.ArtifactID]
+	app := fx.New(
+		fx.NopLogger,
+		boundaryInputsModule(),
+		fxscope.RegisterScope[unhandledGateScope](),
+		fx.Populate(&dst),
+	)
+	if !errors.Is(app.Err(), fxscope.ErrMissingDispatchCase) {
+		t.Fatalf("got err %v, want ErrMissingDispatchCase", app.Err())
+	}
+}

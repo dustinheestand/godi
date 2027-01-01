@@ -72,6 +72,10 @@ func (unhandledScope) ThisIsAScope(source.ScopeMarker) {}
 func (unhandledScope) isAuthorScope(authorScopeMarker) {}
 func (unhandledScope) isEnvScope(envScopeMarker)       {}
 
+type unrelatedConcreteScope struct{}
+
+func (unrelatedConcreteScope) ThisIsAScope(source.ScopeMarker) {}
+
 type asyncAuthorModule struct {
 	fx.In
 	Prefix string
@@ -356,6 +360,11 @@ func TestValidationReturnsFxError(t *testing.T) {
 			}(),
 			wantSub: "does not implement",
 		},
+		{
+			name:    "RegisterScope interface type",
+			opt:     fxscope.RegisterScope[authorScope](),
+			wantSub: "must be a concrete scope type",
+		},
 	}
 
 	for _, tc := range cases {
@@ -370,4 +379,173 @@ func TestValidationReturnsFxError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDispatchOnly_startupExhaustiveness(t *testing.T) {
+	t.Run("missing case for explicitly registered scope fails startup", func(t *testing.T) {
+		var envSrc source.Source[envScope, envName]
+		app := fx.New(
+			fx.NopLogger,
+			fxscope.DispatchOnly[envScope, envName](),
+			fxscope.RegisterScope[unhandledScope](),
+			fxscope.RegisterScope[unhandledScope](), // duplicate registration deduplicated
+			fxscope.RegisterScope[unrelatedConcreteScope](),
+			fx.Populate(&envSrc),
+		)
+		err := app.Err()
+		if !errors.Is(err, fxscope.ErrMissingDispatchCase) {
+			t.Fatalf("got err %v, want ErrMissingDispatchCase", err)
+		}
+		for _, want := range []string{"fxscope.DispatchOnly", "fxscope_test.unhandledScope", "fxscope_test.envScope"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("err %q missing substring %q", err.Error(), want)
+			}
+		}
+	})
+
+	t.Run("missing case for scope auto-registered via ProvideCase on another interface fails startup", func(t *testing.T) {
+		var envSrc source.Source[envScope, envName]
+		app := fx.New(
+			fx.NopLogger,
+			fx.Supply("author:"),
+			fxscope.DispatchOnly[envScope, envName](),
+			fxscope.ProvideCase[authorScope](asyncAuthorModule.produce),
+			fx.Populate(&envSrc),
+		)
+		err := app.Err()
+		if !errors.Is(err, fxscope.ErrMissingDispatchCase) {
+			t.Fatalf("got err %v, want ErrMissingDispatchCase", err)
+		}
+		if !strings.Contains(err.Error(), "fxscope_test.asyncScope") {
+			t.Fatalf("err %q missing asyncScope", err.Error())
+		}
+	})
+
+	t.Run("missing case for scope auto-registered via From fails startup", func(t *testing.T) {
+		var envSrc source.Source[envScope, envName]
+		app := fx.New(
+			fx.NopLogger,
+			fxscope.DispatchOnly[envScope, envName](),
+			fxscope.From(decodeRawTicket),
+			fx.Populate(&envSrc),
+		)
+		err := app.Err()
+		if !errors.Is(err, fxscope.ErrMissingDispatchCase) {
+			t.Fatalf("got err %v, want ErrMissingDispatchCase", err)
+		}
+	})
+
+	t.Run("multiple missing scopes are sorted and deduplicated", func(t *testing.T) {
+		var envSrc source.Source[envScope, envName]
+		app := fx.New(
+			fx.NopLogger,
+			fxscope.DispatchOnly[envScope, envName](),
+			fxscope.RegisterScope[unhandledScope](),
+			fxscope.RegisterScope[simpleScope](),
+			fxscope.RegisterScope[unhandledScope](),
+			fx.Populate(&envSrc),
+		)
+		err := app.Err()
+		if !errors.Is(err, fxscope.ErrMissingDispatchCase) {
+			t.Fatalf("got err %v, want ErrMissingDispatchCase", err)
+		}
+		wantOrder := "fxscope_test.simpleScope, fxscope_test.unhandledScope"
+		if !strings.Contains(err.Error(), wantOrder) {
+			t.Fatalf("err %q missing sorted list %q", err.Error(), wantOrder)
+		}
+	})
+
+	t.Run("fully covered scopes pass startup including unrelated scopes", func(t *testing.T) {
+		var envSrc source.Source[envScope, envName]
+		app := fxtest.New(t,
+			fx.NopLogger,
+			fxscope.DispatchOnly[envScope, envName](),
+			fxscope.RegisterScope[asyncScope](),
+			fxscope.RegisterScope[unrelatedConcreteScope](),
+			fxscope.ProvideCase[envScope](asyncEnvModule.produce),
+			fx.Populate(&envSrc),
+		)
+		app.RequireStart()
+		defer app.RequireStop()
+	})
+}
+
+func TestDispatch_startupExhaustiveness(t *testing.T) {
+	t.Run("sync fallback satisfies registered concrete scope without explicit case", func(t *testing.T) {
+		var authorSrc source.Source[authorScope, authorHandle]
+		app := fxtest.New(t,
+			fx.NopLogger,
+			fx.Supply("author:"),
+			fxscope.Dispatch[authorScope](syncAuthorScope.Author),
+			fxscope.RegisterScope[simpleScope](),
+			fxscope.RegisterScope[asyncScope](),
+			fxscope.RegisterScope[unrelatedConcreteScope](),
+			fxscope.ProvideCase[authorScope](asyncAuthorModule.produce),
+			fx.Populate(&authorSrc),
+		)
+		app.RequireStart()
+		defer app.RequireStop()
+	})
+
+	t.Run("non-sync registered scope without case fails startup", func(t *testing.T) {
+		var authorSrc source.Source[authorScope, authorHandle]
+		app := fx.New(
+			fx.NopLogger,
+			fxscope.Dispatch[authorScope](syncAuthorScope.Author),
+			fxscope.RegisterScope[simpleScope](),
+			fxscope.RegisterScope[unhandledScope](),
+			fx.Populate(&authorSrc),
+		)
+		err := app.Err()
+		if !errors.Is(err, fxscope.ErrMissingDispatchCase) {
+			t.Fatalf("got err %v, want ErrMissingDispatchCase", err)
+		}
+		for _, want := range []string{"fxscope.Dispatch", "fxscope_test.unhandledScope", "fxscope_test.syncAuthorScope"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("err %q missing substring %q", err.Error(), want)
+			}
+		}
+	})
+}
+
+func TestDispatchAndDispatchOnly_duplicateCaseFailsStartup(t *testing.T) {
+	t.Run("Dispatch", func(t *testing.T) {
+		var envSrc source.Source[envScope, envName]
+		dupCase := fx.Provide(fx.Annotate(
+			func() (scope.Case[envScope, envName], error) {
+				return scope.For[envScope](source.Const[asyncScope](envName("dup")))
+			},
+			fx.ResultTags(`group:"godi_scope_cases"`),
+		))
+		app := fx.New(
+			fx.NopLogger,
+			fxscope.Dispatch[envScope](syncEnvScope.Env),
+			fxscope.ProvideCase[envScope](asyncEnvModule.produce),
+			dupCase,
+			fx.Populate(&envSrc),
+		)
+		if err := app.Err(); err == nil || !strings.Contains(err.Error(), "duplicate Case") {
+			t.Fatalf("got err %v, want duplicate Case", err)
+		}
+	})
+
+	t.Run("DispatchOnly", func(t *testing.T) {
+		var envSrc source.Source[envScope, envName]
+		dupCase := fx.Provide(fx.Annotate(
+			func() (scope.Case[envScope, envName], error) {
+				return scope.For[envScope](source.Const[asyncScope](envName("dup")))
+			},
+			fx.ResultTags(`group:"godi_scope_cases"`),
+		))
+		app := fx.New(
+			fx.NopLogger,
+			fxscope.DispatchOnly[envScope, envName](),
+			fxscope.ProvideCase[envScope](asyncEnvModule.produce),
+			dupCase,
+			fx.Populate(&envSrc),
+		)
+		if err := app.Err(); err == nil || !strings.Contains(err.Error(), "duplicate Case") {
+			t.Fatalf("got err %v, want duplicate Case", err)
+		}
+	})
 }

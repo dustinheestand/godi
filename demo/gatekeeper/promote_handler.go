@@ -8,6 +8,7 @@ import (
 
 	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/demo/wire"
+	"github.com/dustinheestand/godi/fxscope"
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
 )
@@ -26,7 +27,10 @@ type promoteHandlerModule struct {
 }
 
 func providePromoteHandler() fx.Option {
-	return fx.Provide(func(m promoteHandlerModule) promoteFunc { return m.handle })
+	return fx.Options(
+		fxscope.RegisterScope[PromoteScope](),
+		fx.Provide(func(m promoteHandlerModule) promoteFunc { return m.handle }),
+	)
 }
 
 func (m promoteHandlerModule) handle(ctx context.Context, req wire.InboundRequest) (wire.PromoteResponse, error) {

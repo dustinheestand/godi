@@ -8,6 +8,7 @@ import (
 
 	"github.com/dustinheestand/godi/demo/domain"
 	"github.com/dustinheestand/godi/demo/wire"
+	"github.com/dustinheestand/godi/fxscope"
 	"github.com/dustinheestand/godi/scope"
 	"github.com/dustinheestand/godi/source"
 )
@@ -20,7 +21,10 @@ type dryRunHandlerModule struct {
 }
 
 func provideDryRunHandler() fx.Option {
-	return fx.Provide(func(m dryRunHandlerModule) dryRunFunc { return m.handle })
+	return fx.Options(
+		fxscope.RegisterScope[DryRunScope](),
+		fx.Provide(func(m dryRunHandlerModule) dryRunFunc { return m.handle }),
+	)
 }
 
 func (m dryRunHandlerModule) handle(ctx context.Context, req wire.InboundRequest) (wire.DryRunResponse, error) {
