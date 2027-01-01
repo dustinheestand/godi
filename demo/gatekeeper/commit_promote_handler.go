@@ -17,13 +17,15 @@ type commitPromoteFunc func(ctx context.Context, req wire.InboundRequest) (wire.
 
 // commitPromoteHandlerModule serves POST /webhooks/git-tag. Entering
 // CommitPromoteScope once shares its singleflight cache across all
-// CommitPromoteScope, AuthorScope, and GateScope sources automatically.
+// CommitPromoteScope, AuthorScope, and GateScope sources automatically, and
+// entering PromotedScope after commit derives the post-write PromotionAudit.
 type commitPromoteHandlerModule struct {
 	fx.In
 	Decision  source.Source[GateScope, domain.GateDecision]
 	Artifacts source.Source[GateScope, []domain.ArtifactID]
 	Ticket    source.Source[CommitPromoteScope, domain.TicketID]
 	Record    RecordPromotionFunc
+	Audit     source.Source[PromotedScope, domain.PromotionAudit]
 }
 
 func provideCommitPromoteHandler() fx.Option {
@@ -64,8 +66,16 @@ func (m commitPromoteHandlerModule) handle(ctx context.Context, req wire.Inbound
 	if err != nil {
 		return wire.PromoteResponse{}, fmt.Errorf("commit promote: %w", err)
 	}
+
+	post := PromotedScope{Pre: s, Receipt: receipt}
+	postCtx := scope.Enter(ctx, post)
+	audit, err := m.Audit(postCtx, post)
+	if err != nil {
+		return wire.PromoteResponse{}, fmt.Errorf("commit promote: %w", err)
+	}
 	return wire.PromoteResponse{
 		Decision: decision,
 		Receipt:  &receipt,
+		Audit:    &audit,
 	}, nil
 }

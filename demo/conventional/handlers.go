@@ -96,7 +96,7 @@ func (s *Service) handleDryRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	decision, err := s.evaluateGate(r.Context(), evaluateInput{
+	eval, err := s.evaluateGate(r.Context(), evaluateInput{
 		artifacts:     artifacts,
 		resolveAuthor: func(context.Context) (domain.AuthorHandle, error) { return domain.AuthorHandle(author), nil },
 		resolveEnv:    func(context.Context) (domain.Environment, error) { return env, nil },
@@ -105,7 +105,7 @@ func (s *Service) handleDryRun(w http.ResponseWriter, r *http.Request) {
 		writeHTTPError(w, err)
 		return
 	}
-	wire.WriteJSON(w, http.StatusOK, wire.DryRunResponse{Decision: decision})
+	wire.WriteJSON(w, http.StatusOK, wire.DryRunResponse{Decision: eval.decision})
 }
 
 func (s *Service) handlePromote(w http.ResponseWriter, r *http.Request) {
@@ -149,7 +149,7 @@ func (s *Service) handlePromote(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	decision, err := s.evaluateGate(r.Context(), evaluateInput{
+	eval, err := s.evaluateGate(r.Context(), evaluateInput{
 		artifacts:     artifacts,
 		resolveAuthor: func(context.Context) (domain.AuthorHandle, error) { return domain.AuthorHandle(author), nil },
 		resolveEnv: func(ctx context.Context) (domain.Environment, error) {
@@ -163,16 +163,16 @@ func (s *Service) handlePromote(w http.ResponseWriter, r *http.Request) {
 		writeHTTPError(w, err)
 		return
 	}
-	if !decision.Allowed {
-		wire.WriteJSON(w, http.StatusOK, wire.PromoteResponse{Decision: decision})
+	if !eval.decision.Allowed {
+		wire.WriteJSON(w, http.StatusOK, wire.PromoteResponse{Decision: eval.decision})
 		return
 	}
 
 	receipt, err := s.ledger.RecordPromotion(r.Context(), ledger.RecordInput{
-		Env:         decision.TargetEnv,
+		Env:         eval.decision.TargetEnv,
 		ArtifactIDs: artifacts,
-		PromotedBy:  decision.Initiator,
-		ApprovedBy:  decision.RequestedBy,
+		PromotedBy:  eval.decision.Initiator,
+		ApprovedBy:  eval.decision.RequestedBy,
 		TicketID:    ticket,
 		Now:         s.now(),
 	})
@@ -180,7 +180,12 @@ func (s *Service) handlePromote(w http.ResponseWriter, r *http.Request) {
 		writeHTTPError(w, err)
 		return
 	}
-	wire.WriteJSON(w, http.StatusOK, wire.PromoteResponse{Decision: decision, Receipt: &receipt})
+	audit := s.buildPromotionAudit(eval, receipt)
+	wire.WriteJSON(w, http.StatusOK, wire.PromoteResponse{
+		Decision: eval.decision,
+		Receipt:  &receipt,
+		Audit:    &audit,
+	})
 }
 
 func (s *Service) handleCommitPromote(w http.ResponseWriter, r *http.Request) {
@@ -216,7 +221,7 @@ func (s *Service) handleCommitPromote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	decision, err := s.evaluateGate(r.Context(), evaluateInput{
+	eval, err := s.evaluateGate(r.Context(), evaluateInput{
 		artifacts: artifacts,
 		resolveAuthor: func(ctx context.Context) (domain.AuthorHandle, error) {
 			rec, err := s.gitRepo.LookupCommit(ctx, sha)
@@ -231,8 +236,8 @@ func (s *Service) handleCommitPromote(w http.ResponseWriter, r *http.Request) {
 		writeHTTPError(w, err)
 		return
 	}
-	if !decision.Allowed {
-		wire.WriteJSON(w, http.StatusOK, wire.PromoteResponse{Decision: decision})
+	if !eval.decision.Allowed {
+		wire.WriteJSON(w, http.StatusOK, wire.PromoteResponse{Decision: eval.decision})
 		return
 	}
 
@@ -243,10 +248,10 @@ func (s *Service) handleCommitPromote(w http.ResponseWriter, r *http.Request) {
 	}
 
 	receipt, err := s.ledger.RecordPromotion(r.Context(), ledger.RecordInput{
-		Env:         decision.TargetEnv,
+		Env:         eval.decision.TargetEnv,
 		ArtifactIDs: artifacts,
-		PromotedBy:  decision.Initiator,
-		ApprovedBy:  decision.RequestedBy,
+		PromotedBy:  eval.decision.Initiator,
+		ApprovedBy:  eval.decision.RequestedBy,
 		TicketID:    domain.TicketID(ticketStr),
 		Now:         s.now(),
 	})
@@ -254,7 +259,12 @@ func (s *Service) handleCommitPromote(w http.ResponseWriter, r *http.Request) {
 		writeHTTPError(w, err)
 		return
 	}
-	wire.WriteJSON(w, http.StatusOK, wire.PromoteResponse{Decision: decision, Receipt: &receipt})
+	audit := s.buildPromotionAudit(eval, receipt)
+	wire.WriteJSON(w, http.StatusOK, wire.PromoteResponse{
+		Decision: eval.decision,
+		Receipt:  &receipt,
+		Audit:    &audit,
+	})
 }
 
 func (s *Service) handleBatchCheck(w http.ResponseWriter, r *http.Request) {

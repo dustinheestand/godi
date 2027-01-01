@@ -717,4 +717,122 @@ func Run(t *testing.T, newHandler Factory) {
 			t.Fatalf("oversized status = %d, want 413", bigRec.Code)
 		}
 	})
+
+	t.Run("PostWriteAudit_combinesReceiptPostCommitLedgerAndCachedPreWriteData", func(t *testing.T) {
+		h := newHarness(t, newHandler, wire.DefaultMaxBodyBytes)
+		sha := h.git.SeedCommit("alice@example.com")
+		h.dir.SeedEmail("alice@example.com", "alice")
+		h.dir.SeedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+		h.pf.SetFreezeWindow(domain.FreezeWindow{
+			Start:  h.now.Add(-1 * time.Hour),
+			End:    h.now.Add(2 * time.Hour),
+			Reason: "holiday prod freeze",
+		})
+		for _, id := range []domain.ArtifactID{"api@v1", "worker@v1"} {
+			d := "sha256:" + string(id)
+			h.art.SeedArtifact(domain.ArtifactRecord{
+				ID:        id,
+				Digest:    d,
+				CommitSHA: sha,
+				BuiltBy:   "alice",
+				KeyID:     "releng-2026",
+				Signature: h.ks.Sign("releng-2026", d),
+				CreatedAt: h.now.Add(-1 * time.Hour),
+			})
+			h.art.SeedVulnReport(d, domain.VulnReport{ArtifactID: id})
+		}
+
+		// Blocked promotion produces neither Receipt nor Audit.
+		blockedRec := h.post(t, "/v1/releases/REL-BLK/promote",
+			`{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"prod"}}`,
+			map[string]string{auth.HeaderCallerSubject: "ci", auth.HeaderCallerTeam: "platform"},
+		)
+		if blockedRec.Code != http.StatusOK {
+			t.Fatalf("blocked status = %d, body = %s", blockedRec.Code, blockedRec.Body.String())
+		}
+		var blocked wire.PromoteResponse
+		if err := json.Unmarshal(blockedRec.Body.Bytes(), &blocked); err != nil {
+			t.Fatalf("unmarshal blocked: %v", err)
+		}
+		if blocked.Decision.Allowed || blocked.Receipt != nil || blocked.Audit != nil {
+			t.Fatalf("expected blocked promotion with nil Receipt and Audit, got %+v", blocked)
+		}
+
+		// Oncall maintainer emergency override during freeze commits and populates Audit.
+		emgRec := h.post(t, "/v1/releases/REL-EMG/promote",
+			`{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"prod"}}`,
+			map[string]string{auth.HeaderCallerSubject: "sre-alice", auth.HeaderCallerTeam: "oncall"},
+		)
+		if emgRec.Code != http.StatusOK {
+			t.Fatalf("emergency status = %d, body = %s", emgRec.Code, emgRec.Body.String())
+		}
+		var emg wire.PromoteResponse
+		if err := json.Unmarshal(emgRec.Body.Bytes(), &emg); err != nil {
+			t.Fatalf("unmarshal emergency: %v", err)
+		}
+		wantEmgAudit := &domain.PromotionAudit{
+			PromotionID:       "promo-0001",
+			LedgerVersion:     1,
+			TicketID:          "REL-EMG",
+			TargetEnv:         domain.EnvProd,
+			Initiator:         "alice",
+			InitiatorRisk:     0,
+			EmergencyOverride: true,
+			EnvPromotionCount: 1,
+			Artifacts: []domain.PromotedArtifactAudit{
+				{ArtifactID: "api@v1", Digest: "sha256:api@v1", CommitSHA: sha, BuiltBy: "alice"},
+			},
+		}
+		if diff := cmp.Diff(wantEmgAudit, emg.Audit); diff != "" {
+			t.Fatalf("emergency Audit mismatch (-want +got):\n%s", diff)
+		}
+		// 2 requests so far (blocked + emergency): 1 lookup per request, 0 extra post-write calls.
+		if h.dir.AuthorLookupCount("alice") != 2 {
+			t.Fatalf("expected 2 author lookups across 2 requests, got %d", h.dir.AuthorLookupCount("alice"))
+		}
+		if h.pf.ReadCount() != 2 {
+			t.Fatalf("expected 2 freeze.json reads across 2 requests, got %d", h.pf.ReadCount())
+		}
+		if h.art.ArtifactLookupCount("api@v1") != 2 {
+			t.Fatalf("expected 2 artifact lookups across 2 requests, got %d", h.art.ArtifactLookupCount("api@v1"))
+		}
+
+		// Second prod promotion via git-tag webhook after freeze clears sees EnvPromotionCount == 2.
+		h.pf.Clear()
+		whRec := h.post(t, "/webhooks/git-tag",
+			`{"ref":"refs/tags/prod/v2.0.0","head_commit":{"id":"`+string(sha)+`"},"artifacts":["worker@v1"]}`,
+			map[string]string{
+				auth.HeaderCallerSubject: "git-webhook",
+				auth.HeaderCallerTeam:    "ci",
+				"X-Webhook-Delivery":     "CI-200",
+			},
+		)
+		if whRec.Code != http.StatusOK {
+			t.Fatalf("webhook status = %d, body = %s", whRec.Code, whRec.Body.String())
+		}
+		var wh wire.PromoteResponse
+		if err := json.Unmarshal(whRec.Body.Bytes(), &wh); err != nil {
+			t.Fatalf("unmarshal webhook: %v", err)
+		}
+		wantWhAudit := &domain.PromotionAudit{
+			PromotionID:       "promo-0002",
+			LedgerVersion:     2,
+			TicketID:          "CI-200",
+			TargetEnv:         domain.EnvProd,
+			Initiator:         "alice",
+			InitiatorRisk:     0,
+			EmergencyOverride: false,
+			EnvPromotionCount: 2,
+			Artifacts: []domain.PromotedArtifactAudit{
+				{ArtifactID: "worker@v1", Digest: "sha256:worker@v1", CommitSHA: sha, BuiltBy: "alice"},
+			},
+		}
+		if diff := cmp.Diff(wantWhAudit, wh.Audit); diff != "" {
+			t.Fatalf("webhook Audit mismatch (-want +got):\n%s", diff)
+		}
+		if h.dir.AuthorLookupCount("alice") != 3 || h.pf.ReadCount() != 3 || h.art.ArtifactLookupCount("worker@v1") != 1 {
+			t.Fatalf("unexpected post-write lookup counts: author=%d freeze=%d worker=%d",
+				h.dir.AuthorLookupCount("alice"), h.pf.ReadCount(), h.art.ArtifactLookupCount("worker@v1"))
+		}
+	})
 }

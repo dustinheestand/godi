@@ -841,12 +841,12 @@
     preservedEl.innerHTML = `
       <div class="section-header" style="margin-bottom:4px;">
         <h3 class="section-title">
-          Behavior Preservation Proof: <span style="color:var(--godi);">${T.preservedGodiUnitTests.length} / ${T.totalStep0GodiUnitTests}</span> Step-0 <code class="mono">godi</code> unit test files had <strong>0 lines changed</strong> across Steps 1 &rarr; 5
+          Behavior Preservation Proof: <span style="color:var(--godi);">${T.preservedGodiUnitTests.length} / ${T.totalStep0GodiUnitTests}</span> Step-0 <code class="mono">godi</code> unit test files had <strong>0 lines changed</strong> across Steps 1 &rarr; 6
         </h3>
         <span class="meta-chip">Step 2 internal refactor: <strong>0 existing integration tests edited</strong></span>
       </div>
       <p style="margin:0;font-size:0.84rem;color:var(--text-muted);">
-        Passing these ${T.preservedGodiUnitTests.length} untouched unit test files after adding a live freeze policy, extracting <code class="mono">AuthorRiskScore</code>, making <code class="mono">destination.env</code> async, adding <code class="mono">POST /webhooks/git-tag</code>, and introducing 3-lifetime <code class="mono">POST /v1/deployments/batch-check</code> proves existing leaf module contracts never broke.
+        Passing these ${T.preservedGodiUnitTests.length} untouched unit test files after adding a live freeze policy, extracting <code class="mono">AuthorRiskScore</code>, making <code class="mono">destination.env</code> async, adding <code class="mono">POST /webhooks/git-tag</code>, introducing 3-lifetime <code class="mono">POST /v1/deployments/batch-check</code>, and adding the post-write <code class="mono">PromotedScope</code> receipt audit proves existing leaf module contracts never broke.
       </p>
       <div class="preserved-grid">
         ${T.preservedGodiUnitTests.map((name) => `<span class="shield-chip">&#10003; ${esc(name)}</span>`).join("")}
@@ -1222,6 +1222,14 @@
         isLedger: true,
         io: "Durable JSONL file",
       },
+      {
+        id: "promotionAudit",
+        x: 1135, y: 344, w: 175, h: 80,
+        title: "promotionAudit",
+        sub: "PromotedScope (post-write)",
+        matchNodes: ["promotionReceipt", "promotionAudit"],
+        io: "PromotedScope + Ledger read",
+      },
     ];
 
     const edges = [
@@ -1239,6 +1247,7 @@
         ["freezeWindow", "gatePolicies"],
         ["gatePolicies", "gateDecision"],
         ["gateDecision", "ledger"],
+        ["ledger", "promotionAudit"],
       ] : []),
       ["authorTrust", "artifactPolicies"],
       ["targetEnv", "artifactPolicies"],
@@ -1323,6 +1332,7 @@
       { x: 460, label: "3. Shared Graph" },
       { x: 685, label: "4. Pure Policies" },
       { x: 920, label: "5. Fan-In & Write" },
+      { x: 1135, label: "6. Post-Write Scope" },
     ];
 
     const headerSVG = layerHeaders
@@ -1440,7 +1450,7 @@
     el.innerHTML = `
       <div class="card" style="border-top:3px solid var(--conv);">
         <div class="track-head">
-          <h3><i class="dot dot-conv"></i> Conventional Go — Step 5 Steady State</h3>
+          <h3><i class="dot dot-conv"></i> Conventional Go — Step 6 Steady State</h3>
           <span class="commit-pill">demo/conventional/</span>
         </div>
         <div class="kpi-grid" style="margin-top:12px;">
@@ -1468,7 +1478,7 @@
       </div>
       <div class="card" style="border-top:3px solid var(--godi);">
         <div class="track-head">
-          <h3><i class="dot dot-godi"></i> godi Data Graph — Step 5 Steady State</h3>
+          <h3><i class="dot dot-godi"></i> godi Data Graph — Step 6 Steady State</h3>
           <span class="commit-pill">demo/gatekeeper/</span>
         </div>
         <div class="kpi-grid" style="margin-top:12px;">

@@ -1,4 +1,4 @@
-// Command gencompare extracts real Step 0 -> Step 4 git diffs, blast-radius and
+// Command gencompare extracts real Step 0 -> Step 6 git diffs, blast-radius and
 // test-preservation statistics from the parallel evolution/godi and
 // evolution/conventional branches, captures real side-by-side unit test code
 // and reusable outside-world edge fakes, executes the unmodified production
@@ -356,12 +356,34 @@ var stepDefinitions = []stepMeta{
 			"Verifying 3-lifetime deduplication and policy wiring still requires standing up the 7-collaborator integration harness.",
 		},
 	},
+	{
+		Index:       6,
+		ID:          "step-6",
+		ShortTitle:  "Step 6: Post-Write Audit",
+		Title:       "Step 6 — Add post-write PromotionAudit via receipt-carrying PromotedScope",
+		Requirement: "After a promotion commits to the durable JSONL ledger on both POST /v1/releases/{ticket_id}/promote and POST /webhooks/git-tag, return a PromotionAudit combining the receipt, initiator risk score, emergency-override flag (committed during an active prod freeze), post-commit environment promotion count from the ledger, and promoted artifact provenance—with zero redundant outbound lookups.",
+		HonestTakeaway: "Conventional Go widens evaluateGate's return type into a gateEvalResult bag (editing handleDryRun even though DryRun emits no audit) and calls buildPromotionAudit inline. godi models post-write derivation as a distinct PromotedScope{Pre, Receipt} entered only after RecordPromotion succeeds: compile-time causal ordering guarantees post-write nodes cannot run pre-write, s.Pre + ArtifactEntityScope hit pre-write singleflight caches with 0 redundant RPCs, DryRun/BatchCheck and all 8 policies have 0 lines changed, and promotion_audit_test.go tests real fx wiring + post-commit ledger counting with ONLY ledgertest.",
+		WinnerBadge: "godi: compile-time post-write scope",
+		WinnerSide:  "godi",
+		CollabTestGodi: "1 (ledgertest only)",
+		CollabTestConv: "7 collabs + full HTTP promote",
+		HighlightsGodi: []string{
+			"PromotedScope{Pre: GateScope, Receipt: PromotionReceipt} enforces post-write ordering at compile time: promotionAuditModule cannot run before RecordPromotion returns a receipt.",
+			"Zero redundant I/O: s.Pre (AuthorRiskScore, FreezeWindow) and ArtifactEntityScope (ArtifactRecord) hit pre-write singleflight caches while Ledger.ListPromotions() observes the committed write.",
+			"0 lines changed in DryRun, BatchCheck, gateDecision, all 8 policies, and setUpIntegration; promotion_audit_test.go wires ONLY ledgertest + 3 fakesources.",
+		},
+		HighlightsConv: []string{
+			"Compact prod diff (+83/-20 LOC) inside service.go and handlers.go without defining a new scope type.",
+			"Must widen evaluateGate to return a multi-field gateEvalResult{decision, risk, freeze, artifacts} bag—editing handleDryRun even though DryRun never builds an audit.",
+			"Verifying post-write audit wiring and zero redundant lookups still runs through the full 7-collaborator integration harness.",
+		},
+	},
 }
 
 func main() {
 	repoDir := flag.String("repo", "..", "git repository root containing the evolution branches")
-	godiRef := flag.String("godi-ref", "evolution/godi", "git ref for the 6-step godi evolution branch")
-	convRef := flag.String("conv-ref", "evolution/conventional", "git ref for the 6-step conventional evolution branch")
+	godiRef := flag.String("godi-ref", "evolution/godi", "git ref for the 7-step godi evolution branch")
+	convRef := flag.String("conv-ref", "evolution/conventional", "git ref for the 7-step conventional evolution branch")
 	outPath := flag.String("out", "../docs/data.js", "output JS data bundle path")
 	flag.Parse()
 
@@ -503,6 +525,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 	promoteEnvTestPath := filepath.Join(repoDir, "demo/gatekeeper/promote_env_test.go")
 	commitAuthorTestPath := filepath.Join(repoDir, "demo/gatekeeper/commit_author_test.go")
 	deploymentCheckTestPath := filepath.Join(repoDir, "demo/gatekeeper/deployment_check_test.go")
+	promotionAuditTestPath := filepath.Join(repoDir, "demo/gatekeeper/promotion_audit_test.go")
 
 	convFreezeCode, err := extractGoFunc(convIntegPath, "func TestIntegration_FreezeWindowLiveDiskReload(")
 	if err != nil {
@@ -545,6 +568,15 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 		return testabilityData{}, err
 	}
 	godiBatchCode, err := extractGoSlice(deploymentCheckTestPath, "type deploymentCheckController struct", "func TestDeploymentCheckSource_propagatesUpstreamErrors(")
+	if err != nil {
+		return testabilityData{}, err
+	}
+
+	convAuditCode, err := extractGoFunc(convIntegPath, "func TestIntegration_PostWritePromotionAuditReusesPreWriteLookups(")
+	if err != nil {
+		return testabilityData{}, err
+	}
+	godiAuditCode, err := extractGoSlice(promotionAuditTestPath, "type promotionAuditController struct", "func TestPromotionAuditSource_emergencyOverrideDetection(")
 	if err != nil {
 		return testabilityData{}, err
 	}
@@ -612,7 +644,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 			FakePackage:     "ledgertest.Module(t)",
 			IOModality:      "Durable JSONL file",
 			RealCodeTested:  "Real ledger.Module() + *ledger.Ledger append-only promotions.jsonl & duplicate conflict check in t.TempDir()",
-			UnitTestFile:    "promotion_writer_test.go",
+			UnitTestFile:    "promotion_writer_test.go, promotion_audit_test.go",
 			IntegrationUsed: "integration_test.go (unmodified ServiceModule)",
 		},
 	}
@@ -640,7 +672,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 				Bullets: []string{
 					"7 one-line calls inside setUpIntegration: artifactstest, directorytest, gitrepotest, keystoretest, policyfiletest, ledgertest, clocktest.",
 					"External package gatekeeper_test: tests strictly over http.Handler with zero internal scopes, zero internal handlers, and zero fx.Replace cutoffs.",
-					"Step 1 adds 1 policyfiletest.Module(t) call, Steps 2–3 change 0 lines of setUpIntegration (SeedTicketRoute is already in directorytest), and Step 4 adds 1 gitrepotest.Module(t) call.",
+					"Step 1 adds 1 policyfiletest.Module(t) call, Steps 2–3 and 5–6 change 0 lines of setUpIntegration (SeedTicketRoute is already in directorytest), and Step 4 adds 1 gitrepotest.Module(t) call.",
 				},
 				Code: godiHarnessSnippet,
 			},
@@ -805,6 +837,38 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 					},
 					Verifies: "Real fx wiring, DeploymentScope -> ArtifactScope{Author: parentAuthor, Env: scopeToken} lifetime separation, cache isolation, and error propagation.",
 					Code:     godiBatchCode,
+				},
+			},
+			{
+				StepIndex: 6,
+				Title:     "Step 6: Verifying post-write PromotionAudit & receipt scope",
+				Summary:   "In conventional Go, verifying post-write PromotionAudit derivation and zero redundant lookups goes through the full 7-collaborator integration harness with Ed25519 signing and HTTP promote requests. In godi, promotion_audit_test.go wires ONLY ledgertest + 3 fakesources to verify real fx wiring, post-commit ledger counts, emergency-override boundaries, and upstream error propagation.",
+				Conventional: featureTestSide{
+					File:          "demo/conventional/integration_test.go",
+					FuncName:      "TestIntegration_PostWritePromotionAuditReusesPreWriteLookups",
+					Collaborators: 7,
+					CollaboratorList: []string{
+						"artifacts", "directory", "gitrepo", "keystore", "policyfile", "ledger", "clock",
+					},
+					UnrelatedFixtures: []string{
+						"newIntegrationEnv(t) (HTTP muxes + git init + temp dirs)",
+						"env.seedAuthor(\"alice\") + env.writeFreezeWindow(...)",
+						"env.sign(...) Ed25519 signatures + 2 ArtifactRecords + 2 VulnReports",
+						"2x HTTP POST /v1/releases/.../promote + JSON unmarshal",
+					},
+					Verifies: "Emergency-override detection, post-commit EnvPromotionCount increment, and 0 redundant lookups across the entire HTTP stack.",
+					Code:     convAuditCode,
+				},
+				Godi: featureTestSide{
+					File:             "demo/gatekeeper/promotion_audit_test.go",
+					FuncName:         "setUpPromotionAudit + TestPromotionAuditSource_buildsAuditWithPostCommitLedgerCount",
+					Collaborators:    1,
+					CollaboratorList: []string{"ledger (ledgertest)"},
+					UnrelatedFixtures: []string{
+						"None — no artifacts HTTP, no directory HTTP, no Ed25519 keys, no freeze.json, no HTTP server",
+					},
+					Verifies: "Real fx wiring + real durable *ledger.Ledger: post-commit EnvPromotionCount, pre-write opaqueGateScope/ArtifactEntityScope forwarding, and full struct diff.",
+					Code:     godiAuditCode,
 				},
 			},
 		},
@@ -1125,7 +1189,7 @@ var liveScenarios = []scenarioSpec{
 			auth.HeaderCallerBot:     "true",
 			"X-Webhook-Delivery":     "CI-2026-88",
 		},
-		Description:  "Permissive third-party webhook with no author field: git show -> LookupAuthorByEmail -> LookupAuthor runs in parallel with 3x artifact/Ed25519/vuln fan-out, then appends a JSONL receipt.",
+		Description:  "Permissive third-party webhook with no author field: git show -> LookupAuthorByEmail -> LookupAuthor runs in parallel with 3x artifact/Ed25519/vuln fan-out, appends a JSONL receipt, then enters PromotedScope to build PromotionAudit reusing pre-write singleflight caches (0 extra outbound RPCs).",
 		AuthorHandle: "alice",
 		WantStatus:   http.StatusOK,
 	},
@@ -1140,7 +1204,7 @@ var liveScenarios = []scenarioSpec{
 			auth.HeaderCallerTeam:    "release",
 			auth.HeaderCallerBot:     "true",
 		},
-		Description:  "Omitted destination.env lazily calls Directory.LookupTicketEnv('REL-9001') once across all 3 artifacts and 8 policies (12 coalesced hits), then records to promotions.jsonl.",
+		Description:  "Omitted destination.env lazily calls Directory.LookupTicketEnv('REL-9001') once across all 3 artifacts and 8 policies, records to promotions.jsonl, then enters PromotedScope to derive PromotionAudit hitting pre-write authorRiskScore, freezeWindow, and artifactRecord caches.",
 		AuthorHandle: "alice",
 		WantStatus:   http.StatusOK,
 	},

@@ -218,3 +218,28 @@ type PromotionReceipt struct {
 	RecordedAt    time.Time    `json:"recorded_at"`
 	LedgerVersion int64        `json:"ledger_version"`
 }
+
+// PromotedArtifactAudit records immutable build provenance for one artifact
+// committed in a promotion, derived post-write from the PromotionReceipt and
+// cached pre-write ArtifactRecord data.
+type PromotedArtifactAudit struct {
+	ArtifactID ArtifactID   `json:"artifact_id"`
+	Digest     string       `json:"digest"`
+	CommitSHA  CommitSHA    `json:"commit_sha"`
+	BuiltBy    AuthorHandle `json:"built_by"`
+}
+
+// PromotionAudit is derived inside a post-write PromotedScope after
+// RecordPromotion succeeds. It combines committed receipt metadata, post-write
+// ledger state, and cached pre-write provenance/risk data.
+type PromotionAudit struct {
+	PromotionID       string                  `json:"promotion_id"`
+	LedgerVersion     int64                   `json:"ledger_version"`
+	TicketID          TicketID                `json:"ticket_id"`
+	TargetEnv         Environment             `json:"target_env"`
+	Initiator         AuthorHandle            `json:"initiator"`
+	InitiatorRisk     AuthorRiskScore         `json:"initiator_risk"`
+	EmergencyOverride bool                    `json:"emergency_override"`
+	EnvPromotionCount int                     `json:"env_promotion_count"`
+	Artifacts         []PromotedArtifactAudit `json:"artifacts"`
+}

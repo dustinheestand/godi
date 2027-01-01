@@ -16,14 +16,16 @@ import (
 type promoteFunc func(ctx context.Context, req wire.InboundRequest) (wire.PromoteResponse, error)
 
 // promoteHandlerModule serves POST /v1/releases/{ticket_id}/promote, evaluating
-// the shared GateScope graph and invoking the promotion write handler when
-// allowed. Reading Artifacts and Ticket hits PromoteScope's existing cache.
+// the shared GateScope graph, invoking the promotion write handler when
+// allowed, and then entering the post-write PromotedScope to derive the
+// committed PromotionAudit.
 type promoteHandlerModule struct {
 	fx.In
 	Decision  source.Source[GateScope, domain.GateDecision]
 	Artifacts source.Source[GateScope, []domain.ArtifactID]
 	Ticket    source.Source[PromoteScope, domain.TicketID]
 	Record    RecordPromotionFunc
+	Audit     source.Source[PromotedScope, domain.PromotionAudit]
 }
 
 func providePromoteHandler() fx.Option {
@@ -64,8 +66,16 @@ func (m promoteHandlerModule) handle(ctx context.Context, req wire.InboundReques
 	if err != nil {
 		return wire.PromoteResponse{}, fmt.Errorf("promote release: %w", err)
 	}
+
+	post := PromotedScope{Pre: s, Receipt: receipt}
+	postCtx := scope.Enter(ctx, post)
+	audit, err := m.Audit(postCtx, post)
+	if err != nil {
+		return wire.PromoteResponse{}, fmt.Errorf("promote release: %w", err)
+	}
 	return wire.PromoteResponse{
 		Decision: decision,
 		Receipt:  &receipt,
+		Audit:    &audit,
 	}, nil
 }

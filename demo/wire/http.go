@@ -117,6 +117,7 @@ type DryRunResponse struct {
 type PromoteResponse struct {
 	Decision domain.GateDecision      `json:"decision"`
 	Receipt  *domain.PromotionReceipt `json:"receipt,omitempty"`
+	Audit    *domain.PromotionAudit   `json:"audit,omitempty"`
 }
 
 // BatchCheckResponse is the JSON response body for POST /v1/deployments/batch-check.

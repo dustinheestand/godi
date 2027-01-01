@@ -835,3 +835,46 @@ func TestEnterKeyed_panicsOnInterfaceOrInterfaceContainingScope(t *testing.T) {
 		})
 	}
 }
+
+func TestActiveScopesAndErrScopeNotEntered(t *testing.T) {
+	if got := scope.ActiveScopes(nil); got != nil {
+		t.Fatalf("ActiveScopes(nil) = %v, want nil", got)
+	}
+	if got := scope.ActiveScopes(t.Context()); got != nil {
+		t.Fatalf("ActiveScopes(empty) = %v, want nil", got)
+	}
+
+	// Unentered error with no active scopes reports "(active: none)".
+	if _, err := scope.EnteredCache(t.Context(), parentScope{id: "p"}); !errors.Is(err, scope.ErrScopeNotEntered) || !strings.Contains(err.Error(), "active: none") {
+		t.Fatalf("empty ctx err = %v, want ErrScopeNotEntered with active: none", err)
+	}
+
+	ctx := scope.Enter(t.Context(), parentScope{id: "p"})
+	ctx = scope.EnterKeyed[keyedEntityScope](ctx)
+	ctx = scope.Enter(ctx, childScope{})
+
+	want := []string{
+		"scope_test.parentScope",
+		"scope_test.keyedEntityScope (keyed)",
+		"scope_test.childScope",
+	}
+	got := scope.ActiveScopes(ctx)
+	if len(got) != len(want) {
+		t.Fatalf("ActiveScopes = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("ActiveScopes[%d] = %q, want %q (all=%v)", i, got[i], want[i], got)
+		}
+	}
+
+	// Unentered error lists active scopes in outermost-to-innermost order.
+	_, err := scope.EnteredCache(ctx, asyncScope{raw: "x"})
+	if !errors.Is(err, scope.ErrScopeNotEntered) {
+		t.Fatalf("err = %v, want ErrScopeNotEntered", err)
+	}
+	wantSub := "active: [scope_test.parentScope, scope_test.keyedEntityScope (keyed), scope_test.childScope]"
+	if !strings.Contains(err.Error(), wantSub) {
+		t.Fatalf("err = %q, want substring %q", err.Error(), wantSub)
+	}
+}

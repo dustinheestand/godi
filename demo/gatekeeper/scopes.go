@@ -150,6 +150,21 @@ type ArtifactScope struct {
 
 func (ArtifactScope) ThisIsAScope(source.ScopeMarker) {}
 
+// PromotedScope is a post-write scope that can only be constructed after
+// RecordPromotionFunc succeeds and returns a domain.PromotionReceipt.
+//
+// Holding Pre (GateScope) lets post-write Sources reuse immutable pre-write
+// caches (AuthorRiskScore, FreezeWindow, and ArtifactRecord via the
+// request-keyed ArtifactEntityScope pool) with zero redundant I/O, while
+// Receipt supplies committed write metadata and PromotedScope's own fresh
+// cache isolates post-write reads (such as post-commit Ledger counts).
+type PromotedScope struct {
+	Pre     GateScope
+	Receipt domain.PromotionReceipt
+}
+
+func (PromotedScope) ThisIsAScope(source.ScopeMarker) {}
+
 func boundaryInputsModule() fx.Option {
 	return fx.Options(
 		fxscope.Dispatch[AuthorScope, domain.AuthorHandle](),

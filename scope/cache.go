@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"reflect"
 	"runtime/debug"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,6 +26,49 @@ var ErrScopeNotEntered = errors.New("scope not entered on context")
 // implements (such as GateScope or AuthorScope).
 type scopeCacheKey struct {
 	typ reflect.Type
+}
+
+type activeScopeKey struct{}
+
+type activeScopeNode struct {
+	name   string
+	keyed  bool
+	parent *activeScopeNode
+}
+
+func pushActiveScope(ctx context.Context, name string, keyed bool) context.Context {
+	prev, _ := ctx.Value(activeScopeKey{}).(*activeScopeNode)
+	return context.WithValue(ctx, activeScopeKey{}, &activeScopeNode{
+		name:   name,
+		keyed:  keyed,
+		parent: prev,
+	})
+}
+
+// ActiveScopes returns the names of all scopes currently entered on ctx in
+// outermost-to-innermost order, or nil if ctx is nil or has no entered scopes.
+// Value-keyed scope pools entered via EnterKeyed are suffixed with " (keyed)".
+//
+// Intended for debugging, logging, and diagnostics; ErrScopeNotEntered errors
+// also include ActiveScopes automatically.
+func ActiveScopes(ctx context.Context) []string {
+	if ctx == nil {
+		return nil
+	}
+	head, _ := ctx.Value(activeScopeKey{}).(*activeScopeNode)
+	if head == nil {
+		return nil
+	}
+	var rev []string
+	for n := head; n != nil; n = n.parent {
+		label := n.name
+		if n.keyed {
+			label += " (keyed)"
+		}
+		rev = append(rev, label)
+	}
+	slices.Reverse(rev)
+	return rev
 }
 
 // Enter attaches a fresh memoization cache to ctx keyed by s's concrete
@@ -87,11 +132,13 @@ func EnterKeyed[S interface {
 	if err := validateKeyedScopeType(t); err != nil {
 		panic(err)
 	}
+	name := t.String()
 	p := &keyedScopePool[S]{
-		scopeName: t.String(),
+		scopeName: name,
 		rootCtx:   ctx,
 		caches:    make(map[S]*scopeCache),
 	}
+	ctx = pushActiveScope(ctx, name, true)
 	return context.WithValue(ctx, scopeCacheKey{typ: t}, scopePool(p))
 }
 
@@ -157,11 +204,13 @@ func (p *keyedScopePool[S]) cacheFor(s Scope) *scopeCache {
 }
 
 func enterType(ctx context.Context, t reflect.Type) context.Context {
+	name := t.String()
 	c := &scopeCache{
-		scopeName: t.String(),
+		scopeName: name,
 		rootCtx:   ctx,
 		flights:   make(map[*int]*flight),
 	}
+	ctx = pushActiveScope(ctx, name, false)
 	return context.WithValue(ctx, scopeCacheKey{typ: t}, c)
 }
 
@@ -195,7 +244,10 @@ func lookupCache[S Scope](ctx context.Context, s S) (*scopeCache, error) {
 			return v.cacheFor(s), nil
 		}
 	}
-	return nil, fmt.Errorf("%w: %s", ErrScopeNotEntered, t)
+	if active := ActiveScopes(ctx); len(active) > 0 {
+		return nil, fmt.Errorf("%w: %s (active: [%s])", ErrScopeNotEntered, t, strings.Join(active, ", "))
+	}
+	return nil, fmt.Errorf("%w: %s (active: none)", ErrScopeNotEntered, t)
 }
 
 type scopeCache struct {

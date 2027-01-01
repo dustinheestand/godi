@@ -601,3 +601,55 @@ func TestIntegration_BatchCheckSharesSingleAuthorLookup(t *testing.T) {
 			env.vulnLookups["sha256:api"], env.vulnLookups["sha256:canary"])
 	}
 }
+
+func TestIntegration_PostWritePromotionAuditReusesPreWriteLookups(t *testing.T) {
+	env := newIntegrationEnv(t)
+	env.seedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})
+	env.writeFreezeWindow(domain.FreezeWindow{
+		Start:  env.now.Add(-time.Hour),
+		End:    env.now.Add(2 * time.Hour),
+		Reason: "holiday freeze",
+	})
+	for _, id := range []domain.ArtifactID{"api@v1", "worker@v1"} {
+		d := "sha256:" + string(id)
+		env.seedArtifact(domain.ArtifactRecord{
+			ID: id, Digest: d, CommitSHA: domain.CommitSHA("sha-" + string(id)), BuiltBy: "alice",
+			KeyID: "releng-2026", Signature: env.sign("releng-2026", d), CreatedAt: env.now.Add(-time.Hour),
+		})
+		env.seedVuln(d, domain.VulnReport{ArtifactID: id})
+	}
+
+	oncallHeaders := map[string]string{auth.HeaderCallerSubject: "sre-alice", auth.HeaderCallerTeam: "oncall"}
+
+	// First prod promotion during active freeze (oncall maintainer override).
+	rec1 := env.post("/v1/releases/REL-EMG-1/promote",
+		`{"release":{"initiator":"alice","bundle":{"refs":["api@v1"]}},"destination":{"env":"prod"}}`, oncallHeaders)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec1.Code, rec1.Body.String())
+	}
+	var got1 wire.PromoteResponse
+	if err := json.Unmarshal(rec1.Body.Bytes(), &got1); err != nil {
+		t.Fatalf("unmarshal 1: %v", err)
+	}
+	if got1.Audit == nil || !got1.Audit.EmergencyOverride || got1.Audit.EnvPromotionCount != 1 || len(got1.Audit.Artifacts) != 1 || got1.Audit.Artifacts[0].CommitSHA != "sha-api@v1" {
+		t.Fatalf("unexpected emergency audit: %+v", got1.Audit)
+	}
+	if env.authorLookups["alice"] != 1 || env.artifactLookups["api@v1"] != 1 {
+		t.Fatalf("expected 1 author & 1 artifact lookup, got author=%d artifact=%d", env.authorLookups["alice"], env.artifactLookups["api@v1"])
+	}
+
+	// Second prod promotion after freeze clears increments EnvPromotionCount to 2.
+	env.writeFreezeWindow(domain.FreezeWindow{})
+	rec2 := env.post("/v1/releases/REL-2/promote",
+		`{"release":{"initiator":"alice","bundle":{"refs":["worker@v1"]}},"destination":{"env":"prod"}}`, oncallHeaders)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec2.Code, rec2.Body.String())
+	}
+	var got2 wire.PromoteResponse
+	if err := json.Unmarshal(rec2.Body.Bytes(), &got2); err != nil {
+		t.Fatalf("unmarshal 2: %v", err)
+	}
+	if got2.Audit == nil || got2.Audit.EmergencyOverride || got2.Audit.EnvPromotionCount != 2 {
+		t.Fatalf("unexpected second audit: %+v", got2.Audit)
+	}
+}

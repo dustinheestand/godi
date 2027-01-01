@@ -109,6 +109,7 @@ func ServiceModule() fx.Option {
 		providePromoteEnv(),
 		provideFreezeWindow(),
 		providePromotionWriter(),
+		providePromotionAudit(),
 		provideDryRunHandler(),
 		providePromoteHandler(),
 		provideCommitPromoteHandler(),

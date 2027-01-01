@@ -200,3 +200,13 @@ func ExampleEnterKeyed() {
 	// Output:
 	// record:api@v1 | record:api@v1 | record:web@v1 | computes=2
 }
+
+func ExampleActiveScopes() {
+	ctx := scope.Enter(context.Background(), reqScope{UserID: "alice"})
+	ctx = scope.EnterKeyed[entityScope](ctx)
+	ctx = scope.Enter(ctx, childItemScope{Item: "api@v1"})
+
+	fmt.Println(scope.ActiveScopes(ctx))
+	// Output:
+	// [scope_test.reqScope scope_test.entityScope (keyed) scope_test.childItemScope]
+}

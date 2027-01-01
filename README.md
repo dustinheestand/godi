@@ -38,7 +38,7 @@ Before long you are defining nominal `*Getter` interfaces everywhere and mocking
 | Package | Responsibility |
 |---|---|
 | [`source`](https://pkg.go.dev/github.com/dustinheestand/godi/source) | Core types (`Scope`, `ScopeMarker`, `Source[S, T]`, `Sources[S, T]`, `Ambient[T]`, `Const`, `ConstErr`) and concurrent fetch helpers (`Group`, `NewGroup`, `Source.Fetch`, `Sources.Fetch`, `Sources.FanOut`, `Ambient.Fetch`, `FetchFunc`). |
-| [`scope`](https://pkg.go.dev/github.com/dustinheestand/godi/scope) | Concrete-type and value-keyed singleflight memoization (`Enter`, `EnterKeyed`, `EnteredCache`, `Scoped`, `Memoize`, `Map`), extensible polymorphic dispatch (`For`, `Dispatch`), configurable `ErrorCachePolicy`, and optional DAG tracing (`Tracer`, `Recorder`). |
+| [`scope`](https://pkg.go.dev/github.com/dustinheestand/godi/scope) | Concrete-type and value-keyed singleflight memoization (`Enter`, `EnterKeyed`, `EnteredCache`, `Scoped`, `Memoize`, `Map`), extensible polymorphic dispatch (`For`, `Dispatch`), configurable `ErrorCachePolicy`, active-scope introspection (`ActiveScopes`), and optional DAG tracing (`Tracer`, `Recorder`). |
 | [`fxscope`](https://pkg.go.dev/github.com/dustinheestand/godi/fxscope) | Optional Uber `fx` wiring DSL with composable typed `Binding[S, T]` constructors (`Provide`, `From`, `Map`, `MapPure`), concrete scope registration (`RegisterScope`), and exhaustiveness-checked polymorphic dispatch tables (`Dispatch`, `Case`, `ForwardCase`, `ErrMissingDispatchCase`). |
 | [`fakesource`](https://pkg.go.dev/github.com/dustinheestand/godi/fakesource) | Late-bound unit-test helpers (`Producing`, `Entry`, `ProducingEntries`, `Ambient`) with opaque scope-token mutation detection and entered-subscope verification. |
 
@@ -248,14 +248,44 @@ fx.Provide(
 
 The orchestrator consumes `source.Sources[ArtifactScope, PolicyVerdict]` via `group:"artifact_policies"` (and request-level policies via `source.Sources[GateScope, PolicyVerdict]` in `group:"gate_policies"`) and evaluates them concurrently with `.Fetch(g, s, &verdicts)` or `.FanOut(ctx, s)`. It never needs to know what data any plugin requires, and diamond dependencies across plugins automatically coalesce onto a single in-flight call.
 
-### Writes and receipts
+### Writes and post-write receipt scopes
 
-Read-only derivation lives in the `source.Source` graph. Writes are owned explicitly by the RPC handler via injected write functions accepting a request struct and returning a receipt (`func(ctx, RecordRequest) (Receipt, error)`). Post-write state flows directly from the `Receipt` rather than re-querying memoized read sources.
+Read-only derivation lives in the `source.Source` graph. Writes are owned explicitly by the RPC handler via injected write functions accepting a request struct and returning a receipt (`func(ctx, RecordRequest) (Receipt, error)`).
+
+When post-write work (audit payloads, response enrichment, post-commit notifications, or reads that must observe committed state) depends on **both** the write's `Receipt` and pre-write derived values, model the post-write phase as a distinct scope carrying the `Receipt` alongside the pre-write scope handle:
+
+```go
+type PromotedScope struct {
+	Pre     GateScope
+	Receipt domain.PromotionReceipt
+}
+
+func (PromotedScope) ThisIsAScope(source.ScopeMarker) {}
+```
+
+Inside the RPC handler, enter `PromotedScope` only **after** the write succeeds:
+
+```go
+receipt, err := m.Record(ctx, recordReq)
+if err != nil {
+	return wire.PromoteResponse{}, err
+}
+post := PromotedScope{Pre: s, Receipt: receipt}
+postCtx := scope.Enter(ctx, post)
+audit, err := m.Audit(postCtx, post)
+```
+
+This provides three structural guarantees without widening pre-write orchestrators into multi-field return bags:
+
+- **Compile-time causal ordering:** Because `PromotedScope` cannot be constructed until `Receipt` exists, no post-write `Source[PromotedScope, T]` can accidentally execute before the write succeeds.
+- **Zero-cost pre-write cache reuse:** Post-write nodes read `m.Risk(ctx, s.Pre)`, `m.Freeze(ctx, s.Pre)`, and `m.Artifact(ctx, ArtifactEntityScope{ID: id})`—hitting the exact singleflight caches already populated on `ctx` before the write with **0 redundant outbound RPCs**.
+- **Post-write cache isolation:** Any new post-commit reads memoized on `PromotedScope` live in their own cache and never collide with pre-write caches—preventing stale pre-write reads from leaking into post-write derivations.
 
 ### Memoization semantics, error caching & tracing
 
 - **Singleflight & cancellation:** Concurrent callers coalesce onto a single execution. If one caller's local context times out, that caller stops waiting immediately without aborting the shared computation for other waiters; if *all* waiters cancel (or the root `ctx` passed to `scope.Enter` cancels), the computation is cancelled and evicted.
 - **Error caching:** By default (`scope.DefaultErrorCachePolicy`), domain errors are cached for the scope while `context.Canceled` and `context.DeadlineExceeded` are evicted for retry. Customize per node with `scope.WithErrorCachePolicy(...)`, `scope.CacheNoErrors()`, `scope.CacheAllErrors()`, or `scope.WithoutMemoization()`.
+- **Active-scope introspection:** Call `scope.ActiveScopes(ctx)` to inspect the stack of entered scopes on `ctx` from outermost to innermost (e.g. `["gatekeeper.PromoteScope", "gatekeeper.ArtifactEntityScope (keyed)", "gatekeeper.PromotedScope"]`) for logging, assertions, or debugging. Missing-scope errors (`scope.ErrScopeNotEntered`) automatically include the active scope stack so miswired scope hierarchies diagnose themselves immediately.
 - **Tracing:** Attach a `scope.NewRecorder()` with `scope.WithTracer(ctx, rec)` to inspect per-node compute counts, cache hits, and singleflight coalescing across a request.
 
 ---
@@ -304,12 +334,12 @@ func TestAuthorTrust(t *testing.T) {
 
 ## Sample App (`demo/`) & Interactive Comparison (`docs/`)
 
-In steady state, a scoped data graph can look like YAGNI compared to conventional Go. To evaluate the trade-offs honestly—including where conventional Go wins—the repository ships **both** implementations side by side against the same black-box HTTP contract test suite and a verified 6-step parallel evolution history (`Step 0 → Step 5`):
+In steady state, a scoped data graph can look like YAGNI compared to conventional Go. To evaluate the trade-offs honestly—including where conventional Go wins—the repository ships **both** implementations side by side against the same black-box HTTP contract test suite and a verified 7-step parallel evolution history (`Step 0 → Step 6`):
 
-- **[Interactive Comparison App (Live)](https://dustinheestand.github.io/godi/)** ([`docs/index.html`](docs/index.html)) — Zero-install web app (works online or locally via `file://`): step through `Step 0 → Step 5` with real side-by-side `git diff`s and blast-radius maps, compare real side-by-side unit tests and integration test outside-world fake reuse, and inspect live `scope.Recorder` singleflight traces from the unmodified `ServiceModule()`.
-- **`demo/gatekeeper/` vs. `demo/conventional/`** — Both implementations share `demo/domain`, `demo/wire`, `demo/collab/*`, and pass the exact same black-box HTTP contract suite ([`demo/contracttest/`](demo/contracttest/contract.go)) at **100.0% statement coverage** (checking HTTP outputs, singleflight lookup counts, 3-lifetime batch author deduplication, parallel branch latency, live `freeze.json` reloads, real Ed25519 verification, and error status mapping).
-- **`evolution/godi` & `evolution/conventional`** — Parallel 6-commit branches implementing the exact same incremental requirements (`Step 0` baseline → `Step 1` live freeze policy → `Step 2` `AuthorRiskScore` diamond → `Step 3` lazy ticket routing → `Step 4` git-tag webhook → `Step 5` 3-lifetime batch deployment check), verified compiling and passing `-race` at 100.0% coverage at every commit. Regenerate `docs/data.js` anytime with `cd demo && go run ./tools/gencompare`.
-- **[`demo/README.md`](demo/README.md)** — inbound HTTP+JSON endpoints (`POST /v1/dry-run`, `POST /v1/releases/{ticket_id}/promote`, `POST /webhooks/git-tag`), outbound I/O collaborators, and how to run the server & client.
+- **[Interactive Comparison App (Live)](https://dustinheestand.github.io/godi/)** ([`docs/index.html`](docs/index.html)) — Zero-install web app (works online or locally via `file://`): step through `Step 0 → Step 6` with real side-by-side `git diff`s and blast-radius maps, compare real side-by-side unit tests and integration test outside-world fake reuse, and inspect live `scope.Recorder` singleflight traces from the unmodified `ServiceModule()`.
+- **`demo/gatekeeper/` vs. `demo/conventional/`** — Both implementations share `demo/domain`, `demo/wire`, `demo/collab/*`, and pass the exact same black-box HTTP contract suite ([`demo/contracttest/`](demo/contracttest/contract.go)) at **100.0% statement coverage** (checking HTTP outputs, singleflight lookup counts, 3-lifetime batch author deduplication, post-write `PromotionAudit` cache reuse, parallel branch latency, live `freeze.json` reloads, real Ed25519 verification, and error status mapping).
+- **`evolution/godi` & `evolution/conventional`** — Parallel 7-commit branches implementing the exact same incremental requirements (`Step 0` baseline → `Step 1` live freeze policy → `Step 2` `AuthorRiskScore` diamond → `Step 3` lazy ticket routing → `Step 4` git-tag webhook → `Step 5` 3-lifetime batch deployment check → `Step 6` post-write `PromotedScope` audit), verified compiling and passing `-race` at 100.0% coverage at every commit. Regenerate `docs/data.js` anytime with `cd demo && go run ./tools/gencompare`.
+- **[`demo/README.md`](demo/README.md)** — inbound HTTP+JSON endpoints (`POST /v1/dry-run`, `POST /v1/releases/{ticket_id}/promote`, `POST /webhooks/git-tag`, `POST /v1/deployments/batch-check`), outbound I/O collaborators, and how to run the server & client.
 - **[`demo/EVOLUTION.md`](demo/EVOLUTION.md)** — commit-by-commit walkthrough of adding plugins, splitting nodes, converting sync fields to lazy async lookups, adopting real HTTP+JSON inbound I/O, and replacing in-memory fakes with real domain outbound collaborators.
 - **[`demo/TESTING.md`](demo/TESTING.md)** — `fx`-wired unit testing philosophy, opaque `scopeToken` doubles, and mock-free real collaborator testing.
 
