@@ -15,7 +15,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -212,10 +211,9 @@ func newUpstreamHandler(now time.Time, commitSHA string, privKey ed25519.Private
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/artifacts/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /v1/artifacts/{id}", func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(8 * time.Millisecond) // make singleflight coalescing visible in traces
-		id, _ := url.PathUnescape(strings.TrimPrefix(r.URL.EscapedPath(), "/v1/artifacts/"))
-		art, ok := artMap[id]
+		art, ok := artMap[r.PathValue("id")]
 		if !ok {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -223,9 +221,8 @@ func newUpstreamHandler(now time.Time, commitSHA string, privKey ed25519.Private
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(art)
 	})
-	mux.HandleFunc("GET /v1/scans/", func(w http.ResponseWriter, r *http.Request) {
-		digest, _ := url.PathUnescape(strings.TrimPrefix(r.URL.EscapedPath(), "/v1/scans/"))
-		scan, ok := scanMap[digest]
+	mux.HandleFunc("GET /v1/scans/{digest}", func(w http.ResponseWriter, r *http.Request) {
+		scan, ok := scanMap[r.PathValue("digest")]
 		if !ok {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -233,9 +230,8 @@ func newUpstreamHandler(now time.Time, commitSHA string, privKey ed25519.Private
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(scan)
 	})
-	mux.HandleFunc("GET /v1/authors/", func(w http.ResponseWriter, r *http.Request) {
-		handle, _ := url.PathUnescape(strings.TrimPrefix(r.URL.EscapedPath(), "/v1/authors/"))
-		if handle != "alice" {
+	mux.HandleFunc("GET /v1/authors/{handle}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("handle") != "alice" {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
@@ -255,14 +251,8 @@ func newUpstreamHandler(now time.Time, commitSHA string, privKey ed25519.Private
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"handle": "alice"})
 	})
-	mux.HandleFunc("GET /v1/tickets/", func(w http.ResponseWriter, r *http.Request) {
-		raw := r.URL.EscapedPath()
-		if !strings.HasSuffix(raw, "/route") {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		ticket, _ := url.PathUnescape(strings.TrimSuffix(strings.TrimPrefix(raw, "/v1/tickets/"), "/route"))
-		if ticket != "REL-9001" {
+	mux.HandleFunc("GET /v1/tickets/{id}/route", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") != "REL-9001" {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}

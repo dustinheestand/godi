@@ -1,9 +1,10 @@
 package scope
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -60,9 +61,7 @@ func (r *Recorder) Record(e Event) {
 func (r *Recorder) Events() []Event {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]Event, len(r.events))
-	copy(out, r.events)
-	return out
+	return slices.Clone(r.events)
 }
 
 // NodeStats aggregates counts per (Scope, Node) pair.
@@ -104,11 +103,8 @@ func (r *Recorder) Stats() []NodeStats {
 	for _, st := range byKey {
 		out = append(out, *st)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Scope != out[j].Scope {
-			return out[i].Scope < out[j].Scope
-		}
-		return out[i].Node < out[j].Node
+	slices.SortFunc(out, func(a, b NodeStats) int {
+		return cmp.Or(cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.Node, b.Node))
 	})
 	return out
 }
@@ -118,12 +114,8 @@ func (r *Recorder) FormatSummary() string {
 	stats := r.Stats()
 	nodeW, scopeW := len("NODE"), len("SCOPE")
 	for _, st := range stats {
-		if len(st.Node) > nodeW {
-			nodeW = len(st.Node)
-		}
-		if len(st.Scope) > scopeW {
-			scopeW = len(st.Scope)
-		}
+		nodeW = max(nodeW, len(st.Node))
+		scopeW = max(scopeW, len(st.Scope))
 	}
 	nodeW += 2
 	scopeW += 2

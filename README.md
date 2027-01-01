@@ -12,7 +12,7 @@ Go primitives for building services as **scoped, one-way data graphs**, designed
 go get github.com/dustinheestand/godi
 ```
 
-Requires Go 1.25+. Core packages (`source`, `scope`, `fakesource`) use only the Go standard library; `fxscope` adds optional Uber `fx` wiring.
+Requires Go 1.26+. Core packages (`source`, `scope`, `fakesource`) use only the Go standard library; `fxscope` adds optional Uber `fx` wiring.
 
 ---
 
@@ -27,7 +27,7 @@ Most service code isn't stateful—it derives data from inbound requests and rea
 
 ### The honest trade-off (and why it matters even more with coding agents)
 
-`godi` writes more files and more lines of wiring than a plain Go `Service` struct (in [`demo/`](demo/), **2,254 vs. 1,072 prod LOC** at Step 6). For a tiny 2-endpoint CRUD service, don't use it.
+`godi` writes more files and more lines of wiring than a plain Go `Service` struct (in [`demo/`](demo/), **2,251 vs. 1,069 prod LOC** at Step 6). For a tiny 2-endpoint CRUD service, don't use it.
 
 Where those explicit boundaries pay off—for human reviewers and bounded-context coding agents alike—is **safe, verifiable evolution**:
 

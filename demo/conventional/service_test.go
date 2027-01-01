@@ -152,7 +152,9 @@ func TestHandlers_validationAndBackendErrors(t *testing.T) {
 		MaxBodyBytes: wire.DefaultMaxBodyBytes,
 		GatePolicies: []GatePolicy{
 			AuthorTrustPolicy,
-			func(GateEvalInput) domain.PolicyVerdict { return domain.PolicyVerdict{Policy: "a-custom", Passed: true} },
+			func(GateEvalInput) domain.PolicyVerdict {
+				return domain.PolicyVerdict{Policy: "a-custom", Passed: true}
+			},
 		},
 	}).HTTPHandler()
 	env.seedAuthor(domain.AuthorProfile{Handle: "alice", TenureDays: 500, SecurityTrained: true})

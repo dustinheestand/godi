@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dustinheestand/godi/scope"
@@ -38,63 +39,59 @@ func (concreteIfaceScope) ThisIsAScope(source.ScopeMarker) {}
 func (c concreteIfaceScope) ID() string                    { return c.id }
 
 func TestSingleflightMemoization(t *testing.T) {
-	var calls atomic.Int32
-	gate := make(chan struct{})
-	started := make(chan struct{}, 1)
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		gate := make(chan struct{})
 
-	src := scope.Memoize(func(ctx context.Context, s parentScope) (string, error) {
-		calls.Add(1)
-		select {
-		case started <- struct{}{}:
-		default:
+		src := scope.Memoize(func(_ context.Context, s parentScope) (string, error) {
+			calls.Add(1)
+			<-gate
+			return "val:" + s.id, nil
+		}, scope.WithName("expensive"))
+
+		rec := scope.NewRecorder()
+		s := parentScope{id: "req-1"}
+		ctx := scope.WithTracer(scope.Enter(t.Context(), s), rec)
+
+		const workers = 6
+		results := make([]string, workers)
+		errs := make([]error, workers)
+		var wg sync.WaitGroup
+		for i := range workers {
+			wg.Go(func() {
+				results[i], errs[i] = src(ctx, s)
+			})
 		}
-		<-gate
-		return "val:" + s.id, nil
-	}, scope.WithName("expensive"))
 
-	rec := scope.NewRecorder()
-	s := parentScope{id: "req-1"}
-	ctx := scope.WithTracer(scope.Enter(t.Context(), s), rec)
+		synctest.Wait()
+		close(gate)
+		wg.Wait()
 
-	const workers = 6
-	results := make([]string, workers)
-	errs := make([]error, workers)
-	var wg sync.WaitGroup
-	for i := range workers {
-		wg.Go(func() {
-			results[i], errs[i] = src(ctx, s)
-		})
-	}
-
-	<-started
-	time.Sleep(15 * time.Millisecond)
-	close(gate)
-	wg.Wait()
-
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("expected exactly 1 compute under concurrency, got %d", got)
-	}
-	for i := 0; i < workers; i++ {
-		if errs[i] != nil {
-			t.Fatalf("worker %d err: %v", i, errs[i])
+		if got := calls.Load(); got != 1 {
+			t.Fatalf("expected exactly 1 compute under concurrency, got %d", got)
 		}
-		if results[i] != "val:req-1" {
-			t.Fatalf("worker %d got %q, want %q", i, results[i], "val:req-1")
+		for i := range workers {
+			if errs[i] != nil {
+				t.Fatalf("worker %d err: %v", i, errs[i])
+			}
+			if results[i] != "val:req-1" {
+				t.Fatalf("worker %d got %q, want %q", i, results[i], "val:req-1")
+			}
 		}
-	}
 
-	got, err := src(ctx, s)
-	if err != nil || got != "val:req-1" {
-		t.Fatalf("cached call got (%q, %v)", got, err)
-	}
-	if calls.Load() != 1 {
-		t.Fatalf("expected cache hit on subsequent call, got %d computes", calls.Load())
-	}
+		got, err := src(ctx, s)
+		if err != nil || got != "val:req-1" {
+			t.Fatalf("cached call got (%q, %v)", got, err)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("expected cache hit on subsequent call, got %d computes", calls.Load())
+		}
 
-	stats := rec.Stats()
-	if len(stats) != 1 || stats[0].Computes != 1 || stats[0].CacheHits != workers {
-		t.Fatalf("unexpected trace stats: %+v", stats)
-	}
+		stats := rec.Stats()
+		if len(stats) != 1 || stats[0].Computes != 1 || stats[0].CacheHits != workers {
+			t.Fatalf("unexpected trace stats: %+v", stats)
+		}
+	})
 }
 
 func TestDefaultErrorCachePolicy(t *testing.T) {
@@ -173,56 +170,59 @@ func TestDefaultErrorCachePolicy(t *testing.T) {
 }
 
 func TestSingleflightCallerTimeoutDoesNotPoisonSibling(t *testing.T) {
-	var calls atomic.Int32
-	gate := make(chan struct{})
-	started := make(chan struct{}, 1)
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		gate := make(chan struct{})
+		started := make(chan struct{}, 1)
 
-	src := scope.Memoize(func(ctx context.Context, s parentScope) (string, error) {
-		calls.Add(1)
-		select {
-		case started <- struct{}{}:
-		default:
+		src := scope.Memoize(func(ctx context.Context, s parentScope) (string, error) {
+			calls.Add(1)
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			select {
+			case <-gate:
+				return "shared-ok", nil
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		})
+
+		s := parentScope{}
+		ctx := scope.Enter(t.Context(), s)
+		shortCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+		defer cancel()
+
+		errCh := make(chan error, 1)
+		resCh := make(chan string, 1)
+
+		go func() {
+			_, err := src(shortCtx, s)
+			errCh <- err
+		}()
+		<-started
+		go func() {
+			v, err := src(ctx, s)
+			if err != nil {
+				resCh <- "ERR:" + err.Error()
+				return
+			}
+			resCh <- v
+		}()
+		synctest.Wait()
+
+		if err := <-errCh; !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("caller 1 err = %v, want DeadlineExceeded", err)
 		}
-		select {
-		case <-gate:
-			return "shared-ok", nil
-		case <-ctx.Done():
-			return "", ctx.Err()
+		close(gate)
+		if got := <-resCh; got != "shared-ok" {
+			t.Fatalf("caller 2 got %q, want shared-ok", got)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("expected 1 singleflight compute, got %d", calls.Load())
 		}
 	})
-
-	s := parentScope{}
-	ctx := scope.Enter(t.Context(), s)
-	shortCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
-	defer cancel()
-
-	errCh := make(chan error, 1)
-	resCh := make(chan string, 1)
-
-	go func() {
-		_, err := src(shortCtx, s)
-		errCh <- err
-	}()
-	<-started
-	go func() {
-		v, err := src(ctx, s)
-		if err != nil {
-			resCh <- "ERR:" + err.Error()
-			return
-		}
-		resCh <- v
-	}()
-
-	if err := <-errCh; !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("caller 1 err = %v, want DeadlineExceeded", err)
-	}
-	close(gate)
-	if got := <-resCh; got != "shared-ok" {
-		t.Fatalf("caller 2 got %q, want shared-ok", got)
-	}
-	if calls.Load() != 1 {
-		t.Fatalf("expected 1 singleflight compute, got %d", calls.Load())
-	}
 }
 
 func TestNestedScopeCacheIsolationAndParentSharing(t *testing.T) {
@@ -480,45 +480,47 @@ func TestScopedBindsModuleProduceMethod(t *testing.T) {
 }
 
 func TestMapEntersIsolatedChildScopesAndSharesParent(t *testing.T) {
-	var parentCalls atomic.Int32
-	var childCalls atomic.Int32
+	synctest.Test(t, func(t *testing.T) {
+		var parentCalls atomic.Int32
+		var childCalls atomic.Int32
 
-	parentSrc := scope.Memoize(func(_ context.Context, p parentScope) (string, error) {
-		parentCalls.Add(1)
-		time.Sleep(10 * time.Millisecond)
-		return "parent:" + p.id, nil
-	})
-	childSrc := scope.Memoize(func(ctx context.Context, c childScope) (string, error) {
-		childCalls.Add(1)
-		pv, err := parentSrc(ctx, c.parent)
+		parentSrc := scope.Memoize(func(_ context.Context, p parentScope) (string, error) {
+			parentCalls.Add(1)
+			time.Sleep(10 * time.Millisecond)
+			return "parent:" + p.id, nil
+		})
+		childSrc := scope.Memoize(func(ctx context.Context, c childScope) (string, error) {
+			childCalls.Add(1)
+			pv, err := parentSrc(ctx, c.parent)
+			if err != nil {
+				return "", err
+			}
+			return pv + "/" + c.item, nil
+		})
+
+		p := parentScope{id: "rel-1"}
+		parentCtx := scope.Enter(t.Context(), p)
+		items := []string{"a", "b", "c"}
+
+		got, err := scope.Map(parentCtx, items, func(item string) childScope {
+			return childScope{parent: p, item: item}
+		}, childSrc)
 		if err != nil {
-			return "", err
+			t.Fatalf("Map: %v", err)
 		}
-		return pv + "/" + c.item, nil
+		want := []string{"parent:rel-1/a", "parent:rel-1/b", "parent:rel-1/c"}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("got[%d] = %q, want %q", i, got[i], want[i])
+			}
+		}
+		if parentCalls.Load() != 1 {
+			t.Fatalf("expected 1 parent compute across all children, got %d", parentCalls.Load())
+		}
+		if childCalls.Load() != 3 {
+			t.Fatalf("expected 3 child computes, got %d", childCalls.Load())
+		}
 	})
-
-	p := parentScope{id: "rel-1"}
-	parentCtx := scope.Enter(t.Context(), p)
-	items := []string{"a", "b", "c"}
-
-	got, err := scope.Map(parentCtx, items, func(item string) childScope {
-		return childScope{parent: p, item: item}
-	}, childSrc)
-	if err != nil {
-		t.Fatalf("Map: %v", err)
-	}
-	want := []string{"parent:rel-1/a", "parent:rel-1/b", "parent:rel-1/c"}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("got[%d] = %q, want %q", i, got[i], want[i])
-		}
-	}
-	if parentCalls.Load() != 1 {
-		t.Fatalf("expected 1 parent compute across all children, got %d", parentCalls.Load())
-	}
-	if childCalls.Load() != 3 {
-		t.Fatalf("expected 3 child computes, got %d", childCalls.Load())
-	}
 }
 
 func TestMapEmptySliceReturnsNil(t *testing.T) {
@@ -561,48 +563,50 @@ func TestSyncFastPathRunsOnCallerGoroutine(t *testing.T) {
 }
 
 func TestSyncFastPathPanicUnwindsDirectlyAndUnblocksWaiters(t *testing.T) {
-	gate := make(chan struct{})
-	started := make(chan struct{}, 1)
-	var calls atomic.Int32
+	synctest.Test(t, func(t *testing.T) {
+		gate := make(chan struct{})
+		started := make(chan struct{}, 1)
+		var calls atomic.Int32
 
-	src := scope.Memoize(func(_ context.Context, _ parentScope) (string, error) {
-		if calls.Add(1) == 1 {
-			started <- struct{}{}
-			<-gate
-			panic("sync-boom")
+		src := scope.Memoize(func(_ context.Context, _ parentScope) (string, error) {
+			if calls.Add(1) == 1 {
+				started <- struct{}{}
+				<-gate
+				panic("sync-boom")
+			}
+			return "recovered-after-evict", nil
+		})
+
+		s := parentScope{}
+		ctx := scope.Enter(t.Context(), s)
+		leaderPanic := make(chan any, 1)
+		waiterPanic := make(chan any, 1)
+
+		go func() {
+			defer func() { leaderPanic <- recover() }()
+			_, _ = src(ctx, s)
+		}()
+		<-started
+		go func() {
+			defer func() { waiterPanic <- recover() }()
+			_, _ = src(ctx, s)
+		}()
+		synctest.Wait()
+		close(gate)
+
+		if r := <-leaderPanic; r != "sync-boom" {
+			t.Fatalf("leader panic = %v, want sync-boom", r)
 		}
-		return "recovered-after-evict", nil
+		if r := <-waiterPanic; r == nil || !strings.Contains(fmt.Sprint(r), "TestSyncFastPathPanicUnwindsDirectlyAndUnblocksWaiters") {
+			t.Fatalf("waiter panic = %v, want captured stack trace", r)
+		}
+
+		// Evicted after panic so a subsequent call retries cleanly.
+		got, err := src(ctx, s)
+		if err != nil || got != "recovered-after-evict" {
+			t.Fatalf("retry got (%q, %v), want (recovered-after-evict, nil)", got, err)
+		}
 	})
-
-	s := parentScope{}
-	ctx := scope.Enter(t.Context(), s)
-	leaderPanic := make(chan any, 1)
-	waiterPanic := make(chan any, 1)
-
-	go func() {
-		defer func() { leaderPanic <- recover() }()
-		_, _ = src(ctx, s)
-	}()
-	<-started
-	go func() {
-		defer func() { waiterPanic <- recover() }()
-		_, _ = src(ctx, s)
-	}()
-	time.Sleep(10 * time.Millisecond)
-	close(gate)
-
-	if r := <-leaderPanic; r != "sync-boom" {
-		t.Fatalf("leader panic = %v, want sync-boom", r)
-	}
-	if r := <-waiterPanic; r == nil || !strings.Contains(fmt.Sprint(r), "TestSyncFastPathPanicUnwindsDirectlyAndUnblocksWaiters") {
-		t.Fatalf("waiter panic = %v, want captured stack trace", r)
-	}
-
-	// Evicted after panic so a subsequent call retries cleanly.
-	got, err := src(ctx, s)
-	if err != nil || got != "recovered-after-evict" {
-		t.Fatalf("retry got (%q, %v), want (recovered-after-evict, nil)", got, err)
-	}
 }
 
 func TestDetachedPathPanicPreservesOriginalStack(t *testing.T) {
@@ -666,71 +670,73 @@ func (keyedEntityScope) ThisIsAScope(source.ScopeMarker) {}
 func (k keyedEntityScope) ID() string                    { return k.id }
 
 func TestEnterKeyed_coalescesSameKeyAndIsolatesDistinctKeys(t *testing.T) {
-	var (
-		mu      sync.Mutex
-		counts  = make(map[string]int)
-		gate    = make(chan struct{})
-		started = make(chan struct{}, 4)
-	)
-	concreteSrc := scope.Memoize(func(_ context.Context, s keyedEntityScope) (string, error) {
+	synctest.Test(t, func(t *testing.T) {
+		var (
+			mu      sync.Mutex
+			counts  = make(map[string]int)
+			gate    = make(chan struct{})
+			started = make(chan struct{}, 4)
+		)
+		concreteSrc := scope.Memoize(func(_ context.Context, s keyedEntityScope) (string, error) {
+			mu.Lock()
+			counts[s.id]++
+			mu.Unlock()
+			started <- struct{}{}
+			<-gate
+			return "entity:" + s.id, nil
+		}, scope.WithName("keyedEntity"))
+
+		// Also verify polymorphic interface sources share the same per-key cache.
+		var ifaceCalls atomic.Int32
+		ifaceSrc := scope.Memoize(func(_ context.Context, s ifaceScope) (string, error) {
+			ifaceCalls.Add(1)
+			return "iface:" + s.ID(), nil
+		}, scope.WithName("keyedIface"))
+
+		ctx := scope.EnterKeyed[keyedEntityScope](t.Context())
+
+		keys := []string{"api@v1", "api@v1", "web@v1", "api@v1", "web@v1"}
+		got := make([]string, len(keys))
+		errs := make([]error, len(keys))
+		var wg sync.WaitGroup
+		for i, k := range keys {
+			wg.Go(func() {
+				got[i], errs[i] = concreteSrc(ctx, keyedEntityScope{id: k})
+			})
+		}
+
+		// Both distinct keys start concurrently while duplicate waiters coalesce.
+		<-started
+		<-started
+		synctest.Wait()
+		close(gate)
+		wg.Wait()
+
+		for i, k := range keys {
+			if errs[i] != nil || got[i] != "entity:"+k {
+				t.Fatalf("worker %d (%s) got (%q, %v), want (entity:%s, nil)", i, k, got[i], errs[i], k)
+			}
+		}
 		mu.Lock()
-		counts[s.id]++
+		apiCount, webCount := counts["api@v1"], counts["web@v1"]
 		mu.Unlock()
-		started <- struct{}{}
-		<-gate
-		return "entity:" + s.id, nil
-	}, scope.WithName("keyedEntity"))
-
-	// Also verify polymorphic interface sources share the same per-key cache.
-	var ifaceCalls atomic.Int32
-	ifaceSrc := scope.Memoize(func(_ context.Context, s ifaceScope) (string, error) {
-		ifaceCalls.Add(1)
-		return "iface:" + s.ID(), nil
-	}, scope.WithName("keyedIface"))
-
-	ctx := scope.EnterKeyed[keyedEntityScope](t.Context())
-
-	keys := []string{"api@v1", "api@v1", "web@v1", "api@v1", "web@v1"}
-	got := make([]string, len(keys))
-	errs := make([]error, len(keys))
-	var wg sync.WaitGroup
-	for i, k := range keys {
-		wg.Go(func() {
-			got[i], errs[i] = concreteSrc(ctx, keyedEntityScope{id: k})
-		})
-	}
-
-	// Both distinct keys start concurrently while duplicate waiters coalesce.
-	<-started
-	<-started
-	time.Sleep(15 * time.Millisecond)
-	close(gate)
-	wg.Wait()
-
-	for i, k := range keys {
-		if errs[i] != nil || got[i] != "entity:"+k {
-			t.Fatalf("worker %d (%s) got (%q, %v), want (entity:%s, nil)", i, k, got[i], errs[i], k)
+		if apiCount != 1 || webCount != 1 {
+			t.Fatalf("expected 1 compute per unique key, got api@v1=%d web@v1=%d", apiCount, webCount)
 		}
-	}
-	mu.Lock()
-	apiCount, webCount := counts["api@v1"], counts["web@v1"]
-	mu.Unlock()
-	if apiCount != 1 || webCount != 1 {
-		t.Fatalf("expected 1 compute per unique key, got api@v1=%d web@v1=%d", apiCount, webCount)
-	}
 
-	// Polymorphic interface calls partition by key too.
-	for range 2 {
-		if v, err := ifaceSrc(ctx, keyedEntityScope{id: "api@v1"}); err != nil || v != "iface:api@v1" {
-			t.Fatalf("iface api@v1 = (%q, %v)", v, err)
+		// Polymorphic interface calls partition by key too.
+		for range 2 {
+			if v, err := ifaceSrc(ctx, keyedEntityScope{id: "api@v1"}); err != nil || v != "iface:api@v1" {
+				t.Fatalf("iface api@v1 = (%q, %v)", v, err)
+			}
+			if v, err := ifaceSrc(ctx, keyedEntityScope{id: "web@v1"}); err != nil || v != "iface:web@v1" {
+				t.Fatalf("iface web@v1 = (%q, %v)", v, err)
+			}
 		}
-		if v, err := ifaceSrc(ctx, keyedEntityScope{id: "web@v1"}); err != nil || v != "iface:web@v1" {
-			t.Fatalf("iface web@v1 = (%q, %v)", v, err)
+		if ifaceCalls.Load() != 2 {
+			t.Fatalf("expected 2 polymorphic computes (1 per unique key), got %d", ifaceCalls.Load())
 		}
-	}
-	if ifaceCalls.Load() != 2 {
-		t.Fatalf("expected 2 polymorphic computes (1 per unique key), got %d", ifaceCalls.Load())
-	}
+	})
 }
 
 func TestEnterKeyed_enteredCacheAndShadowing(t *testing.T) {

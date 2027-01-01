@@ -8,6 +8,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -19,7 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -82,11 +83,11 @@ type integrationHarnessCompare struct {
 }
 
 type harnessSide struct {
-	File        string   `json:"file"`
-	Summary     string   `json:"summary"`
-	HarnessLOC  int      `json:"harnessLOC"`
-	Bullets     []string `json:"bullets"`
-	Code        string   `json:"code"`
+	File       string   `json:"file"`
+	Summary    string   `json:"summary"`
+	HarnessLOC int      `json:"harnessLOC"`
+	Bullets    []string `json:"bullets"`
+	Code       string   `json:"code"`
 }
 
 type edgeFakeReuseItem struct {
@@ -225,14 +226,14 @@ type collaboratorCalls struct {
 
 var stepDefinitions = []stepMeta{
 	{
-		Index:       0,
-		ID:          "step-0",
-		ShortTitle:  "Step 0: Baseline",
-		Title:       "Step 0 — Baseline Release Gatekeeper (DryRun + Promote)",
-		Requirement: "Ship two HTTP+JSON endpoints (POST /v1/dry-run and POST /v1/releases/{ticket_id}/promote with required destination.env), Directory author lookup, Artifact/Vuln HTTP RPCs, real Ed25519 signature verification, 6 policies (author-trust + 5 artifact policies), and a durable JSONL promotion ledger.",
+		Index:          0,
+		ID:             "step-0",
+		ShortTitle:     "Step 0: Baseline",
+		Title:          "Step 0 — Baseline Release Gatekeeper (DryRun + Promote)",
+		Requirement:    "Ship two HTTP+JSON endpoints (POST /v1/dry-run and POST /v1/releases/{ticket_id}/promote with required destination.env), Directory author lookup, Artifact/Vuln HTTP RPCs, real Ed25519 signature verification, 6 policies (author-trust + 5 artifact policies), and a durable JSONL promotion ledger.",
 		HonestTakeaway: "Conventional Go wins on code size at Step 0 (3 prod files / 642 LOC vs. 21 prod files / 1,319 LOC). If your service stops here, godi is YAGNI. What godi buys up front is 20 hermetic unit-test boundaries plus reusable outside-world behavioral fakes that power integration tests with zero bespoke HTTP servers or internal cutoffs.",
-		WinnerBadge: "Conventional Go is smaller",
-		WinnerSide:  "conventional",
+		WinnerBadge:    "Conventional Go is smaller",
+		WinnerSide:     "conventional",
 		CollabTestGodi: "direct collabs + data",
 		CollabTestConv: "bespoke harness + 5 collabs",
 		HighlightsConv: []string{
@@ -247,14 +248,14 @@ var stepDefinitions = []stepMeta{
 		},
 	},
 	{
-		Index:       1,
-		ID:          "step-1",
-		ShortTitle:  "Step 1: Freeze Policy",
-		Title:       "Step 1 — Add cross-cutting freeze-window policy reading live freeze.json",
-		Requirement: "Read a live freeze.json file from disk once per request via *policyfile.Store (never cached across requests) and block prod releases during an active freeze unless the author has Maintainer trust AND the caller is in team \"oncall\".",
+		Index:          1,
+		ID:             "step-1",
+		ShortTitle:     "Step 1: Freeze Policy",
+		Title:          "Step 1 — Add cross-cutting freeze-window policy reading live freeze.json",
+		Requirement:    "Read a live freeze.json file from disk once per request via *policyfile.Store (never cached across requests) and block prod releases during an active freeze unless the author has Maintainer trust AND the caller is in team \"oncall\".",
 		HonestTakeaway: "Yes, godi adds more prod LOC (+112 vs. +45) because freezeWindow and freezeWindowPolicy are explicit nodes. In exchange, 0 existing business files, 0/20 existing unit tests, and 0 existing integration tests are modified — setUpIntegration adds one policyfiletest.Module(t) call and appends the new freeze integration test.",
-		WinnerBadge: "godi: 0 existing tests touched",
-		WinnerSide:  "godi",
+		WinnerBadge:    "godi: 0 existing tests touched",
+		WinnerSide:     "godi",
 		CollabTestGodi: "0 (policy) / 1 (policyfile)",
 		CollabTestConv: "6 collabs + freeze.json harness",
 		HighlightsGodi: []string{
@@ -269,14 +270,14 @@ var stepDefinitions = []stepMeta{
 		},
 	},
 	{
-		Index:       2,
-		ID:          "step-2",
-		ShortTitle:  "Step 2: Risk Diamond",
-		Title:       "Step 2 — Extract AuthorRiskScore diamond & add author-risk gate policy",
-		Requirement: "Split numeric AuthorRiskScore (0–100) out of trust derivation and enforce a prod gate policy blocking score >= 50. Both author-trust and author-risk must share a single Directory.LookupAuthor RPC per request.",
+		Index:          2,
+		ID:             "step-2",
+		ShortTitle:     "Step 2: Risk Diamond",
+		Title:          "Step 2 — Extract AuthorRiskScore diamond & add author-risk gate policy",
+		Requirement:    "Split numeric AuthorRiskScore (0–100) out of trust derivation and enforce a prod gate policy blocking score >= 50. Both author-trust and author-risk must share a single Directory.LookupAuthor RPC per request.",
 		HonestTakeaway: "godi writes more prod lines (+93 vs. +33), yet 21/22 existing unit tests, setUpIntegration, and 100% of existing integration tests stay untouched (only appending the new AuthorRiskDiamond test). Only author_trust_test.go changes, and it gets simpler.",
-		WinnerBadge: "godi: 21/22 unit tests untouched",
-		WinnerSide:  "godi",
+		WinnerBadge:    "godi: 21/22 unit tests untouched",
+		WinnerSide:     "godi",
 		CollabTestGodi: "0 collaborators (pure fx unit test)",
 		CollabTestConv: "6 collabs + signed artifacts",
 		HighlightsGodi: []string{
@@ -291,14 +292,14 @@ var stepDefinitions = []stepMeta{
 		},
 	},
 	{
-		Index:       3,
-		ID:          "step-3",
-		ShortTitle:  "Step 3: Lazy Ticket Routing",
-		Title:       "Step 3 — Make Promote destination.env optional (lazy ticket routing)",
-		Requirement: "Allow POST /v1/releases/{ticket_id}/promote to omit destination.env; when omitted, lazily resolve the target environment via Directory.LookupTicketEnv(ticket_id) once per request in parallel with author/artifact lookups. DryRun stays synchronous.",
+		Index:          3,
+		ID:             "step-3",
+		ShortTitle:     "Step 3: Lazy Ticket Routing",
+		Title:          "Step 3 — Make Promote destination.env optional (lazy ticket routing)",
+		Requirement:    "Allow POST /v1/releases/{ticket_id}/promote to omit destination.env; when omitted, lazily resolve the target environment via Directory.LookupTicketEnv(ticket_id) once per request in parallel with author/artifact lookups. DryRun stays synchronous.",
 		HonestTakeaway: "Conventional Go's smaller prod diff (+34/-19) leaks across boundaries: handleDryRun must be edited even though DryRun did not change, and integration_test.go's inline fake Directory mux must add a new GET /v1/tickets/{id}/route handler. In godi, 23/24 existing unit tests stay untouched, setUpIntegration has 0 lines changed (directorytest already owns SeedTicketRoute), and promote_env_test.go wires ONLY directorytest.",
-		WinnerBadge: "godi: 1 collaborator to test routing",
-		WinnerSide:  "godi",
+		WinnerBadge:    "godi: 1 collaborator to test routing",
+		WinnerSide:     "godi",
 		CollabTestGodi: "1 (directorytest only)",
 		CollabTestConv: "6 collabs + new fake HTTP route",
 		HighlightsGodi: []string{
@@ -313,14 +314,14 @@ var stepDefinitions = []stepMeta{
 		},
 	},
 	{
-		Index:       4,
-		ID:          "step-4",
-		ShortTitle:  "Step 4: Git-Tag Webhook",
-		Title:       "Step 4 — Add POST /webhooks/git-tag with parallel git + directory chain",
-		Requirement: "Accept third-party permissive JSON webhooks with no author field, environment embedded in refs/tags/<env>/<tag>, and ticket ID in X-Webhook-Delivery. Resolve AuthorHandle via real git show -> Directory.LookupAuthorByEmail in parallel with artifact/Ed25519/vuln fan-out.",
+		Index:          4,
+		ID:             "step-4",
+		ShortTitle:     "Step 4: Git-Tag Webhook",
+		Title:          "Step 4 — Add POST /webhooks/git-tag with parallel git + directory chain",
+		Requirement:    "Accept third-party permissive JSON webhooks with no author field, environment embedded in refs/tags/<env>/<tag>, and ticket ID in X-Webhook-Delivery. Resolve AuthorHandle via real git show -> Directory.LookupAuthorByEmail in parallel with artifact/Ed25519/vuln fan-out.",
 		HonestTakeaway: "Full verifiability payoff: godi writes more prod code, but 23/25 existing unit tests stay untouched, the tightly coupled 2-hop git -> email chain lives in one cohesive commit_author.go tested with just its two direct fakes (gitrepotest + directorytest), and setUpIntegration simply adds one gitrepotest.Module(t) call. Conventional Go edits DryRun, Promote, evaluateGate, AND adds git init/commit + GET /v1/users to its bespoke integration harness.",
-		WinnerBadge: "godi: 23/25 unit tests untouched",
-		WinnerSide:  "godi",
+		WinnerBadge:    "godi: 23/25 unit tests untouched",
+		WinnerSide:     "godi",
 		CollabTestGodi: "2 direct fakes (gitrepo + directory)",
 		CollabTestConv: "7 collabs + git init + /v1/users mux",
 		HighlightsGodi: []string{
@@ -335,14 +336,14 @@ var stepDefinitions = []stepMeta{
 		},
 	},
 	{
-		Index:       5,
-		ID:          "step-5",
-		ShortTitle:  "Step 5: 3-Lifetime & Keyed Pool",
-		Title:       "Step 5 — Add POST /v1/deployments/batch-check across 3 lifetimes + keyed entity dedup",
-		Requirement: "Evaluate multiple target environments (each with its own artifact list) for one initiating author in a single HTTP request: reuse all 5 per-artifact policies (without freeze.json or ledger writes), call Directory.LookupAuthor once across all deployments, and deduplicate repeated artifacts (e.g. api@v1 checked in both staging and prod) to 1 lookup/scan/verify per unique ID.",
+		Index:          5,
+		ID:             "step-5",
+		ShortTitle:     "Step 5: 3-Lifetime & Keyed Pool",
+		Title:          "Step 5 — Add POST /v1/deployments/batch-check across 3 lifetimes + keyed entity dedup",
+		Requirement:    "Evaluate multiple target environments (each with its own artifact list) for one initiating author in a single HTTP request: reuse all 5 per-artifact policies (without freeze.json or ledger writes), call Directory.LookupAuthor once across all deployments, and deduplicate repeated artifacts (e.g. api@v1 checked in both staging and prod) to 1 lookup/scan/verify per unique ID.",
 		HonestTakeaway: "A genuinely balanced architectural trade-off. Splitting EnvScope out of GateScope and separating ArtifactEntityScope (keyed via scope.EnterKeyed) from per-deployment ArtifactScope causes a mechanical scope-key ripple across existing artifact/Env consumers (validated at fx startup). Conventional Go has a smaller diff, but adds a second imperative errGroup orchestrator (evaluateBatchCheck) with manual uniqueIDs deduplication and must expand its bespoke integration harness; godi reuses ArtifactAssessment with zero duplicated I/O or dedup loops, structural 3-lifetime + value-keyed caching, and 0-collaborator unit tests.",
-		WinnerBadge: "Tradeoff: smaller diff vs. structural lifetimes",
-		WinnerSide:  "godi",
+		WinnerBadge:    "Tradeoff: smaller diff vs. structural lifetimes",
+		WinnerSide:     "godi",
 		CollabTestGodi: "0 collaborators (pure fx unit tests)",
 		CollabTestConv: "7 collabs (second orchestrator + harness)",
 		HighlightsGodi: []string{
@@ -357,14 +358,14 @@ var stepDefinitions = []stepMeta{
 		},
 	},
 	{
-		Index:       6,
-		ID:          "step-6",
-		ShortTitle:  "Step 6: Post-Write Audit",
-		Title:       "Step 6 — Add post-write PromotionAudit via receipt-carrying PromotedScope",
-		Requirement: "After a promotion commits to the durable JSONL ledger on both POST /v1/releases/{ticket_id}/promote and POST /webhooks/git-tag, return a PromotionAudit combining the receipt, initiator risk score, emergency-override flag (committed during an active prod freeze), post-commit environment promotion count from the ledger, and promoted artifact provenance—with zero redundant outbound lookups.",
+		Index:          6,
+		ID:             "step-6",
+		ShortTitle:     "Step 6: Post-Write Audit",
+		Title:          "Step 6 — Add post-write PromotionAudit via receipt-carrying PromotedScope",
+		Requirement:    "After a promotion commits to the durable JSONL ledger on both POST /v1/releases/{ticket_id}/promote and POST /webhooks/git-tag, return a PromotionAudit combining the receipt, initiator risk score, emergency-override flag (committed during an active prod freeze), post-commit environment promotion count from the ledger, and promoted artifact provenance—with zero redundant outbound lookups.",
 		HonestTakeaway: "Conventional Go widens evaluateGate's return type into a gateEvalResult bag (editing handleDryRun even though DryRun emits no audit) and calls buildPromotionAudit inline. godi models post-write derivation as a distinct PromotedScope{Pre, Receipt} entered only after RecordPromotion succeeds: compile-time causal ordering guarantees post-write nodes cannot run pre-write, s.Pre + ArtifactEntityScope hit pre-write singleflight caches with 0 redundant RPCs, DryRun/BatchCheck and all 8 policies have 0 lines changed, and promotion_audit_test.go tests real fx wiring + post-commit ledger counting with ONLY ledgertest.",
-		WinnerBadge: "godi: compile-time post-write scope",
-		WinnerSide:  "godi",
+		WinnerBadge:    "godi: compile-time post-write scope",
+		WinnerSide:     "godi",
 		CollabTestGodi: "1 (ledgertest only)",
 		CollabTestConv: "7 collabs + full HTTP promote",
 		HighlightsGodi: []string{
@@ -516,7 +517,7 @@ func buildTestabilityData(repoDir string, godiCommits []trackCommit) (testabilit
 			preserved = append(preserved, name)
 		}
 	}
-	sort.Strings(preserved)
+	slices.Sort(preserved)
 
 	convIntegPath := filepath.Join(repoDir, "demo/conventional/integration_test.go")
 	godiIntegPath := filepath.Join(repoDir, "demo/gatekeeper/integration_test.go")
@@ -1084,12 +1085,8 @@ func extractCommit(repoDir, sha, pkgPrefix string) (trackCommit, error) {
 		})
 	}
 
-	sort.Slice(files, func(i, j int) bool {
-		ri, rj := fileSortRank(files[i]), fileSortRank(files[j])
-		if ri != rj {
-			return ri < rj
-		}
-		return files[i].Name < files[j].Name
+	slices.SortFunc(files, func(a, b fileEntry) int {
+		return cmp.Or(cmp.Compare(fileSortRank(a), fileSortRank(b)), cmp.Compare(a.Name, b.Name))
 	})
 
 	return trackCommit{
@@ -1139,7 +1136,7 @@ func categorizeFile(name string, isTest bool) string {
 
 func splitNonEmpty(s string) []string {
 	var out []string
-	for _, line := range strings.Split(s, "\n") {
+	for line := range strings.SplitSeq(s, "\n") {
 		line = strings.TrimSpace(line)
 		if line != "" {
 			out = append(out, line)
@@ -1178,11 +1175,11 @@ type scenarioSpec struct {
 
 var liveScenarios = []scenarioSpec{
 	{
-		ID:           "webhook-git-tag",
-		Label:        "POST /webhooks/git-tag (git + directory ∥ artifacts)",
-		Method:       http.MethodPost,
-		Path:         "/webhooks/git-tag",
-		Body:         `{"ref":"refs/tags/prod/v2.4.0","head_commit":{"id":"{{COMMIT_SHA}}"},"artifacts":["api@v1","worker@v1","web@v1"],"repository":"acme/payments"}`,
+		ID:     "webhook-git-tag",
+		Label:  "POST /webhooks/git-tag (git + directory ∥ artifacts)",
+		Method: http.MethodPost,
+		Path:   "/webhooks/git-tag",
+		Body:   `{"ref":"refs/tags/prod/v2.4.0","head_commit":{"id":"{{COMMIT_SHA}}"},"artifacts":["api@v1","worker@v1","web@v1"],"repository":"acme/payments"}`,
 		Headers: map[string]string{
 			auth.HeaderCallerSubject: "git-webhook",
 			auth.HeaderCallerTeam:    "ci",
@@ -1442,8 +1439,8 @@ func (t *toolTB) Fatalf(format string, args ...any) {
 }
 
 func (t *toolTB) cleanupAll() {
-	for i := len(t.cleanups) - 1; i >= 0; i-- {
-		t.cleanups[i]()
+	for _, fn := range slices.Backward(t.cleanups) {
+		fn()
 	}
 	for _, d := range t.tmpDirs {
 		_ = os.RemoveAll(d)

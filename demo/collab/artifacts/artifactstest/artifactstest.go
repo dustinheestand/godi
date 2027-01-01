@@ -135,9 +135,8 @@ func (s *fakeServer) waitDelay(ctx context.Context) error {
 
 func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rawPath := r.URL.EscapedPath()
-	switch {
-	case strings.HasPrefix(rawPath, "/v1/artifacts/"):
-		idStr, err := url.PathUnescape(strings.TrimPrefix(rawPath, "/v1/artifacts/"))
+	if rawID, ok := strings.CutPrefix(rawPath, "/v1/artifacts/"); ok {
+		idStr, err := url.PathUnescape(rawID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -161,9 +160,11 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(art)
+		return
+	}
 
-	case strings.HasPrefix(rawPath, "/v1/scans/"):
-		digest, err := url.PathUnescape(strings.TrimPrefix(rawPath, "/v1/scans/"))
+	if rawDigest, ok := strings.CutPrefix(rawPath, "/v1/scans/"); ok {
+		digest, err := url.PathUnescape(rawDigest)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -193,8 +194,8 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"medium":   rep.Medium,
 			},
 		})
-
-	default:
-		http.NotFound(w, r)
+		return
 	}
+
+	http.NotFound(w, r)
 }

@@ -211,7 +211,7 @@
             <i class="dot dot-conv"></i> When Conventional Go Wins (godi IS YAGNI)
           </h3>
           <ul class="verdict-list">
-            <li><strong>Less production code at every step:</strong> Conventional Go is genuinely more compact (1,072 prod LOC vs. 2,254 prod LOC at Step 6) because it skips per-node module structs and <code class="mono">fx</code> wiring.</li>
+            <li><strong>Less production code at every step:</strong> Conventional Go is genuinely more compact (1,069 prod LOC vs. 2,251 prod LOC at Step 6) because it skips per-node module structs and <code class="mono">fx</code> wiring.</li>
             <li><strong>Simple CRUD or 1&ndash;2 stable endpoints:</strong> As Step 0 proves, a clean Go <code class="mono">Service</code> struct fits in 3 files (~642 LOC) and reads top-to-bottom in five minutes.</li>
             <li><strong>Integration tests are cheap enough on their own:</strong> When standing up all collaborators in tests is trivial and you don&rsquo;t mind editing the central test harness on each feature, you don&rsquo;t need per-node graph boundaries.</li>
             <li><strong>Zero appetite for DI container conventions:</strong> <code class="mono">godi</code> pairs with Uber <code class="mono">fx</code>; teams that dislike DI containers pay a real learning cost.</li>
@@ -247,8 +247,8 @@
             <tbody>
               <tr>
                 <td><strong>Production LOC &amp; Baseline Simplicity</strong></td>
-                <td><span class="matrix-tag tag-win-conv">Winner</span> 3 prod files (1,072 LOC at Step 6), plain structs, less code written per addition.</td>
-                <td>34 prod files (2,254 LOC at Step 6); explicit per-node modules and <code class="mono">fx</code> wiring cost more lines up front and per feature.</td>
+                <td><span class="matrix-tag tag-win-conv">Winner</span> 3 prod files (1,069 LOC at Step 6), plain structs, less code written per addition.</td>
+                <td>34 prod files (2,251 LOC at Step 6); explicit per-node modules and <code class="mono">fx</code> wiring cost more lines up front and per feature.</td>
               </tr>
               <tr>
                 <td><strong>Behavior Preservation (Untouched Unit Tests)</strong></td>
@@ -262,7 +262,7 @@
               </tr>
               <tr>
                 <td><strong>Integration Testing Strategy</strong></td>
-                <td><span class="matrix-tag tag-manual">Bespoke Harness</span> Must build and evolve its own <code class="mono">integration_test.go</code> harness (317 LOC: inline <code class="mono">httptest.NewServer</code> muxes for Artifacts &amp; Directory, PEM key generation, <code class="mono">freeze.json</code> writes, <code class="mono">git init</code>/<code class="mono">git commit</code> subprocesses) across Steps 0, 1, 3, and 4.</td>
+                <td><span class="matrix-tag tag-manual">Bespoke Harness</span> Must build and evolve its own <code class="mono">integration_test.go</code> harness (314 LOC: inline <code class="mono">httptest.NewServer</code> muxes for Artifacts &amp; Directory, PEM key generation, <code class="mono">freeze.json</code> writes, <code class="mono">git init</code>/<code class="mono">git commit</code> subprocesses) across Steps 0, 1, 3, and 4.</td>
                 <td><span class="matrix-tag tag-structural">Reusable Edge Fakes</span> Unmodified <code class="mono">ServiceModule()</code> integration tests (<code class="mono">package gatekeeper_test</code>) share a ~62 LOC <code class="mono">setUpIntegration</code> reusing each outside-world collaborator&rsquo;s <code class="mono">*test.Module(t)</code>&mdash;0 bespoke HTTP muxes, zero internal scopes or cutoffs, and 0 edits to existing integration tests when refactoring Step 2&rsquo;s diamond.</td>
               </tr>
               <tr>

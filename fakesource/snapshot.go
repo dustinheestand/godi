@@ -3,7 +3,7 @@ package fakesource
 import (
 	"fmt"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -65,7 +65,7 @@ func writeSnapshot(b *strings.Builder, v reflect.Value, seen map[visitKey]bool) 
 			return
 		}
 		b.WriteByte('[')
-		for i := 0; i < v.Len(); i++ {
+		for i := range v.Len() {
 			if i > 0 {
 				b.WriteString(", ")
 			}
@@ -73,16 +73,17 @@ func writeSnapshot(b *strings.Builder, v reflect.Value, seen map[visitKey]bool) 
 		}
 		b.WriteByte(']')
 	case reflect.Struct:
-		t := v.Type()
-		b.WriteString(t.String())
+		b.WriteString(v.Type().String())
 		b.WriteByte('{')
-		for i := 0; i < v.NumField(); i++ {
-			if i > 0 {
+		first := true
+		for sf, fv := range v.Fields() {
+			if !first {
 				b.WriteString(", ")
 			}
-			b.WriteString(t.Field(i).Name)
+			first = false
+			b.WriteString(sf.Name)
 			b.WriteByte(':')
-			writeSnapshot(b, v.Field(i), seen)
+			writeSnapshot(b, fv, seen)
 		}
 		b.WriteByte('}')
 	case reflect.Map:
@@ -98,7 +99,7 @@ func writeSnapshot(b *strings.Builder, v reflect.Value, seen map[visitKey]bool) 
 			writeSnapshot(&vb, iter.Value(), seen)
 			entries = append(entries, kb.String()+":"+vb.String())
 		}
-		sort.Strings(entries)
+		slices.Sort(entries)
 		b.WriteString("map[")
 		b.WriteString(strings.Join(entries, ", "))
 		b.WriteByte(']')

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -90,9 +91,7 @@ func Open(path string) (*Ledger, error) {
 			return nil, fmt.Errorf("ledger: corrupt JSONL at %s:%d: %w", path, lineNum, err)
 		}
 		l.records = append(l.records, receipt)
-		if receipt.LedgerVersion > l.version {
-			l.version = receipt.LedgerVersion
-		}
+		l.version = max(l.version, receipt.LedgerVersion)
 		for _, id := range receipt.ArtifactIDs {
 			l.promoted[promoKey{env: receipt.Env, id: id}] = true
 		}
@@ -117,8 +116,7 @@ func (l *Ledger) RecordPromotion(ctx context.Context, in RecordInput) (domain.Pr
 	}
 
 	nextVersion := l.version + 1
-	idsCopy := make([]domain.ArtifactID, len(in.ArtifactIDs))
-	copy(idsCopy, in.ArtifactIDs)
+	idsCopy := slices.Clone(in.ArtifactIDs)
 
 	receipt := domain.PromotionReceipt{
 		PromotionID:   fmt.Sprintf("promo-%04d", nextVersion),
@@ -151,9 +149,7 @@ func (l *Ledger) RecordPromotion(ctx context.Context, in RecordInput) (domain.Pr
 func (l *Ledger) ListPromotions() []domain.PromotionReceipt {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	out := make([]domain.PromotionReceipt, len(l.records))
-	copy(out, l.records)
-	return out
+	return slices.Clone(l.records)
 }
 
 func appendLine(path string, line []byte) error {

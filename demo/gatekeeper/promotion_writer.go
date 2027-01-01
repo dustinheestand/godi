@@ -7,9 +7,9 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/dustinheestand/godi/source"
 	"github.com/dustinheestand/godi/demo/collab/ledger"
 	"github.com/dustinheestand/godi/demo/domain"
+	"github.com/dustinheestand/godi/source"
 )
 
 // RecordPromotionRequest encapsulates the inputs to the promotion write handler.

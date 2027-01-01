@@ -160,9 +160,8 @@ func (s *fakeServer) waitDelay(ctx context.Context) error {
 
 func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rawPath := r.URL.EscapedPath()
-	switch {
-	case strings.HasPrefix(rawPath, "/v1/authors/"):
-		hStr, err := url.PathUnescape(strings.TrimPrefix(rawPath, "/v1/authors/"))
+	if rawHandle, ok := strings.CutPrefix(rawPath, "/v1/authors/"); ok {
+		hStr, err := url.PathUnescape(rawHandle)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -186,8 +185,10 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(p)
+		return
+	}
 
-	case rawPath == "/v1/users":
+	if rawPath == "/v1/users" {
 		email := r.URL.Query().Get("email")
 		s.mu.Lock()
 		s.emailCounts[email]++
@@ -207,35 +208,38 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"handle": handle})
-
-	case strings.HasPrefix(rawPath, "/v1/tickets/") && strings.HasSuffix(rawPath, "/route"):
-		trimmed := strings.TrimSuffix(strings.TrimPrefix(rawPath, "/v1/tickets/"), "/route")
-		tStr, err := url.PathUnescape(trimmed)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		ticketID := domain.TicketID(tStr)
-		s.mu.Lock()
-		s.ticketCounts[ticketID]++
-		failStatus := s.ticketFailStatus
-		env, ok := s.ticketRoutes[ticketID]
-		s.mu.Unlock()
-		if failStatus != 0 {
-			http.Error(w, http.StatusText(failStatus), failStatus)
-			return
-		}
-		if err := s.waitDelay(r.Context()); err != nil {
-			return
-		}
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"env": env})
-
-	default:
-		http.NotFound(w, r)
+		return
 	}
+
+	if after, ok := strings.CutPrefix(rawPath, "/v1/tickets/"); ok {
+		if trimmed, ok := strings.CutSuffix(after, "/route"); ok {
+			tStr, err := url.PathUnescape(trimmed)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			ticketID := domain.TicketID(tStr)
+			s.mu.Lock()
+			s.ticketCounts[ticketID]++
+			failStatus := s.ticketFailStatus
+			env, ok := s.ticketRoutes[ticketID]
+			s.mu.Unlock()
+			if failStatus != 0 {
+				http.Error(w, http.StatusText(failStatus), failStatus)
+				return
+			}
+			if err := s.waitDelay(r.Context()); err != nil {
+				return
+			}
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"env": env})
+			return
+		}
+	}
+
+	http.NotFound(w, r)
 }

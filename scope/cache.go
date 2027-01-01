@@ -159,8 +159,7 @@ func findInterfaceField(t reflect.Type) (string, bool) {
 	case reflect.Array:
 		return findInterfaceField(t.Elem())
 	case reflect.Struct:
-		for i := range t.NumField() {
-			f := t.Field(i)
+		for f := range t.Fields() {
 			if f.Type.Kind() == reflect.Interface {
 				return f.Name, true
 			}

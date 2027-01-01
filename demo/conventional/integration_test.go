@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,20 +38,20 @@ type integrationEnv struct {
 	configDir string
 	repoDir   string
 
-	mu            sync.Mutex
-	artifacts     map[domain.ArtifactID]domain.ArtifactRecord
-	vulns         map[string]domain.VulnReport
-	authors       map[domain.AuthorHandle]domain.AuthorProfile
-	emails        map[string]domain.AuthorHandle
-	ticketRoutes  map[domain.TicketID]domain.Environment
-	signingPrivs  map[string]ed25519.PrivateKey
+	mu              sync.Mutex
+	artifacts       map[domain.ArtifactID]domain.ArtifactRecord
+	vulns           map[string]domain.VulnReport
+	authors         map[domain.AuthorHandle]domain.AuthorProfile
+	emails          map[string]domain.AuthorHandle
+	ticketRoutes    map[domain.TicketID]domain.Environment
+	signingPrivs    map[string]ed25519.PrivateKey
 	authorLookups   map[domain.AuthorHandle]int
 	ticketLookups   map[domain.TicketID]int
 	emailLookups    map[string]int
 	artifactLookups map[domain.ArtifactID]int
 	vulnLookups     map[string]int
-	failVulns     bool
-	failAuthors   bool
+	failVulns       bool
+	failAuthors     bool
 
 	artifactsClient *artifacts.Client
 	directoryClient *directory.Client
@@ -85,27 +84,27 @@ func newIntegrationEnv(t *testing.T) *integrationEnv {
 	}
 
 	env := &integrationEnv{
-		t:             t,
-		now:           now,
-		keysDir:       keysDir,
-		configDir:     configDir,
-		repoDir:       repoDir,
-		artifacts:     make(map[domain.ArtifactID]domain.ArtifactRecord),
-		vulns:         make(map[string]domain.VulnReport),
-		authors:       make(map[domain.AuthorHandle]domain.AuthorProfile),
-		emails:        make(map[string]domain.AuthorHandle),
-		ticketRoutes:  make(map[domain.TicketID]domain.Environment),
-		signingPrivs:  make(map[string]ed25519.PrivateKey),
+		t:               t,
+		now:             now,
+		keysDir:         keysDir,
+		configDir:       configDir,
+		repoDir:         repoDir,
+		artifacts:       make(map[domain.ArtifactID]domain.ArtifactRecord),
+		vulns:           make(map[string]domain.VulnReport),
+		authors:         make(map[domain.AuthorHandle]domain.AuthorProfile),
+		emails:          make(map[string]domain.AuthorHandle),
+		ticketRoutes:    make(map[domain.TicketID]domain.Environment),
+		signingPrivs:    make(map[string]ed25519.PrivateKey),
 		authorLookups:   make(map[domain.AuthorHandle]int),
 		ticketLookups:   make(map[domain.TicketID]int),
 		emailLookups:    make(map[string]int),
 		artifactLookups: make(map[domain.ArtifactID]int),
 		vulnLookups:     make(map[string]int),
-		keystoreStore: &keystore.Store{FS: os.DirFS(keysDir)},
-		policyStore:   &policyfile.Store{FS: os.DirFS(configDir), FreezePath: policyfile.DefaultFreezePath},
-		gitRepoClient: &gitrepo.Client{RepoDir: repoDir},
-		ledger:        led,
-		nowFn:         func() time.Time { return now },
+		keystoreStore:   &keystore.Store{FS: os.DirFS(keysDir)},
+		policyStore:     &policyfile.Store{FS: os.DirFS(configDir), FreezePath: policyfile.DefaultFreezePath},
+		gitRepoClient:   &gitrepo.Client{RepoDir: repoDir},
+		ledger:          led,
+		nowFn:           func() time.Time { return now },
 	}
 
 	artSrv := httptest.NewServer(env.artifactsMux())
@@ -137,11 +136,11 @@ func newIntegrationEnv(t *testing.T) *integrationEnv {
 
 func (e *integrationEnv) artifactsMux() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/artifacts/", func(w http.ResponseWriter, r *http.Request) {
-		rawID, _ := url.PathUnescape(strings.TrimPrefix(r.URL.Path, "/v1/artifacts/"))
+	mux.HandleFunc("GET /v1/artifacts/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := domain.ArtifactID(r.PathValue("id"))
 		e.mu.Lock()
-		e.artifactLookups[domain.ArtifactID(rawID)]++
-		art, ok := e.artifacts[domain.ArtifactID(rawID)]
+		e.artifactLookups[id]++
+		art, ok := e.artifacts[id]
 		e.mu.Unlock()
 		if !ok {
 			http.NotFound(w, r)
@@ -157,8 +156,8 @@ func (e *integrationEnv) artifactsMux() http.Handler {
 			"created_at": art.CreatedAt,
 		})
 	})
-	mux.HandleFunc("GET /v1/scans/", func(w http.ResponseWriter, r *http.Request) {
-		digest, _ := url.PathUnescape(strings.TrimPrefix(r.URL.Path, "/v1/scans/"))
+	mux.HandleFunc("GET /v1/scans/{digest}", func(w http.ResponseWriter, r *http.Request) {
+		digest := r.PathValue("digest")
 		e.mu.Lock()
 		e.vulnLookups[digest]++
 		fail := e.failVulns
@@ -186,9 +185,8 @@ func (e *integrationEnv) artifactsMux() http.Handler {
 
 func (e *integrationEnv) directoryMux() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/authors/", func(w http.ResponseWriter, r *http.Request) {
-		handle, _ := url.PathUnescape(strings.TrimPrefix(r.URL.Path, "/v1/authors/"))
-		h := domain.AuthorHandle(handle)
+	mux.HandleFunc("GET /v1/authors/{handle}", func(w http.ResponseWriter, r *http.Request) {
+		h := domain.AuthorHandle(r.PathValue("handle"))
 		e.mu.Lock()
 		e.authorLookups[h]++
 		fail := e.failAuthors
@@ -221,10 +219,8 @@ func (e *integrationEnv) directoryMux() http.Handler {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"handle": string(h)})
 	})
-	mux.HandleFunc("GET /v1/tickets/", func(w http.ResponseWriter, r *http.Request) {
-		rest := strings.TrimPrefix(r.URL.Path, "/v1/tickets/")
-		rawID, _ := url.PathUnescape(strings.TrimSuffix(rest, "/route"))
-		id := domain.TicketID(rawID)
+	mux.HandleFunc("GET /v1/tickets/{id}/route", func(w http.ResponseWriter, r *http.Request) {
+		id := domain.TicketID(r.PathValue("id"))
 		e.mu.Lock()
 		e.ticketLookups[id]++
 		env, ok := e.ticketRoutes[id]

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dustinheestand/godi/source"
@@ -91,30 +92,28 @@ func TestGroupMixedScopesAmbientAndSources(t *testing.T) {
 }
 
 func TestGroupCancelsSiblingsOnError(t *testing.T) {
-	sentinel := errors.New("boom")
-	canceled := make(chan struct{})
+	synctest.Test(t, func(t *testing.T) {
+		sentinel := errors.New("boom")
+		canceled := make(chan struct{})
 
-	var slow source.Source[parentScope, string] = func(ctx context.Context, _ parentScope) (string, error) {
-		<-ctx.Done()
-		close(canceled)
-		return "", ctx.Err()
-	}
-	failing := source.ConstErr[parentScope, string](sentinel)
+		var slow source.Source[parentScope, string] = func(ctx context.Context, _ parentScope) (string, error) {
+			<-ctx.Done()
+			close(canceled)
+			return "", ctx.Err()
+		}
+		failing := source.ConstErr[parentScope, string](sentinel)
 
-	var a, b string
-	g := source.NewGroup(t.Context())
-	slow.Fetch(g, parentScope{}, &a)
-	failing.Fetch(g, parentScope{}, &b)
+		var a, b string
+		g := source.NewGroup(t.Context())
+		slow.Fetch(g, parentScope{}, &a)
+		failing.Fetch(g, parentScope{}, &b)
 
-	err := g.Wait()
-	if !errors.Is(err, sentinel) {
-		t.Fatalf("got err %v, want %v", err, sentinel)
-	}
-	select {
-	case <-canceled:
-	case <-time.After(time.Second):
-		t.Fatal("expected sibling goroutine context to be cancelled")
-	}
+		err := g.Wait()
+		if !errors.Is(err, sentinel) {
+			t.Fatalf("got err %v, want %v", err, sentinel)
+		}
+		<-canceled
+	})
 }
 
 func TestGroupFetchFuncAndError(t *testing.T) {
@@ -176,10 +175,10 @@ func TestSourcesFanOutPreservesOrderAndHandlesEmptyAndError(t *testing.T) {
 
 func TestString_reflectsOnTypeParameters(t *testing.T) {
 	var (
-		nilSrc    source.Source[baseScope, string]
-		valSrc    = source.Const[parentScope](42)
-		srcs      = source.Sources[baseScope, string]{source.Const[baseScope]("a"), source.Const[baseScope]("b")}
-		amb       source.Ambient[time.Time]
+		nilSrc source.Source[baseScope, string]
+		valSrc = source.Const[parentScope](42)
+		srcs   = source.Sources[baseScope, string]{source.Const[baseScope]("a"), source.Const[baseScope]("b")}
+		amb    source.Ambient[time.Time]
 	)
 	if got, want := fmt.Sprint(nilSrc), "Source[source_test.baseScope, string]"; got != want {
 		t.Fatalf("nil Source.String() = %q, want %q", got, want)

@@ -457,10 +457,7 @@ func computeAuthorRiskScore(p domain.AuthorProfile) domain.AuthorRiskScore {
 	case p.TenureDays < 365:
 		score += 10
 	}
-	if score > 100 {
-		score = 100
-	}
-	return domain.AuthorRiskScore(score)
+	return domain.AuthorRiskScore(min(score, 100))
 }
 
 func deriveTrustLevel(risk domain.AuthorRiskScore) domain.TrustLevel {

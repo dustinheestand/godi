@@ -44,6 +44,18 @@ func main() {
 		log.Fatalf("bootstrap dev fixture: %v", err)
 	}
 
+	keysRoot, err := os.OpenRoot(env.KeysDir)
+	if err != nil {
+		log.Fatalf("open keys root: %v", err)
+	}
+	defer keysRoot.Close()
+
+	cfgRoot, err := os.OpenRoot(env.ConfigDir)
+	if err != nil {
+		log.Fatalf("open config root: %v", err)
+	}
+	defer cfgRoot.Close()
+
 	app := fx.New(
 		fx.NopLogger,
 		fx.Supply(
@@ -51,8 +63,8 @@ func main() {
 			artifacts.Config{BaseURL: env.ArtifactsURL},
 			directory.Config{BaseURL: env.DirectoryURL},
 			gitrepo.Config{RepoDir: env.RepoDir},
-			keystore.Config{FS: os.DirFS(env.KeysDir)},
-			policyfile.Config{FS: os.DirFS(env.ConfigDir), FreezePath: policyfile.DefaultFreezePath},
+			keystore.Config{FS: keysRoot.FS()},
+			policyfile.Config{FS: cfgRoot.FS(), FreezePath: policyfile.DefaultFreezePath},
 			ledger.Config{Path: env.LedgerPath},
 			clock.NowFunc(time.Now),
 			gatekeeper.FreshnessConfig{MaxProdAge: 24 * time.Hour},
@@ -90,7 +102,7 @@ func main() {
 					log.Printf("  Trusted Ed25519 key: %s", filepath.Join(env.KeysDir, devfixture.KeyID+".pub"))
 					log.Printf("  Git repository     : %s (commit %s)", env.RepoDir, env.CommitSHA)
 					log.Printf("  JSONL ledger file  : %s", env.LedgerPath)
-					log.Printf("Inbound HTTP endpoints: POST /v1/dry-run | POST /v1/releases/{ticket_id}/promote | POST /webhooks/git-tag")
+					log.Printf("Inbound HTTP endpoints: POST /v1/dry-run | POST /v1/releases/{ticket_id}/promote | POST /webhooks/git-tag | POST /v1/deployments/batch-check")
 					go func() {
 						if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 							log.Printf("http server error: %v", err)

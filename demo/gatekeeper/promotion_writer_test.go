@@ -8,10 +8,10 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"go.uber.org/fx"
 
-	"github.com/dustinheestand/godi/fakesource"
 	"github.com/dustinheestand/godi/demo/collab/ledger"
 	"github.com/dustinheestand/godi/demo/collab/ledger/ledgertest"
 	"github.com/dustinheestand/godi/demo/domain"
+	"github.com/dustinheestand/godi/fakesource"
 )
 
 type promotionWriterController struct {

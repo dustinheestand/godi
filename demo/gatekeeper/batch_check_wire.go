@@ -20,8 +20,8 @@ func batchCheckWireModule() fx.Option {
 }
 
 type batchCheckPayload struct {
-	Author      string                    `json:"author"`
-	Deployments []batchDeploymentPayload  `json:"deployments"`
+	Author      string                   `json:"author"`
+	Deployments []batchDeploymentPayload `json:"deployments"`
 }
 
 type batchDeploymentPayload struct {
